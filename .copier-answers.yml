@@ -1,0 +1,18 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v4.7.0
+_src_path: https://github.com/jupyterlab/extension-template
+advanced: false
+author_email: konrad.jelen@gmail.com
+author_name: Stellars Henson
+has_ai_rules: false
+has_binder: false
+has_settings: true
+kind: frontend-and-server
+labextension_name: '@stellarshenson/jupyterlab-dictation-extension'
+project_short_description: 'Dictation for JupyterLab: speech to text from the audio
+    extension''s microphone, with a button, toggle and push-to-transcribe key bindings
+    and an on-screen cue'
+python_name: jupyterlab_dictation_extension
+repository: https://github.com/stellarshenson/jupyterlab_dictation_extension
+test: true
+

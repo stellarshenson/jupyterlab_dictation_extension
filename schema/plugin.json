@@ -1,0 +1,8 @@
+{
+  "jupyter.lab.shortcuts": [],
+  "title": "@stellarshenson/jupyterlab-dictation-extension",
+  "description": "@stellarshenson/jupyterlab-dictation-extension settings.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
