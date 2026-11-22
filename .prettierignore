@@ -6,3 +6,9 @@ node_modules
 jupyterlab_dictation_extension
 eslint.config.mjs
 .venv
+.claude
+.agents
+tmp
+docs/acc-crit*.md
+docs/defects*.md
+package-lock.json

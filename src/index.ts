@@ -12,20 +12,32 @@ import { requestAPI } from './request';
  */
 const plugin: JupyterFrontEndPlugin<void> = {
   id: '@stellarshenson/jupyterlab-dictation-extension:plugin',
-  description: 'Dictation for JupyterLab: speech to text from the audio extension\'s microphone, with a button, toggle and push-to-transcribe key bindings and an on-screen cue',
+  description:
+    "Dictation for JupyterLab: speech to text from the audio extension's microphone, with a button, toggle and push-to-transcribe key bindings and an on-screen cue",
   autoStart: true,
   optional: [ISettingRegistry],
-  activate: (app: JupyterFrontEnd, settingRegistry: ISettingRegistry | null) => {
-    console.log('JupyterLab extension @stellarshenson/jupyterlab-dictation-extension is activated!');
+  activate: (
+    app: JupyterFrontEnd,
+    settingRegistry: ISettingRegistry | null
+  ) => {
+    console.log(
+      'JupyterLab extension @stellarshenson/jupyterlab-dictation-extension is activated!'
+    );
 
     if (settingRegistry) {
       settingRegistry
         .load(plugin.id)
         .then(settings => {
-          console.log('@stellarshenson/jupyterlab-dictation-extension settings loaded:', settings.composite);
+          console.log(
+            '@stellarshenson/jupyterlab-dictation-extension settings loaded:',
+            settings.composite
+          );
         })
         .catch(reason => {
-          console.error('Failed to load settings for @stellarshenson/jupyterlab-dictation-extension.', reason);
+          console.error(
+            'Failed to load settings for @stellarshenson/jupyterlab-dictation-extension.',
+            reason
+          );
         });
     }
 
