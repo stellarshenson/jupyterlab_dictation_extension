@@ -8,22 +8,61 @@
 [![Brought To You By KOLOMOLO](https://img.shields.io/badge/Brought%20To%20You%20By-KOLOMOLO-00ffff?style=flat)](https://kolomolo.com)
 [![Donate PayPal](https://img.shields.io/badge/Donate-PayPal-blue?style=flat)](https://www.paypal.com/donate/?hosted_button_id=B4KPBJDLLXTSA)
 
-Dictation for JupyterLab: speak, and the transcribed text appears where you are typing. The extension takes the microphone audio that [jupyterlab_audio_extension](https://github.com/stellarshenson/jupyterlab_audio_extension) delivers to the server and transcribes it with a speech-to-text model. The extension is in development; the features below are its planned scope.
+Dictation for JupyterLab: speak, and the transcribed text appears where you are typing. The extension takes the microphone audio that [jupyterlab_audio_extension](https://github.com/stellarshenson/jupyterlab_audio_extension) delivers to the server and transcribes it with a speech-to-text model.
 
 ## Features
 
-- **Speech in, text out** - the transcribed text is written where the keyboard focus is
-- **Dictation button** - one click starts dictation, a second click stops it
-- **Toggle key binding** - press the key once to start dictation, press it again to stop
-- **Push-to-transcribe key binding** - dictation runs while the key is held and stops when it is released
-- **Configurable keys** - both bindings are JupyterLab shortcuts, changed in Settings → Keyboard Shortcuts; the default binding works out of the box
-- **Screen cue** - a visible indicator shows for the whole time dictation runs
+- **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and the mark after the last word comes with the next words or at stop
+- **Grey draft** - words the model has heard but not yet made final show in grey about 1 s after they are spoken: after the caret in a notebook cell or file editor, and in a label at a terminal or a text field; the final text, with its punctuation, replaces them, and a draft is never written into the document, the shell or the field
+- **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows at all times with a three-bar waveform; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
+- **Transcription card** - the gear at the end of the audio status section opens the audio settings panel, where dictation adds a Transcription card after the audio card: the model list with each model's name, licence and download size, and the language; a choice is saved to the dictation settings below, and the next start of dictation uses it
+- **Download and Reset** - the card says for each model whether its files are on the server's disk; Download opens the initialisation dialog for a model that is not, without changing the chosen model, and Reset deletes the downloaded files and the self-test result of one that is, except the model dictation is running with
+- **Toggle key binding** - press Ctrl+Shift+Space once to start dictation, press it again to stop
+- **No top-bar button** - the top bar holds no dictation button and the View menu holds no dictation item; the status section button and the key start and stop dictation
+- **Any-key stop** - any key press stops dictation; Enter stops it and still reaches the place you type, so a notebook cell gains its newline and a terminal runs its line, while every other stopping key is consumed
+- **Configurable keys** - the binding is a JupyterLab shortcut, changed in Settings → Keyboard Shortcuts; the default binding works out of the box
+- **Floating panel** - while dictation runs, a panel above the bottom edge of the work area, painted the theme's error red, shows a microphone, bars that follow your voice, the elapsed time and a stop button, and reads Stopped for 2 s at the stop; it is the only on-screen cue, with no line or button in the top bar; it moves to another edge rather than cover the line you write, the draft or the focused field, and a click on it outside the stop button's click area, which covers the panel's full 40 px height, reaches the text under it
 - **One microphone path** - audio comes from `jupyterlab_audio_extension`; this extension does not open the microphone a second way
 
 ## Requirements
 
 - JupyterLab >= 4.6
 - `jupyterlab_audio_extension`, which captures the browser microphone and delivers the audio to the server
+- `parec` (PulseAudio utilities) and `setpriv` (util-linux) on the server
+
+## Speech model
+
+The default model is [Underdog Bark 3.0 Clean](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean/tree/6d34ed8639b2b9a33e764acf06748519bbb950cf) by Conway Research, in the ONNX conversion by codingSalafi ([codingSalafi/akoway-bark-3.0-clean-onnx](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/tree/4be3a531cc981843978fbb4ba20bf85de60091f3)), licensed under [CC BY 4.0](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/blob/4be3a531cc981843978fbb4ba20bf85de60091f3/LICENSE-NOTICE.txt). It transcribes English on the CPU through onnxruntime and leaves out filler words.
+
+- **Pinned revision** - the files download from revision `4be3a531cc981843978fbb4ba20bf85de60091f3`, never from a branch, so they stay the ones released under CC BY 4.0
+- **First use** - the extension ships no weights; the first start of dictation opens a dialog that names the model, its author, its licence and the download size, about 243 MB; the model downloads only after you click Accept licence and download
+- **Self-test** - after the download the dialog loads the model and transcribes a LibriSpeech sample (CC BY 4.0); Start dictation shows once the transcript matches, and the dialog returns on every start until a self-test has passed
+
+## Settings
+
+In Settings → Settings Editor → @stellarshenson/jupyterlab-dictation-extension:
+
+- **Speech model** (`model`) - the model from the extension's list; a model that has not passed initialisation opens the initialisation dialog on the next start
+- **Language** (`language`) - the language you speak; English (`en`) is the only one for now
+- **Dictation button in the audio status section** (`statusButton`) - on by default; off removes the status section button
+
+## Command line
+
+`jupyterlab-dictation` reaches the running lab's own server: `init` prints the model's licence and, with `--accept-licence`, downloads and self-tests the model; `config` prints or sets the settings above; `reset` deletes a model's files; `start` starts dictation in the JupyterLab tab that has the focus, and `stop` stops it. `jupyterlab-dictation --help` and `jupyterlab-dictation <command> --help` describe every flag, output and refusal.
+
+## Agent Skill
+
+`.agents/skills/jupyterlab-dictation-extension/SKILL.md` tells an AI assistant how to drive the `jupyterlab-dictation` CLI. It carries the rules `--help` cannot state; the command reference stays in `--help`.
+
+The skill ships in the repository and in the wheel, at `<sys.prefix>/share/jupyter/agents/skills/jupyterlab-dictation-extension/SKILL.md`. One of the two links below makes it readable:
+
+```bash
+# After pip install, with the Python that runs the lab
+mkdir -p ~/.agents/skills && ln -sfn "$(python -c 'import sys; print(sys.prefix)')/share/jupyter/agents/skills/jupyterlab-dictation-extension" ~/.agents/skills/jupyterlab-dictation-extension
+
+# From a clone, into Claude Code
+ln -sfn "$PWD/.agents/skills/jupyterlab-dictation-extension" ~/.claude/skills/jupyterlab-dictation-extension
+```
 
 ## Install
 

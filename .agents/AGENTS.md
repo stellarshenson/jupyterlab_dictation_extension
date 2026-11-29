@@ -11,10 +11,29 @@ The workspace path was absent when this file was written. The import resolves to
 
 `jupyterlab_dictation_extension` is a JupyterLab 4 `frontend-and-server` extension that turns the user's speech into text and writes it where the user is typing. `INTENT.md` is the authority for what the extension must do.
 
-- **Audio source** - microphone audio comes from `/home/lab/workspace/private/jupyterlab/jupyterlab_audio_extension`, which captures the browser microphone and delivers it to the server (PCM s16le, 16 kHz, mono, default FIFO sink `/tmp/voice.fifo`); this extension never captures the microphone a second way
-- **Controls** - a button starts and stops dictation; JupyterLab key bindings start it in toggle mode and in push-to-transcribe mode; a screen cue shows for the whole time dictation runs
-- **Model** - a speech-to-text model chosen by the Star Colonel; Bark is text-to-speech and does not qualify
-- **Gate** - no feature code until the Star Colonel has chosen from the UI mockup and answered the model question
+- **Criteria** - `docs/acc-crit.md` holds the criteria and wins over `INTENT.md` where they differ
+- **Audio source** - `/home/lab/workspace/private/jupyterlab/jupyterlab_audio_extension` captures the browser microphone and delivers it to the server, where it is the default PulseAudio source
+- **Audio read** - while dictation runs, the server reads that source with `parec` as PCM s16le, 16 kHz, mono (`PAREC` in `transcriber.py`)
+- **One microphone path** - this extension never captures the microphone a second way
+- **Button** - the dictation button sits in the audio extension's status bar section, right of the microphone, and toggles dictation
+- **Key** - Ctrl+Shift+Space toggles dictation; there is no push-to-transcribe mode
+- **Any-key stop** - any other key press stops dictation; a modifier key pressed alone does not
+- **No top-bar button** - the top bar holds no dictation button and the View menu holds no dictation item
+- **Running cue** - a floating panel is the only on-screen cue while dictation runs, and its background is the theme's error red in both themes
+- **Gear panel** - the gear of the audio status section opens the audio extension's settings panel, to which dictation adds the Transcription card
+- **Transcription card** - holds the model list and the language
+- **Download** - on the card, for a model whose files are not on disk; it opens the initialisation dialog for that model
+- **Reset** - on the card, for a model whose files are on disk; it deletes the files and the self-test result
+- **Model** - the entries of `models.py`: Underdog Bark 3.0 Clean by Conway Research, English, licence CC BY 4.0; and NVIDIA Nemotron Speech Streaming EN 0.6B, an int8 ONNX export by sherpa-onnx under the NVIDIA Open Model License, with its licence shown before download and one stream state for a whole dictation
+- **Model files** - each model's ONNX export, downloaded at the revision pinned in `models.py`, never from a branch
+- **Runtime** - onnxruntime on the CPU, without PyTorch
+- **Initialisation dialog** - a start with a model that has not passed its self-test opens the dialog, which names the model, its author and its licence
+- **Licence gate** - the model downloads only after the user clicks Accept licence and download; the package ships no weights
+- **Self-test** - after the download the dialog loads the model and transcribes a shipped LibriSpeech sample; Start dictation shows once the transcript matches
+- **Transcription** - `listen()` in `transcriber.py` decodes the running audio whole again as audio arrives, never as separately transcribed pieces
+- **Grey draft** - words heard and not yet final show in grey at the text target and are never written into it
+- **Final text** - only final text is written, and it is only appended
+- **Constants** - the decode cadence, the context length and the times after which a word enters the draft or is final are the constants at the top of `transcriber.py`
 - **Names** - PyPI `jupyterlab_dictation_extension`, npm `@stellarshenson/jupyterlab-dictation-extension`, settings plugin `@stellarshenson/jupyterlab-dictation-extension:plugin`
 - **Stack** - TypeScript frontend, Python server extension on `jupyter_server`, Jest, pytest with `pytest-jupyter`, Playwright/Galata; generated from the `jupyterlab/extension-template` copier template; `.copier-answers.yml` is machine-managed and never edited by hand
 
