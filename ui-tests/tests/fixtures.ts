@@ -1,0 +1,263 @@
+/**
+ * Fixtures every dictation spec runs with: a stand-in for the dictation server on its
+ * websocket and its model list, so no speech model runs in the test lab, and stubs of the
+ * microphone commands of jupyterlab_audio_extension, whose own plugin the test server keeps
+ * off (jupyter_server_test_config.py).
+ */
+import { IJupyterLabPageFixture, test as base } from '@jupyterlab/galata';
+import type { Route, WebSocketRoute } from '@playwright/test';
+
+export { expect } from '@jupyterlab/galata';
+
+export interface IFrame {
+  type: string;
+  [key: string]: unknown;
+}
+
+/** The start frame for the default settings: the pinned Bark model, English. */
+export const START = { type: 'start', model: 'bark-3.0-clean', language: 'en' };
+
+/**
+ * The dictation server on the page's websocket: records the frames the page sends, answers
+ * a start with `startStates` and a stop with status stopped, as the real server does.
+ */
+export class DictationServer {
+  /** Frames the page sent, over every socket. */
+  readonly received: IFrame[] = [];
+  /** Sockets the page opened, and closed. */
+  sockets = 0;
+  closed = 0;
+  /** Status states sent on a start; the real server sends loading first when the model is not loaded. */
+  startStates = ['listening'];
+  /**
+   * Model ids the model list reports as not initialised and not on disk; every other model
+   * has passed and is on disk.
+   */
+  uninitialised = new Set<string>();
+  /** Model ids the page asked to reset (DELETE models/<id>), in order. */
+  readonly resets: string[] = [];
+  /** Entries added after the server's own model list, as a release listing more models would. */
+  extraModels: Array<{ id: string; [key: string]: unknown }> = [];
+
+  /**
+   * Answers GET models with the server's list and the extra entries, each initialised and on
+   * disk unless listed in uninitialised. A DELETE of one model never reaches the server, whose
+   * cache may hold a real model: it is recorded, and the model is uninitialised from then.
+   */
+  async models(route: Route): Promise<void> {
+    if (route.request().method() === 'DELETE') {
+      const id = new URL(route.request().url()).pathname.split('/').pop()!;
+      this.resets.push(id);
+      this.uninitialised.add(id);
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    const listed: Array<{ id: string }> = await (await route.fetch()).json();
+    await route.fulfill({
+      json: [...listed, ...this.extraModels].map(entry => ({
+        ...entry,
+        initialised: !this.uninitialised.has(entry.id),
+        downloaded: !this.uninitialised.has(entry.id)
+      }))
+    });
+  }
+
+  attach(socket: WebSocketRoute): void {
+    this.sockets += 1;
+    this._socket = socket;
+    const reply = (frame: IFrame) => socket.send(JSON.stringify(frame));
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message)) as IFrame;
+      this.received.push(frame);
+      if (frame.type === 'start') {
+        this.startStates.forEach(state => reply({ type: 'status', state }));
+      } else if (frame.type === 'stop') {
+        reply({ type: 'status', state: 'stopped' });
+      }
+    });
+    socket.onClose(() => {
+      this.closed += 1;
+    });
+  }
+
+  /** Sends a frame to the page on the latest socket. */
+  send(frame: IFrame): void {
+    this._socket?.send(JSON.stringify(frame));
+  }
+
+  private _socket: WebSocketRoute | null = null;
+}
+
+/**
+ * A second model in the server's list and in the enum of the settings schema, as a release
+ * listing two would have; call it before the lab loads. The model counts as initialised.
+ */
+export async function listSecondModel(
+  page: IJupyterLabPageFixture,
+  dictation: DictationServer
+): Promise<void> {
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('/api/settings') || response.status !== 200) {
+        return response;
+      }
+      const body = await response.json();
+      // The list response holds the plugins in settings; a single plugin's response is the
+      // plugin itself (the reload after registry.set).
+      const entries = Array.isArray(body.settings) ? body.settings : [body];
+      for (const entry of entries) {
+        if (
+          entry.id === '@stellarshenson/jupyterlab-dictation-extension:plugin'
+        ) {
+          entry.schema.properties.model.enum.push('second-model');
+        }
+      }
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    };
+  });
+  dictation.extraModels = [
+    {
+      id: 'second-model',
+      name: 'Second Test Model',
+      author: 'Test Author',
+      licence: 'MIT',
+      licence_url: 'https://example.org/licence',
+      size: 1000000
+    }
+  ];
+}
+
+/**
+ * A second language in the enum of the settings schema, as a release listing two would have;
+ * call it before the lab loads. English stays the default.
+ */
+export async function listSecondLanguage(
+  page: IJupyterLabPageFixture
+): Promise<void> {
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('/api/settings') || response.status !== 200) {
+        return response;
+      }
+      const body = await response.json();
+      // The list response holds the plugins in settings; a single plugin's response is the
+      // plugin itself (the reload after registry.set).
+      const entries = Array.isArray(body.settings) ? body.settings : [body];
+      for (const entry of entries) {
+        if (
+          entry.id === '@stellarshenson/jupyterlab-dictation-extension:plugin'
+        ) {
+          entry.schema.properties.language.enum.push('pl');
+        }
+      }
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    };
+  });
+}
+
+/**
+ * audio:toggle, audio:enable and audio:disable with the contract of jupyterlab_audio_extension
+ * (its src/index.ts): the toggle is toggled while capture is on, enable turns capture on or
+ * rejects with the error message, disable turns it off.
+ */
+export class AudioStub {
+  constructor(readonly page: IJupyterLabPageFixture) {}
+
+  async install(): Promise<void> {
+    await this.page.evaluate(() => {
+      const stub = { on: false, error: '', calls: [] as string[] };
+      (window as any).audioStub = stub;
+      const commands = (window as any).jupyterapp.commands;
+      commands.addCommand('audio:toggle', {
+        label: 'Toggle Audio Capture',
+        isToggled: () => stub.on,
+        execute: () => {
+          stub.on = !stub.on;
+        }
+      });
+      commands.addCommand('audio:enable', {
+        label: 'Enable Audio Capture',
+        execute: async () => {
+          stub.calls.push('audio:enable');
+          if (stub.error) {
+            throw new Error(stub.error);
+          }
+          stub.on = true;
+        }
+      });
+      commands.addCommand('audio:disable', {
+        label: 'Disable Audio Capture',
+        execute: () => {
+          stub.calls.push('audio:disable');
+          stub.on = false;
+        }
+      });
+    });
+  }
+
+  /** The audio commands run so far, in order. */
+  calls(): Promise<string[]> {
+    return this.page.evaluate(() => [...(window as any).audioStub.calls]);
+  }
+
+  isOn(): Promise<boolean> {
+    return this.page.evaluate(() => (window as any).audioStub.on);
+  }
+
+  /** Capture on or off before dictation starts, as the user left it. */
+  async setOn(on: boolean): Promise<void> {
+    await this.page.evaluate(value => {
+      (window as any).audioStub.on = value;
+    }, on);
+  }
+
+  /** Makes audio:enable reject with `message`. */
+  async failWith(message: string): Promise<void> {
+    await this.page.evaluate(value => {
+      (window as any).audioStub.error = value;
+    }, message);
+  }
+}
+
+export const test = base.extend<{
+  audio: AudioStub;
+  dictation: DictationServer;
+}>({
+  dictation: [
+    async ({ page }, use) => {
+      const server = new DictationServer();
+      await page.routeWebSocket(
+        /\/jupyterlab-dictation-extension\/stream/,
+        socket => server.attach(socket)
+      );
+      await page.route(/\/jupyterlab-dictation-extension\/models/, route =>
+        server.models(route)
+      );
+      await use(server);
+    },
+    { auto: true }
+  ],
+  // Without autoGoto the lab is not loaded yet: the spec calls install() after page.goto().
+  audio: [
+    async ({ page, autoGoto }, use) => {
+      const stub = new AudioStub(page);
+      if (autoGoto) {
+        await stub.install();
+      }
+      await use(stub);
+    },
+    { auto: true }
+  ]
+});
