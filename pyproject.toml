@@ -22,9 +22,16 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
-    "jupyter_server>=2.21,<3"
+    "jupyter_server>=2.21,<3",
+    "jupyterlab_audio_extension>=1.0.53,<2",
+    "onnxruntime>=1.32,<2",
+    "brotli>=1.2,<2",
+    "numpy>=2.5,<3"
 ]
 dynamic = ["version", "description", "authors", "urls", "keywords"]
+
+[project.scripts]
+jupyterlab-dictation = "jupyterlab_dictation_extension.cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -53,6 +60,7 @@ exclude = [".github", "binder"]
 "jupyterlab_dictation_extension/labextension" = "share/jupyter/labextensions/@stellarshenson/jupyterlab-dictation-extension"
 "install.json" = "share/jupyter/labextensions/@stellarshenson/jupyterlab-dictation-extension/install.json"
 "jupyter-config/server-config" = "etc/jupyter/jupyter_server_config.d"
+".agents/skills/jupyterlab-dictation-extension" = "share/jupyter/agents/skills/jupyterlab-dictation-extension"
 
 [tool.hatch.build.hooks.version]
 path = "jupyterlab_dictation_extension/_version.py"
@@ -89,3 +97,8 @@ before-build-python = ["jlpm clean:all"]
 
 [tool.check-wheel-contents]
 ignore = ["W002"]
+
+[tool.pytest.ini_options]
+# Bound collection to the package tests: workflow scratch under tmp/ keeps file copies
+# whose test modules would otherwise be collected and fail on import.
+testpaths = ["jupyterlab_dictation_extension/tests"]

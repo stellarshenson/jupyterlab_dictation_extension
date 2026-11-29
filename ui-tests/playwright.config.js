@@ -11,6 +11,12 @@ const BASE_URL = `http://localhost:${PORT}`;
 module.exports = {
   ...baseConfig,
   use: { ...baseConfig.use, baseURL: BASE_URL },
+  // jupyterlab-dictation start and stop (cli.spec.ts) reach every tab open on the test server,
+  // whichever test opened it, so that spec runs alone, after the others.
+  projects: [
+    { name: 'dictation', testIgnore: /cli\.spec\.ts/ },
+    { name: 'cli', testMatch: /cli\.spec\.ts/, dependencies: ['dictation'] }
+  ],
   webServer: {
     command: 'jlpm start',
     url: `${BASE_URL}/lab`,

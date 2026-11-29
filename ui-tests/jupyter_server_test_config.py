@@ -29,5 +29,22 @@ c.ServerApp.port = int(os.environ.get("JUPYTER_TEST_PORT") or "8888")
 # page.goto(). Ignored where the extension is not installed.
 c.GalaxaHubMotd.open_on_start = False
 
+# The specs stub the microphone commands of jupyterlab_audio_extension (tests/fixtures.ts), so
+# its frontend plugin stays off where it is installed; where it is not, this changes nothing.
+# statusbar.spec.ts needs that plugin's real status pill: it names in the cookie galata-disabled
+# the one extension to turn off instead, or none with an empty value.
+def _disabled_extensions(handler, page_config):
+    disabled = handler.get_cookie("galata-disabled", "@stellarshenson/jupyterlab-audio-extension")
+    if disabled:
+        page_config["disabledExtensions"] = [*page_config.get("disabledExtensions", []), disabled]
+    return page_config
+
+
+c.ServerApp.tornado_settings = {"page_config_hook": _disabled_extensions}
+
+# Its server half stays off too: at load it opens the live FIFOs in /run/voice, and a second
+# reader on speaker.fifo would take audio from the developer's own lab during the run.
+c.ServerApp.jpserver_extensions = {"jupyterlab_audio_extension": False}
+
 # Uncomment to set server log level to debug level
 # c.ServerApp.log_level = "DEBUG"

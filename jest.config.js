@@ -24,5 +24,9 @@ module.exports = {
   ],
   coverageReporters: ['lcov', 'text'],
   testRegex: 'src/.*/.*.spec.ts[x]?$',
+  testPathIgnorePatterns: [
+    ...baseConfig.testPathIgnorePatterns,
+    '<rootDir>/tmp/'
+  ],
   transformIgnorePatterns: [`/node_modules/(?!${esModules}).+`]
 };
