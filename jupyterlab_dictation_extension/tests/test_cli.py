@@ -1,0 +1,441 @@
+"""jupyterlab-dictation (cli.py): the server it picks, and init, config, reset, start, stop and --help against a
+pytest-jupyter server. A fake `jupyter` first on PATH lists the servers; each command runs in a thread, since the
+test server answers on the test's own event loop."""
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from jupyterlab_dictation_extension import cli, routes
+from jupyterlab_dictation_extension.models import MODELS
+from jupyterlab_dictation_extension.transcriber import REFERENCE, Model, folder
+
+from .test_routes import (  # noqa: F401 - heard and parecs are fixtures
+    ROUTE,
+    START,
+    files,
+    frame,
+    heard,
+    listed,
+    parecs,
+    put_on_disk,
+    stop_after_speech,
+    written,
+)
+
+PROJECT = Path(__file__).parents[2]
+EVENTS = ("api", "events", "subscribe")
+SETTINGS = ("lab", "api", "settings", "@stellarshenson/jupyterlab-dictation-extension:plugin")
+# The environment that names a lab and its token; the test process must not inherit the workstation's
+VARIABLES = (
+    "JUPYTERHUB_API_TOKEN",
+    "JPY_API_TOKEN",
+    "JUPYTER_TOKEN",
+    "JUPYTER_PORT",
+    "JUPYTER_SERVER_URL",
+    "JUPYTER_SERVER_ROOT",
+    "JUPYTERHUB_SERVICE_PREFIX",
+    "JUPYTERHUB_SERVICE_URL",
+)
+# A dead server listed first: a CLI that takes the first record fails
+DECOY = {"port": 9, "base_url": "/", "token": "decoy", "root_dir": "/nowhere", "secure": False}
+
+
+@pytest.fixture
+def jp_server_config(jp_server_config, tmp_path):
+    """The lab's settings API too, which every command but stop reads, with the settings schema of this source tree:
+    the test environment hides the installed extensions."""
+    schemas = tmp_path / "labextensions" / "@stellarshenson" / "jupyterlab-dictation-extension" / "schemas"
+    (schemas / "@stellarshenson" / "jupyterlab-dictation-extension").mkdir(parents=True)
+    shutil.copy(PROJECT / "schema" / "plugin.json", schemas / "@stellarshenson" / "jupyterlab-dictation-extension")
+    jp_server_config["ServerApp"]["jpserver_extensions"]["jupyterlab"] = True
+    jp_server_config["LabApp"] = {"extra_labextensions_path": [str(tmp_path / "labextensions")]}
+    return jp_server_config
+
+
+@pytest.fixture
+def servers(tmp_path, monkeypatch):
+    """Sets the records the fake `jupyter server list --json` prints."""
+    for name in VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    records = tmp_path / "records.jsonl"
+    records.write_text("")
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    (bin / "jupyter").write_text(f"#!/bin/sh\ncat {records}\n")
+    (bin / "jupyter").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin}{os.pathsep}{os.environ['PATH']}")
+    cli._server.cache_clear()
+    yield lambda *listed: records.write_text("".join(json.dumps(record) + "\n" for record in listed))
+    cli._server.cache_clear()
+
+
+@pytest.fixture
+def lab(servers, jp_serverapp, http_server, jp_http_port, jp_base_url, monkeypatch):
+    """The test server, listening, as the lab: listed after the decoy, named by JUPYTERHUB_SERVICE_PREFIX."""
+    token = jp_serverapp.identity_provider.token
+    servers(DECOY, {"port": jp_http_port, "base_url": jp_base_url, "token": token, "root_dir": jp_serverapp.root_dir})
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", jp_base_url)
+    assert cli._server() == (f"http://127.0.0.1:{jp_http_port}{jp_base_url.rstrip('/')}", token)
+    return token
+
+
+async def run(capsys, *argv):
+    """(exit code, stdout, stderr) of one command."""
+    code = await asyncio.to_thread(cli.main, list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+async def event(socket, timeout=10):
+    return json.loads(await asyncio.wait_for(socket.read_message(), timeout))
+
+
+async def listening(jp_ws_fetch):
+    """A socket whose dictation listens, as the tab that runs dictation holds it."""
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(START)
+    assert await frame(ws) == {"type": "status", "state": "loading"}
+    assert await frame(ws) == {"type": "status", "state": "listening"}
+    return ws
+
+
+# ---- ACC-CLI-75-SERVER ----
+
+LAB = {"port": 8888, "base_url": "/user/kj/", "token": "secret", "root_dir": "/home/lab/workspace", "secure": False}
+GALATA = {"port": 8889, "base_url": "/", "token": "", "root_dir": "/tmp/galata-test-1", "secure": False}
+
+
+def test_each_variable_names_the_lab_acc_cli_75_server(servers, monkeypatch):
+    servers(DECOY, GALATA, LAB)
+    for variable, value in [
+        ("JUPYTER_SERVER_URL", "http://127.0.0.1:8888/user/kj"),
+        ("JUPYTERHUB_SERVICE_PREFIX", "/user/kj"),
+        ("JUPYTER_PORT", "8888"),
+    ]:
+        monkeypatch.setenv(variable, value)
+        cli._server.cache_clear()
+        assert cli._server() == ("http://127.0.0.1:8888/user/kj", "secret"), variable
+        monkeypatch.delenv(variable)
+
+    # With no variable set, the one record with a token
+    servers({**DECOY, "token": ""}, GALATA, LAB)
+    cli._server.cache_clear()
+    assert cli._server() == ("http://127.0.0.1:8888/user/kj", "secret")
+
+
+def test_none_or_several_matches_are_refused_with_the_list_acc_cli_75_server(servers, monkeypatch):
+    servers(DECOY, LAB)
+    with pytest.raises(cli.Fail, match=r"cannot tell which .* Running: 9/, 8888/user/kj/"):
+        cli._server()
+
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/user/other/")
+    with pytest.raises(cli.Fail, match="no running Jupyter server matches JUPYTERHUB_SERVICE_PREFIX=/user/other/"):
+        cli._server()
+
+
+def test_a_tokenless_galata_server_on_the_labs_port_is_refused_acc_cli_75_server(servers, monkeypatch):
+    # The lab found 8888 taken by a test server and moved; its terminals still say 8888
+    servers({"port": 8888, "base_url": "/", "token": "", "root_dir": "/tmp/galata-test-abc", "secure": False})
+    monkeypatch.setenv("JUPYTER_SERVER_URL", "http://127.0.0.1:8888/")
+    monkeypatch.setenv("JUPYTER_SERVER_ROOT", "/home/lab/workspace")
+    with pytest.raises(cli.Fail, match=r"no running Jupyter server matches .* Running: 8888/ \(no token\)"):
+        cli._server()
+
+
+def test_with_no_record_the_variables_build_the_address_acc_cli_75_server(servers, monkeypatch):
+    with pytest.raises(cli.Fail, match="no running Jupyter server found"):
+        cli._server()
+
+    monkeypatch.setenv("JUPYTER_PORT", "8890")
+    monkeypatch.setenv("JUPYTER_TOKEN", "ambient")
+    cli._server.cache_clear()
+    assert cli._server() == ("http://127.0.0.1:8890", "ambient")
+
+
+async def test_the_token_goes_in_the_header_only_acc_cli_75_server(lab, capsys):
+    code, out, err = await run(capsys, "config")
+
+    assert code == 0, err
+    assert lab not in out + err and lab not in cli._server()[0]
+
+
+async def test_an_unreachable_or_failing_server_names_the_next_step_acc_cli_75_server(lab, servers, monkeypatch):
+    with pytest.raises(cli.Fail, match=r"HTTP 404.* jupyter server extension list"):
+        await asyncio.to_thread(cli._call, "GET", "jupyterlab-dictation-extension/nothing")
+
+    servers(DECOY)
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/")
+    cli._server.cache_clear()
+    with pytest.raises(cli.Fail, match=r"cannot reach the Jupyter server at http://127.0.0.1:9.* is JupyterLab running"):
+        await asyncio.to_thread(cli._call, "GET", "jupyterlab-dictation-extension/models")
+
+
+# ---- ACC-CLI-76-INIT ----
+
+
+async def test_init_without_the_licence_flag_downloads_nothing_acc_cli_76_init(lab, capsys, monkeypatch, jp_fetch):
+    downloads = []
+    monkeypatch.setattr(Model, "_download", lambda self, progress: downloads.append(self.entry["id"]))
+
+    code, out, err = await run(capsys, "init")
+
+    assert code == 1
+    assert "Underdog Bark 3.0 Clean (ONNX)" in out and "Conway Research" in out and "CC BY 4.0" in out
+    assert "nothing downloaded" in err and "init --accept-licence" in err
+    assert downloads == [] and not folder(MODELS[0]).exists()
+    assert (await listed(jp_fetch))["bark-3.0-clean"] == (False, False)
+
+
+async def test_init_with_the_licence_flag_passes_the_self_test_in_the_lab_acc_cli_76_init(
+    lab, capsys, monkeypatch, jp_fetch
+):
+    def download(self, progress):  # a stand-in: every file at once
+        for file in files(self.entry):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"onnx")
+        progress(self.entry["size"])
+
+    monkeypatch.setattr(Model, "_download", download)
+    monkeypatch.setattr(Model, "_load", lambda self: ())
+    monkeypatch.setattr(Model, "_decode", lambda self, audio: [("▁" + word, 0) for word in REFERENCE.split()])
+
+    code, out, err = await run(capsys, "init", "--accept-licence")
+
+    assert code == 0, err
+    assert "download 100%" in out and f"selftest done: {REFERENCE}" in out and "initialised" in out
+    assert (folder(MODELS[0]) / "passed").read_text() == REFERENCE
+    assert (await listed(jp_fetch))["bark-3.0-clean"] == (True, True)  # the lab sees it, without a restart
+
+
+async def test_a_failed_or_ended_init_exits_non_zero_acc_cli_76_init(lab, capsys, monkeypatch):
+    def download(self, progress):
+        raise OSError("network down")
+
+    monkeypatch.setattr(Model, "_download", download)
+    code, out, err = await run(capsys, "init", "--accept-licence")
+    assert code == 1
+    assert "download failed: network down" in out and "init failed at the download step" in err
+
+    async def closing(self, message):  # the server goes away during the init
+        self.close()
+
+    monkeypatch.setattr(routes.StreamHandler, "_initialise", closing)
+    code, out, err = await run(capsys, "init", "--accept-licence")
+    assert code == 1 and "closed the connection during init" in err
+
+
+# ---- ACC-CLI-77-CONFIG ----
+
+
+async def test_config_prints_the_three_settings_acc_cli_77_config(lab, capsys):
+    code, out, err = await run(capsys, "config")
+
+    assert code == 0, err
+    assert out.splitlines() == ["statusButton: true", 'model: "bark-3.0-clean"', 'language: "en"']
+
+
+async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_acc_cli_77_config(
+    lab, capsys, jp_fetch
+):
+    for argv, said in [
+        (("model", "whisper"), "'whisper' is not one of ['bark-3.0-clean', 'nemotron-streaming-en-0.6b']"),
+        (("language", "de"), "'de' is not one of ['en']"),
+        (("statusButton", "maybe"), "'maybe' is not of type 'boolean'"),
+        (("colour", "red"), "Additional properties are not allowed ('colour' was unexpected)"),
+    ]:
+        code, out, err = await run(capsys, "config", *argv)
+        assert code == 1 and said in err and "config --help" in err, argv
+    assert json.loads((await jp_fetch(*SETTINGS)).body)["settings"] == {}
+
+    code, out, err = await run(capsys, "config", "statusButton", "false")
+    assert code == 0, err
+    assert out == "statusButton: false saved; open JupyterLab tabs take it after a reload of the page\n"
+    assert json.loads((await jp_fetch(*SETTINGS)).body)["settings"] == {"statusButton": False}
+    assert (await run(capsys, "config"))[1].splitlines()[0] == "statusButton: false"
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["config", "model"])
+    assert refused.value.code == 2 and "config takes KEY VALUE, or nothing" in capsys.readouterr().err
+
+
+# ---- ACC-CLI-78-RESET ----
+
+
+async def test_reset_deletes_the_files_and_the_self_test_result_through_the_lab_acc_cli_78_reset(
+    lab, capsys, jp_fetch
+):
+    put_on_disk(MODELS[0])
+    said = "reset Underdog Bark 3.0 Clean (ONNX) (bark-3.0-clean): no model files and no self-test result remain\n"
+
+    code, out, err = await run(capsys, "reset")
+
+    assert code == 0, err
+    assert out == said
+    assert not folder(MODELS[0]).exists()
+    assert (await listed(jp_fetch))["bark-3.0-clean"] == (False, False)
+
+    code, out, err = await run(capsys, "reset")  # nothing left on disk: the sentence holds again
+
+    assert code == 0, err
+    assert out == said
+
+
+async def test_reset_is_refused_while_a_dictation_runs_with_the_model_acc_cli_78_reset(
+    lab, capsys, jp_ws_fetch, parecs
+):
+    put_on_disk(MODELS[0])
+    ws = await listening(jp_ws_fetch)
+
+    code, out, err = await run(capsys, "reset")
+
+    assert code == 1 and "dictation runs with Underdog Bark 3.0 Clean (ONNX) - run jupyterlab-dictation stop" in err
+    assert all(file.exists() for file in files(MODELS[0]))
+    ws.close()
+    await asyncio.wait_for(parecs[0].wait(), 10)
+
+
+# ---- ACC-CLI-79-START ----
+
+
+async def test_start_tells_the_tabs_and_waits_until_the_stream_listens_acc_cli_79_start(
+    lab, capsys, jp_ws_fetch, parecs
+):
+    events = await jp_ws_fetch(*EVENTS)
+    started = asyncio.ensure_future(run(capsys, "start"))
+
+    told = await event(events)
+    assert (told["schema_id"], told["action"]) == (routes.EVENT, "start")
+    assert not started.done()
+    ws = await jp_ws_fetch(*ROUTE)  # the tab with the focus starts
+    await ws.write_message(START)
+    code, out, err = await started
+    assert code == 0, err
+    assert out.startswith("listening: dictation runs in the JupyterLab tab that has the focus")
+
+    # While it runs a second start is refused and tells no tab
+    code, out, err = await run(capsys, "start")
+    assert code == 1 and "dictation already runs - run jupyterlab-dictation stop first" in err
+    with pytest.raises(TimeoutError):
+        await event(events, 0.5)
+    ws.close()
+    await asyncio.wait_for(parecs[0].wait(), 10)
+
+
+async def test_start_is_refused_for_a_model_without_a_self_test_pass_acc_cli_79_start(lab, capsys, jp_ws_fetch):
+    events = await jp_ws_fetch(*EVENTS)
+
+    code, out, err = await run(capsys, "start")
+
+    assert code == 1 and "has not passed its self-test" in err and "init --accept-licence" in err
+    with pytest.raises(TimeoutError):
+        await event(events, 0.5)
+
+
+async def test_a_start_no_tab_takes_names_the_next_step_acc_cli_79_start(lab, capsys, heard, monkeypatch):
+    monkeypatch.setattr(routes, "WAIT", 0.5)
+
+    code, out, err = await run(capsys, "start")
+
+    assert code == 1 and "no JupyterLab tab started dictation" in err and "click into the JupyterLab tab" in err
+
+
+async def test_a_start_that_stops_before_it_listens_says_why_acc_cli_79_start(lab, capsys, jp_ws_fetch, heard):
+    events = await jp_ws_fetch(*EVENTS)
+    started = asyncio.ensure_future(run(capsys, "start"))
+    await event(events)
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(json.dumps({"type": "start", "model": "bark-3.0-clean", "language": "de"}))
+
+    code, out, err = await started
+
+    assert code == 1 and "dictation did not start: Unsupported language 'de'; dictation takes en" in err
+    ws.close()
+
+
+# ---- ACC-CLI-80-STOP ----
+
+
+async def test_stop_waits_until_the_remaining_text_is_sent_acc_cli_80_stop(
+    lab, capsys, jp_ws_fetch, parecs, tmp_path
+):
+    ws = await listening(jp_ws_fetch)
+    events = await jp_ws_fetch(*EVENTS)
+    stopped = asyncio.ensure_future(run(capsys, "stop"))
+
+    told = await event(events)
+    assert (told["schema_id"], told["action"]) == (routes.EVENT, "stop")
+    await stop_after_speech(ws, tmp_path)  # the tab that runs dictation stops it
+    assert await written(ws) == {"type": "text", "text": "16000 samples"}
+    assert await written(ws) == {"type": "status", "state": "stopped"}
+    code, out, err = await stopped
+    assert code == 0, err
+    assert out == "stopped: everything spoken before the stop is written\n"
+    ws.close()
+
+
+async def test_stop_without_dictation_says_so_and_still_tells_the_tabs_acc_cli_80_stop(lab, capsys, jp_ws_fetch):
+    events = await jp_ws_fetch(*EVENTS)
+
+    code, out, err = await run(capsys, "stop")
+
+    assert code == 0 and out == "no dictation runs\n"
+    assert (await event(events))["action"] == "stop"  # a tab whose start has not reached the server stops it
+
+
+async def test_a_stop_no_tab_takes_names_the_next_step_acc_cli_80_stop(
+    lab, capsys, jp_ws_fetch, parecs, monkeypatch
+):
+    ws = await listening(jp_ws_fetch)
+    monkeypatch.setattr(routes, "WAIT", 0.5)
+
+    code, out, err = await run(capsys, "stop")
+
+    assert code == 1 and "dictation did not stop" in err and "press any key in the tab" in err
+    ws.close()
+    await asyncio.wait_for(parecs[0].wait(), 10)
+
+
+# ---- ACC-CLI-81-SKILL ----
+
+
+def test_every_help_names_its_flags_and_an_example_acc_cli_81_skill(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    top = capsys.readouterr().out
+    assert all(command in top for command in ("init", "config", "reset", "start", "stop"))
+    assert "JUPYTER_SERVER_URL" in top and "exit codes" in top
+
+    for command, flags in [
+        ("init", ["--model", "--accept-licence"]),
+        ("config", ["KEY", "VALUE"]),
+        ("reset", ["--model"]),
+        ("start", []),
+        ("stop", []),
+    ]:
+        with pytest.raises(SystemExit) as done:
+            cli.main([command, "--help"])
+        text = capsys.readouterr().out
+        assert done.value.code == 0
+        assert all(flag in text for flag in flags), command
+        assert re.search(rf"^example.*:\n  jupyterlab-dictation {command}", text, re.MULTILINE), command
+
+
+def test_the_skill_points_at_the_help_and_ships_in_the_wheel_acc_cli_81_skill():
+    skill = (PROJECT / ".agents" / "skills" / "jupyterlab-dictation-extension" / "SKILL.md").read_text()
+    project = tomllib.loads((PROJECT / "pyproject.toml").read_text())
+    shared = project["tool"]["hatch"]["build"]["targets"]["wheel"]["shared-data"]
+
+    assert project["project"]["scripts"] == {"jupyterlab-dictation": "jupyterlab_dictation_extension.cli:main"}
+    assert shared[".agents/skills/jupyterlab-dictation-extension"] == (
+        "share/jupyter/agents/skills/jupyterlab-dictation-extension"
+    )
+    assert re.search(r"^name: jupyterlab-dictation-extension$", skill, re.MULTILINE)
+    assert "`jupyterlab-dictation --help`" in skill and "`jupyterlab-dictation <command> --help`" in skill
+    assert len(skill.splitlines()) < 30
