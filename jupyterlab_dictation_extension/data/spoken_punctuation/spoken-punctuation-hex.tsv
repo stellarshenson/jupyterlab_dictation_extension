@@ -1,0 +1,152 @@
+language	phrase	mark	kind
+english	question mark	?	attach
+english	exclamation point	!	attach
+english	exclamation mark	!	attach
+english	full stop	.	attach
+english	period	.	attach
+english	comma	,	attach
+english	semicolon	;	attach
+english	semi colon	;	attach
+english	colon	:	attach
+english	dash	–	spaced
+english	open quote	"	open
+english	open quotes	"	open
+english	begin quote	"	open
+english	close quote	"	close
+english	close quotes	"	close
+english	end quote	"	close
+english	end quotes	"	close
+english	unquote	"	close
+english	open paren	(	open
+english	open parenthesis	(	open
+english	open parentheses	(	open
+english	close paren	)	close
+english	close parenthesis	)	close
+english	close parentheses	)	close
+spanish	punto y coma	;	attach
+spanish	punto y seguido	.	attach
+spanish	punto final	.	attach
+spanish	punto	.	attach
+spanish	coma	,	attach
+spanish	dos puntos	:	attach
+spanish	cerrar signo de interrogación	?	attach
+spanish	cierra signo de interrogación	?	attach
+spanish	signo de interrogación de cierre	?	attach
+spanish	cerrar interrogación	?	attach
+spanish	signo de interrogación	?	attach
+spanish	cerrar signo de exclamación	!	attach
+spanish	cierra signo de exclamación	!	attach
+spanish	signo de exclamación de cierre	!	attach
+spanish	cerrar exclamación	!	attach
+spanish	signo de exclamación	!	attach
+spanish	signo de admiración	!	attach
+spanish	abrir comillas	"	open
+spanish	abre comillas	"	open
+spanish	comillas de apertura	"	open
+spanish	comillas iniciales	"	open
+spanish	cerrar comillas	"	close
+spanish	cierra comillas	"	close
+spanish	comillas de cierre	"	close
+spanish	comillas finales	"	close
+spanish	abrir paréntesis	(	open
+spanish	abre paréntesis	(	open
+spanish	paréntesis de apertura	(	open
+spanish	cerrar paréntesis	)	close
+spanish	cierra paréntesis	)	close
+spanish	paréntesis de cierre	)	close
+french	point virgule	;	attach
+french	point d'interrogation	?	attach
+french	point d'exclamation	!	attach
+french	point final	.	attach
+french	point	.	attach
+french	virgule	,	attach
+french	deux points	:	attach
+french	ouvrir les guillemets	"	open
+french	ouvrez les guillemets	"	open
+french	ouvrir guillemets	"	open
+french	ouvrez guillemets	"	open
+french	guillemets ouvrants	"	open
+french	guillemet ouvrant	"	open
+french	fermer les guillemets	"	close
+french	fermez les guillemets	"	close
+french	fermer guillemets	"	close
+french	fermez guillemets	"	close
+french	guillemets fermants	"	close
+french	guillemet fermant	"	close
+french	fin des guillemets	"	close
+french	ouvrir la parenthèse	(	open
+french	ouvrez la parenthèse	(	open
+french	ouvrir parenthèse	(	open
+french	ouvrez parenthèse	(	open
+french	parenthèse ouvrante	(	open
+french	fermer la parenthèse	)	close
+french	fermez la parenthèse	)	close
+french	fermer parenthèse	)	close
+french	fermez parenthèse	)	close
+french	parenthèse fermante	)	close
+french	tiret	–	spaced
+german	komma	,	attach
+german	punkt	.	attach
+german	fragezeichen	?	attach
+german	ausrufezeichen	!	attach
+german	ausrufungszeichen	!	attach
+german	doppelpunkt	:	attach
+german	semikolon	;	attach
+german	strichpunkt	;	attach
+german	anführungszeichen unten	"	open
+german	anführungszeichen auf	"	open
+german	anführungszeichen oben	"	close
+german	anführungszeichen zu	"	close
+german	abführungszeichen	"	close
+german	klammer auf	(	open
+german	öffnende klammer	(	open
+german	klammer zu	)	close
+german	schließende klammer	)	close
+german	gedankenstrich	–	spaced
+italian	punto e virgola	;	attach
+italian	punto interrogativo	?	attach
+italian	punto di domanda	?	attach
+italian	punto esclamativo	!	attach
+italian	punto fermo	.	attach
+italian	punto	.	attach
+italian	virgola	,	attach
+italian	due punti	:	attach
+italian	apri virgolette	"	open
+italian	aperte virgolette	"	open
+italian	aperta virgolette	"	open
+italian	virgolette aperte	"	open
+italian	chiudi virgolette	"	close
+italian	chiuse virgolette	"	close
+italian	chiusa virgolette	"	close
+italian	virgolette chiuse	"	close
+italian	apri parentesi	(	open
+italian	aperta parentesi	(	open
+italian	parentesi aperta	(	open
+italian	chiudi parentesi	)	close
+italian	chiusa parentesi	)	close
+italian	parentesi chiusa	)	close
+italian	lineetta	–	spaced
+portuguese	ponto e vírgula	;	attach
+portuguese	ponto de interrogação	?	attach
+portuguese	ponto de exclamação	!	attach
+portuguese	ponto final	.	attach
+portuguese	ponto	.	attach
+portuguese	vírgula	,	attach
+portuguese	dois pontos	:	attach
+portuguese	abre aspas	"	open
+portuguese	abrir aspas	"	open
+portuguese	fecha aspas	"	close
+portuguese	fechar aspas	"	close
+portuguese	abre parênteses	(	open
+portuguese	abre parêntese	(	open
+portuguese	abrir parênteses	(	open
+portuguese	abrir parêntese	(	open
+portuguese	fecha parênteses	)	close
+portuguese	fecha parêntese	)	close
+portuguese	fechar parênteses	)	close
+portuguese	fechar parêntese	)	close
+portuguese	travessão	–	spaced
+english	new line	\n	break
+english	line break	\n	break
+spanish	nueva linea	\n	break
+spanish	salto de linea	\n	break

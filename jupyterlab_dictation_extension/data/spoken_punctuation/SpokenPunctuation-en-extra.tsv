@@ -1,0 +1,4 @@
+language	phrase	mark	kind
+english	open bracket	(	open
+english	close bracket	)	close
+english	newline	\n	break

@@ -1,0 +1,1300 @@
+import asyncio
+import difflib
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+from jupyterlab_dictation_extension import spoken_punctuation
+from jupyterlab_dictation_extension.models import MODELS
+from jupyterlab_dictation_extension.transcriber import REFERENCE
+from jupyterlab_dictation_extension.spoken_punctuation import (
+    LANGUAGES,
+    OPENING,
+    PREFIXES,
+    PUNCTUATION,
+    load,
+)
+from jupyterlab_dictation_extension.transcriber import (
+    CHUNK,
+    CONTEXT,
+    FRAME,
+    GATE,
+    HEARD,
+    HOLD,
+    LATEST,
+    LEAD,
+    LONGEST,
+    MARKS,
+    MEL_WIN,
+    QUIET,
+    SETTLE,
+    STEP,
+    THREADS,
+    Model,
+    NemotronModel,
+    NemotronStream,
+    listen,
+    listen_stream,
+    pieces,
+    words,
+)
+
+FIXTURE = Path(__file__).parent / "data" / "librispeech-1272-128104-0000.wav"
+SIZE = CHUNK // 2  # samples in a chunk
+
+
+def reader(pcm):
+    """The same reader the parec output goes through, fed pcm as s16le."""
+    stream = asyncio.StreamReader()
+    stream.feed_data(pcm)
+    stream.feed_eof()
+    return stream
+
+
+class Spoken(asyncio.StreamReader):
+    """The parec output as it is spoken: one 100 ms chunk a read, so listen() decodes every STEP chunks."""
+
+    count = 0  # the reads so far
+
+    async def read(self, n=-1):
+        self.count += 1
+        return await super().read(min(n, CHUNK))
+
+
+async def dictate(pcm, model):
+    """listen() on pcm as it is spoken; each final text and each draft, as (chunks read by then, text, whether a draft)."""
+    stream = Spoken()
+    stream.feed_data(pcm)
+    stream.feed_eof()
+    events = []
+    await listen(
+        stream,
+        model,
+        lambda text: events.append((stream.count, text, False)),
+        lambda text: events.append((stream.count, text, True)),
+        "en",
+    )
+    return events
+
+
+def final(events):
+    """The final texts among the events, each with the chunks read by then."""
+    return [(count, text) for count, text, draft in events if not draft]
+
+
+def joined(frames):
+    """The text the frames make at the caret, joined as src/text.ts joins them."""
+    written = ""
+    for _, text in frames:
+        if text:
+            attaches = re.match(r"[\s.,?!:;)\]]", text) or re.match(r'"(?=[\s.,?!:;)\]]|$)', text)
+            written += text if attaches else " " + text
+    return written.strip(" ")
+
+
+def displays(events):
+    """What the browser shows after each decode: (chunks read, the text at the caret, the draft after it)."""
+    written = []
+    for count, text, draft in events:
+        if draft:
+            yield count, joined(written), text
+        else:
+            written.append((count, text))
+
+
+def said(*levels):
+    """PCM of 100 ms chunks, each at one level."""
+    return np.repeat(np.array(levels, np.int16), SIZE).tobytes()
+
+
+def word(n, chunks=3):
+    """A word the stand-in model hears: chunks at level n * 1000."""
+    return [n * 1000] * chunks
+
+
+def hears(self, audio):
+    """A stand-in for Bark: each run of chunks at one level from 1000 up is the word w<level // 1000>, from its
+    first chunk; a pause between two words is a comma, a pause after the last word a full stop."""
+    level = np.round(audio[::SIZE] * 32768).astype(int)
+    found = []
+    for i in range(len(level)):
+        if level[i] >= 1000 and (i == 0 or level[i] != level[i - 1]):
+            if found and level[i - 1] < 1000:
+                found.append((",", i * SIZE))
+            found.append((f"▁w{level[i] // 1000}", i * SIZE))
+    if found and level[-1] < 1000:
+        found.append((".", len(level) * SIZE))
+    return found
+
+
+def tokens(text):
+    """Decoded tokens of text, all at sample 0."""
+    return [(token if token in MARKS else "▁" + token, 0) for token in re.findall(r"[\w']+|[.,?!]", text)]
+
+
+def hears_named(names):
+    """A stand-in for Bark: a run of chunks at level n * 1000 hears the word names[n - 1], from its first chunk."""
+
+    def decode(self, audio):
+        level = np.round(audio[::SIZE] * 32768).astype(int)
+        return [
+            (f"▁{names[value // 1000 - 1]}", i * SIZE)
+            for i, value in enumerate(level)
+            if value >= 1000 and (i == 0 or value != level[i - 1])
+        ]
+
+    return decode
+
+
+async def test_speech_becomes_text_on_cpu_without_torch_acc_model_27_transcribe_acc_model_22_cpu_acc_model_54_onnx(
+    bark_cache, monkeypatch
+):
+    # conftest imported the package before this test, so a fresh interpreter checks the imports at load.
+    block = "import sys; sys.modules['torch'] = None; import jupyterlab_dictation_extension"
+    subprocess.run([sys.executable, "-c", block], cwd=Path(__file__).parents[2], check=True)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    monkeypatch.setitem(sys.modules, "torch", None)  # any import of torch raises ImportError
+    with wave.open(str(FIXTURE)) as clip:
+        assert (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) == (16000, 1, 2)
+        pcm = clip.readframes(clip.getnframes())
+    model = Model(MODELS[0])
+    steps = []
+    await model.initialise(steps.append, threading.Event())  # downloads into the pytest cache on the first run only
+    assert {"type": "step", "step": "load", "state": "done"} in steps
+    texts = []
+
+    await listen(reader(pcm), model, texts.append, lambda text: None, "en")
+
+    for session in model.sessions[:4]:
+        assert session.get_providers() == ["CPUExecutionProvider"]
+        assert session.get_session_options().intra_op_num_threads == THREADS
+    heard = " ".join(words(" ".join(texts)))
+    for phrase in ("quilter", "apostle", "middle classes", "glad to welcome", "gospel"):
+        assert phrase in heard
+
+
+async def test_every_word_shows_within_3_s_of_being_spoken_acc_model_66_realtime(bark_cache, monkeypatch):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    # The fixture twice with the silence between the copies cut out: 10.7 s of audio, no pause in the speech.
+    pcm = samples[: loud[-1]].tobytes() + samples[loud[0] :].tobytes()
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+    # Where each word starts, from the decode of the whole audio
+    starts = [(words(text)[0], max(0, at)) for text, at in pieces(await model.transcribe(pcm, "en")) if words(text)]
+    took = []  # the seconds each decode of the dictation takes
+    transcribe = model.transcribe
+
+    async def timed(audio, language):
+        began = time.perf_counter()
+        found = await transcribe(audio, language)
+        took.append(time.perf_counter() - began)
+        return found
+
+    monkeypatch.setattr(model, "transcribe", timed)
+
+    events = await dictate(pcm, model)
+
+    assert final(events)[0][0] < len(pcm) // CHUNK  # final text came while the user still spoke
+    first = {}  # the chunks read when each word first shows, as the draft or as final text
+    for count, written, draft in displays(events):
+        at = 0
+        for heard in words(f"{written} {draft}"):  # against the next word of the whole decode it matches, within three
+            match = next((k for k in range(at, at + 3) if k < len(starts) and starts[k][0] == heard), None)
+            if match is not None:
+                first.setdefault(match, count)
+                at = match + 1
+    assert len(first) >= len(starts) - 2, (starts, events)
+    # The seconds of audio fed after a word's start before the decode that shows it; they do not depend on the load
+    fed = max(count / 10 - starts[k][1] / 16000 for k, count in first.items())
+    # In real time a decode may be running when that audio arrives, and then the decode that shows the word runs
+    assert fed + 2 * statistics.median(took) <= 3, (fed, sorted(took))
+
+
+def test_tokens_become_words_and_marks_acc_model_67_stream():
+    found = pieces([("▁Mister", 0), ("▁Quil", 3200), ("ter", 4480), (".", 5760), ("▁Is", 9600)])
+
+    # A word's tokens join, a mark stays apart, and each keeps the sample it starts at.
+    assert found == [[" Mister", 0], [" Quilter", 3200], [".", 5760], [" Is", 9600]]
+
+
+def test_a_skip_over_a_blank_ends_at_a_full_stop_acc_model_67_stream_def_text_3_punct():
+    names = ["▁w1", "▁w2", "▁w3", ",", ".", "<blank>"]
+    # What a stand-in model writes on each encoder frame and the frames it says to skip then: as Bark in a pause that
+    # holds noise, it says to skip 4 frames over a blank and writes the full stop on one frame among them
+    frames = [
+        ("▁w1", 1),
+        ("<blank>", 2),
+        (",", 1),  # skipped
+        ("<blank>", 2),
+        ("▁w3", 1),  # skipped
+        ("<blank>", 4),
+        ("<blank>", 1),
+        (".", 1),  # among the 4 frames to skip
+        ("<blank>", 1),
+        ("▁w2", 1),
+        ("<blank>", 4),  # the audio ends before the frames to skip do
+    ]
+
+    class Session:
+        def __init__(self, run):
+            self.run = run
+
+        def get_inputs(self):
+            return [None, SimpleNamespace(shape=(1, 1, 1))]
+
+    def joiner(_, inputs):
+        token, skip = frames[int(inputs["encoder_outputs"][0, 0, 0])]
+        logits = np.zeros(len(names) + 5)  # the tokens, blank last, then skips of 0 to 4 frames
+        logits[[names.index(token), len(names) + skip]] = 1
+        return [logits]
+
+    model = Model(MODELS[0])
+    model.sessions = (
+        Session(lambda _, inputs: (inputs["waveforms"], inputs["lengths"])),
+        Session(lambda _, inputs: (np.arange(len(frames), dtype=np.float32)[None, None, :], [len(frames)])),
+        Session(lambda _, inputs: (0, inputs["states_h"], inputs["states_c"])),
+        Session(joiner),
+        names,
+    )
+
+    # The full stop on a skipped frame is written; the comma and the word on one are not, as the model says
+    assert [token for token, _ in model._decode(np.zeros(0, np.float32))] == ["▁w1", ".", "▁w2"]
+
+
+async def test_fillers_are_removed_acc_text_50_fillers(monkeypatch):
+    def text(spoken):
+        return "".join(piece for piece, _ in pieces(tokens(spoken))).strip()
+
+    assert text("Um, I think, uh, we should go") == "I think, we should go"
+    assert text("Hmm the umbrella, er, and the hummus") == "the umbrella, and the hummus"
+    assert text("Erm, em, so UH yes") == "so yes"
+    # Speech the model hears as a filler alone sends no text.
+    monkeypatch.setattr(Model, "_decode", lambda self, audio: tokens("uh"))
+    texts, drafts = [], []
+
+    await listen(reader(np.full(16000, 8000, np.int16).tobytes()), Model(MODELS[0]), texts.append, drafts.append, "en")
+
+    assert texts == [] and set(drafts) == {""}
+
+
+def test_the_loader_reads_the_vendored_hex_data_acc_text_85_punctwords():
+    # The extension's code maps to the hex table it reads; the five other languages are carried for the future.
+    assert LANGUAGES == {
+        "en": "english",
+        "es": "spanish",
+        "fr": "french",
+        "de": "german",
+        "it": "italian",
+        "pt": "portuguese",
+    }
+    # The criterion's words, the hex aliases of them, and the supplement.
+    expected = {
+        ("comma",): ",",
+        ("full", "stop"): ".",
+        ("period",): ".",
+        ("question", "mark"): "?",
+        ("exclamation", "mark"): "!",
+        ("exclamation", "point"): "!",
+        ("colon",): ":",
+        ("semicolon",): ";",
+        ("semi", "colon"): ";",
+        ("open", "bracket"): "(",
+        ("close", "bracket"): ")",
+        ("open", "parenthesis"): "(",
+        ("close", "parenthesis"): ")",
+        ("open", "paren"): "(",
+        ("close", "paren"): ")",
+        ("open", "quote"): '"',
+        ("close", "quote"): '"',
+        ("end", "quote"): '"',
+        ("dash",): "–",
+        ("new", "line"): "\n",
+        ("line", "break"): "\n",
+        ("newline",): "\n",
+    }
+    assert {phrase: PUNCTUATION[phrase] for phrase in expected} == expected
+    # Only the promised marks are loaded; the hyphen is a join mark, so it stays a word.
+    assert set(PUNCTUATION.values()) == {".", ",", "?", "!", ":", ";", "(", ")", '"', "–", "\n"}
+    # The first-word hold set comes from the multi-word phrases; the opening and closing words from the kinds.
+    assert PREFIXES == {"begin", "close", "end", "exclamation", "full", "line", "new", "open", "question", "semi"}
+    assert OPENING == {"begin", "open"}
+    # The five other tables are vendored and read by their code.
+    assert load("es")[0][("coma",)] == "," and load("pt")[0][("travessão",)] == "–"
+
+
+def test_the_loader_drops_an_unpromised_mark_and_a_phrase_with_two_marks_acc_text_85_punctwords(monkeypatch, tmp_path):
+    table = tmp_path / "spoken-punctuation-hex.tsv"
+    table.write_text(
+        "language\tphrase\tmark\tkind\n"
+        "english\tcomma\t,\tattach\n"
+        "english\tcomma\t?\tattach\n"  # two marks: ambiguous, dropped
+        "english\thyphen\t-\tjoin\n"  # a kind the extension does not read
+        "english\tdash\t.\tspaced\n"  # the spaced kind places the en dash only
+        "english\tquestion mark\t?\tattach\n"
+        "french\tvirgule\t,\tattach\n"  # another language
+        "english\tbroken\n",  # not four fields
+    )
+    monkeypatch.setattr(spoken_punctuation, "FILES", (table,))
+
+    marks, prefixes, opening = spoken_punctuation.load("en")
+
+    assert marks == {("question", "mark"): "?"}
+    assert prefixes == {"question"} and opening == set()
+
+
+def test_every_spoken_punctuation_word_becomes_its_mark_acc_text_85_punctwords():
+    def written(spoken):
+        return "".join(piece for piece, _ in pieces(tokens(spoken))).strip(" ")
+
+    cases = {
+        "comma": "a, b",
+        "full stop": "a. b",
+        "question mark": "a? b",
+        "exclamation mark": "a! b",
+        "colon": "a: b",
+        "semicolon": "a; b",
+        "open bracket": "a (b",
+        "close bracket": "a) b",
+        "open quote": 'a "b',
+        "close quote": 'a" b',
+        "dash": "a – b",
+        "new line": "a\nb",
+    }
+    for phrase, expected in cases.items():
+        assert written(f"a {phrase} b") == expected, phrase
+    # The hex aliases of the criterion's words and the supplement's newline.
+    aliases = {
+        "period": "a. b",
+        "exclamation point": "a! b",
+        "semi colon": "a; b",
+        "open parenthesis": "a (b",
+        "open paren": "a (b",
+        "close parenthesis": "a) b",
+        "close paren": "a) b",
+        "begin quote": 'a "b',
+        "end quote": 'a" b',
+        "unquote": 'a" b',
+        "line break": "a\nb",
+        "newline": "a\nb",
+    }
+    for phrase, expected in aliases.items():
+        assert written(f"a {phrase} b") == expected, phrase
+    # A word is whole and case does not matter; a word that only contains the command word stays
+    assert written("A Comma B") == "A, B"
+    assert written("commas are") == "commas are"
+    assert written("periods are") == "periods are"
+    # The literal word becomes the mark too: there is no context rule, as the research accepts
+    assert written("the comma is missing") == "the, is missing"
+
+
+def test_the_loretoparisi_unigram_regression_stays_dead_acc_text_85_punctwords():
+    def written(spoken):
+        return "".join(piece for piece, _ in pieces(tokens(spoken))).strip(" ")
+
+    # The old data read every contiguous run of a row's words, so these ordinary words became
+    # marks. None is a phrase of the hex table, so each stays the word it is.
+    for word in ("full", "new", "line", "point", "question", "quote", "double", "end", "stop", "marks", "hyphen"):
+        assert written(f"a {word} b") == f"a {word} b", word
+
+
+def test_an_ambiguous_or_unlisted_spoken_form_stays_a_word_acc_text_85_punctwords():
+    def written(spoken):
+        return "".join(piece for piece, _ in pieces(tokens(spoken))).strip(" ")
+
+    # A form the data names under more than one mark is ambiguous and dropped; hex names none, so
+    # these strings of the old data are ordinary words.
+    for phrase in ("bracket", "brackets", "square bracket", "paren", "parenthesis", "open", "close", "mark"):
+        assert written(f"a {phrase} b") == f"a {phrase} b", phrase
+    # The old opening and closing words are gone with their data: only the hex kinds decide.
+    for phrase in ("left parenthesis", "right parenthesis"):
+        assert written(f"a {phrase} b") == f"a {phrase} b", phrase
+    # A form the data does not carry, and a mark this extension does not promise, stay words.
+    for phrase in ("fullstop", "dot dot dot", "ellipsis", "hashtag", "hyphen"):
+        assert written(f"a {phrase} b") == f"a {phrase} b", phrase
+
+
+def test_a_spoken_mark_joins_the_word_on_its_side_acc_text_85_punctwords():
+    def written(spoken):
+        return "".join(piece for piece, _ in pieces(tokens(spoken))).strip(" ")
+
+    # An opening mark joins the word after it and a closing mark the word before it
+    assert written("open bracket hello close bracket") == "(hello)"
+    assert written("open quote hello close quote") == '"hello"'
+    assert written("open bracket close bracket") == "()"
+    # A phrase that begins with close or end closes, and one that begins with begin opens
+    assert written("open parenthesis hello close parenthesis") == "(hello)"
+    assert written("begin quote hello end quote") == '"hello"'
+    # A dash keeps one space on each side
+    assert written("hello dash world") == "hello – world"
+    # A newline attaches after the word before it, and the word after it starts at column 0
+    assert written("hello new line world") == "hello\nworld"
+    assert written("hello newline world") == "hello\nworld"
+    # The same mark from the model next to the spoken word's mark collapses; a different one stays
+    assert written("a comma, b") == "a, b"
+    assert written("a , comma b") == "a, b"
+    assert written("a period. b") == "a. b"
+    assert written("a comma. b") == "a,. b"
+    # The model's own marks do not collapse with each other
+    assert written("a . . . b") == "a... b"
+
+
+async def test_a_spoken_mark_between_two_words_is_written_as_its_mark_while_the_dictation_runs_acc_text_85_punctwords(
+    monkeypatch,
+):
+    monkeypatch.setattr(Model, "_decode", hears_named(["hello", "comma", "world"]))
+
+    # hello, comma, world, then a pause that makes the words final
+    events = await dictate(said(*[1000] * 3, *[2000] * 3, *[3000] * 3, *[0] * 30), Model(MODELS[0]))
+
+    assert joined(final(events)) == "hello, world"
+    # The spoken word is never written as a word
+    assert all("comma" not in text for _, text in final(events))
+
+
+async def test_a_two_word_spoken_mark_joins_when_its_words_become_final_apart_acc_text_85_punctwords(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears_named(["hello", "full", "stop"]))
+
+    # hello, full, a 3 s pause that makes "full" final on its own, then stop
+    events = await dictate(
+        said(*[1000] * 3, *[2000] * 3, *[0] * 30, *[3000] * 3, *[0] * 30), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "hello."
+    assert all("full" not in text and "stop" not in text for _, text in final(events))
+
+
+async def test_a_two_word_opening_mark_joins_when_its_words_become_final_apart_acc_text_85_punctwords(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears_named(["open", "bracket", "hello"]))
+
+    # open, a 3 s pause that makes it final on its own, then bracket hello
+    events = await dictate(
+        said(*[1000] * 3, *[0] * 30, *[2000] * 3, *[3000] * 3, *[0] * 30), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "(hello"
+    assert all("open" not in text and "bracket" not in text for _, text in final(events))
+
+
+async def test_a_three_word_square_bracket_phrase_is_written_literally_acc_text_85_punctwords(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears_named(["open", "square", "bracket", "hello"]))
+
+    # open square, a 2.3 s pause that makes them final apart, then bracket hello: every word is written as spoken,
+    # since the phrase is not a spoken mark and the pause does not lose the words after it
+    events = await dictate(
+        said(*[1000] * 3, *[2000] * 3, *[0] * 23, *[3000] * 3, *[4000] * 3, *[0] * 30), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "open square bracket hello"
+
+    # The same phrase without the pause: its three words stay words
+    events = await dictate(said(*[1000] * 3, *[2000] * 3, *[3000] * 3, *[0] * 30), Model(MODELS[0]))
+
+    assert joined(final(events)) == "open square bracket"
+
+
+async def test_a_spoken_phrase_the_data_does_not_carry_stays_a_word_acc_text_85_punctwords(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears_named(["hello", "fullstop", "world"]))
+
+    # "fullstop" is not a form in the data; it stays a word, also when a pause makes it final on its own
+    events = await dictate(
+        said(*[1000] * 3, *[2000] * 3, *[0] * 30, *[3000] * 3, *[0] * 30), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "hello fullstop world"
+
+
+async def test_an_opening_mark_waits_for_the_word_it_opens_acc_text_85_punctwords(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears_named(["open", "bracket", "hello"]))
+
+    # open bracket, a 3 s pause that makes the mark final on its own, then the word it opens
+    events = await dictate(
+        said(*[1000] * 3, *[2000] * 3, *[0] * 30, *[3000] * 3, *[0] * 30), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "(hello"
+
+
+async def test_a_word_goes_out_once_the_speech_after_it_settles_it_acc_model_67_stream(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears)
+    model = Model(MODELS[0])
+
+    # Without a pause, a word goes out once SETTLE chunks of speech have followed its start.
+    frames = final(await dictate(said(*word(1), *word(2), *word(3), *word(4), *word(5), *word(6)), model))
+    assert frames[0][1] == "w1" and SETTLE <= frames[0][0] < SETTLE + STEP, frames
+    assert joined(frames) == "w1 w2 w3 w4 w5 w6"
+    # A pause does not count: a word before one goes out after LATEST chunks, before the pause ends.
+    frames = final(await dictate(said(*word(1), *[0] * 40), model))
+    assert frames[0][1] == "w1" and LATEST <= frames[0][0] < LATEST + STEP, frames
+
+
+async def test_a_mark_waits_for_the_next_word_and_the_rest_comes_at_the_end_acc_model_67_stream_def_text_3_punct(
+    monkeypatch,
+):
+    monkeypatch.setattr(Model, "_decode", hears)
+
+    # While the pause runs, each decode ends w1 with a full stop; w2 makes it a comma.
+    events = await dictate(said(*word(1), *[0] * 20, *word(2), *[0] * 8), Model(MODELS[0]))
+
+    # w1 is final in the pause without a mark; its mark comes with w2, and the last mark at the end.
+    assert [text for _, text in final(events)] == ["w1", ", w2."]
+
+
+async def test_the_draft_holds_the_words_heard_and_not_final_yet_acc_text_70_draft(monkeypatch):
+    monkeypatch.setattr(Model, "_decode", hears)
+
+    events = await dictate(said(*word(1), *[0] * 20, *word(2), *[0] * 8), Model(MODELS[0]))
+
+    drafts = [(count, text) for count, text, draft in events if draft]
+    # A word shows once HEARD chunks have followed its start, not before: until then the audio may end inside it.
+    assert [text for count, text in drafts if count < HEARD] == [""] * ((HEARD - 1) // STEP)
+    # Each draft takes the place of the one before: the mark before a word shows with it, the mark after the last
+    # word does not, and a word that is final leaves the draft.
+    changes = [text for n, (_, text) in enumerate(drafts) if n == 0 or text != drafts[n - 1][1]]
+    assert changes == ["", "w1", "", ", w2", ""]
+    # A draft follows every decode, also the one that makes text final, and the last one is empty.
+    for n, (count, text, draft) in enumerate(events):
+        assert draft or events[n + 1] == (count, events[n + 1][1], True), events
+    assert events[-1][1:] == ("", True)
+
+
+async def test_a_long_pause_keeps_its_last_quiet_chunks_acc_model_67_stream(monkeypatch):
+    heard = []
+
+    def decode(self, audio):
+        heard.append(np.round(audio[::SIZE] * 32768).astype(int))
+        return hears(self, audio)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+
+    # A 6 s pause; its last chunk holds a soft sound, under the gate.
+    frames = final(await dictate(said(*word(1), *[0] * 59, 100, *word(2)), Model(MODELS[0])))
+
+    def quiet_run(levels):  # the longest run of chunks under the gate
+        runs = "".join("q" if level < GATE * 32768 else "s" for level in levels).split("s")
+        return max(len(run) for run in runs)
+
+    assert max(quiet_run(levels) for levels in heard) == QUIET
+    assert 100 in heard[-1]  # the soft sound before the speech goes on is kept
+    assert len(heard) <= (3 + QUIET + 3) // STEP + 1  # no decode while the pause outlasts QUIET
+    assert joined(frames) == "w1, w2"
+
+
+async def test_a_word_under_the_gate_before_a_pause_is_written_def_text_4_quiet_acc_text_70_draft(monkeypatch):
+    heard = []
+
+    def decode(self, audio):  # a stand-in that hears words a tenth as loud: w1 at level 100, under the gate
+        heard.append(audio.size)
+        return hears(self, audio * 10)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+    assert 200 < GATE * 32768 <= 1000
+
+    # A word over the gate, two under it that start 0.5 s and 1.1 s into the quiet chunks, a 4 s pause, the stop
+    soft = said(*word(1), *[0] * 5, *[100] * 3, *[0] * 3, *[200] * 3, *[0] * 40)
+    events = await dictate(soft, Model(MODELS[0]))
+    assert joined(final(events)) == "w10, w1, w2."
+    # Each word the draft showed is written; the code that cut the pause from its first quiet chunk showed w1 and
+    # w2 and wrote neither, not at the stop either
+    shown = {heard for _, _, draft in displays(events) for heard in draft.replace(",", "").split()}
+    assert shown == {"w10", "w1", "w2"}
+    # The pause begins after w2, which starts in chunk 14: no decode once QUIET chunks have followed, but the stop's
+    assert len(heard) <= (15 + QUIET) // STEP + 1
+    # The speech goes on after the pause
+    assert joined(final(await dictate(soft + said(*word(2)), Model(MODELS[0])))) == "w10, w1, w2, w20"
+
+    def early(self, audio):  # a stand-in that hears each word start one chunk early, in the quiet chunk before it
+        return [(token, at - SIZE) for token, at in hears(self, audio)]
+
+    monkeypatch.setattr(Model, "_decode", early)
+    # Speech follows each of these words, so none makes its first chunk speech: w1 goes out once SETTLE chunks over the
+    # gate have followed it, the 4 quiet chunks among them not counted
+    frames = final(await dictate(said(*[level for n in range(1, 8) for level in (0, *word(n))]), Model(MODELS[0])))
+    assert frames[0] == (SETTLE + 4, "w1"), frames
+
+
+async def test_audio_without_speech_is_not_decoded_acc_model_67_stream(monkeypatch):
+    heard = []
+
+    def decode(self, audio):
+        heard.append(np.round(audio[::SIZE] * 32768).astype(int))
+        return hears(self, audio)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+
+    # 1 s of silence with a sound under the gate, then a word; in audio without speech Bark hears "Okay".
+    frames = final(await dictate(said(*[0] * 9, 100, *word(1, 2 * STEP)), Model(MODELS[0])))
+
+    assert all(levels.max() == 1000 for levels in heard) and len(heard) <= 3  # each decode hears the word
+    assert joined(frames) == "w1"
+    # A dictation stopped before any speech is not decoded either.
+    heard.clear()
+    assert await dictate(said(*[0] * 39, 100), Model(MODELS[0])) == [] and heard == []
+
+
+async def test_the_quiet_audio_before_the_first_word_is_cut_def_text_5_firstword_acc_model_67_stream(monkeypatch):
+    heard = []
+
+    def decode(self, audio):
+        heard.append(np.round(audio[::SIZE] * 32768).astype(int))
+        return hears(self, audio)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+
+    def lead(levels):  # the chunks a decode hears before the first word
+        return int(np.argmax(levels >= 1000))
+
+    # 2 s without speech, then six words; after such a lead Bark writes the first words in lower case
+    frames = final(await dictate(said(*[0] * 20, *[level for n in range(1, 7) for level in word(n)]), Model(MODELS[0])))
+    # The first decode hears the lead whole and leaves LEAD chunks of it to the later ones
+    assert lead(heard[0]) == 20 and {lead(levels) for levels in heard[1:]} == {LEAD}, [lead(levels) for levels in heard]
+    # w1 is final as early as without a lead: once SETTLE chunks of speech have followed its start
+    assert frames[0][1] == "w1" and 20 + SETTLE <= frames[0][0] < 20 + SETTLE + STEP, frames
+    assert joined(frames) == "w1 w2 w3 w4 w5 w6"
+
+    def deaf(self, audio):  # the fourth decode does not hear w1: its first word is w2
+        found = decode(self, audio)
+        return found[1:] if len(heard) == 4 else found
+
+    monkeypatch.setattr(Model, "_decode", deaf)
+    heard.clear()
+    # w1, 0.3 s without speech, then five words: the cut ends before the first chunk over the gate, so w1 stays
+    spoken = said(*[0] * 20, *word(1), *[0] * 3, *[level for n in range(2, 7) for level in word(n)])
+    assert joined(final(await dictate(spoken, Model(MODELS[0])))) == "w1, w2 w3 w4 w5 w6"
+    assert all(lead(levels) == LEAD for levels in heard[1:])
+
+
+async def test_the_audio_decoded_stays_bounded_acc_model_67_stream(monkeypatch):
+    heard = []
+
+    def decode(self, audio):
+        heard.append(audio.size)
+        return hears(self, audio)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+    model = Model(MODELS[0])
+
+    # 60 s of speech without a pause: CONTEXT before the last word sent and what is not sent yet.
+    levels = [level for n in range(200) for level in word(n % 9 + 1)]
+    frames = final(await dictate(said(*levels), model))
+    assert joined(frames) == " ".join(f"w{n % 9 + 1}" for n in range(200))  # each word once, in order
+    assert max(heard) <= CONTEXT + (SETTLE + 2 * STEP + 3) * SIZE
+    # 40 s of loud noise with no word in it: LONGEST at most.
+    heard.clear()
+    assert final(await dictate(said(*[500] * 400), model)) == []
+    assert max(heard) == LONGEST
+
+
+async def test_a_word_after_a_pause_keeps_the_audio_its_mark_is_decided_on_acc_model_67_stream_def_text_3_punct(
+    monkeypatch,
+):
+    heard = []
+
+    def decode(self, audio):
+        heard.append(audio.size)
+        return hears(self, audio)
+
+    monkeypatch.setattr(Model, "_decode", decode)
+    # 6 s of words, a 2.5 s pause, three words, and the quiet after them: the word after the pause is final by
+    # LATEST 10.8 s in, so its decode holds the start of the dictation and must not lose it to a shorter cap.
+    spoken = said(
+        *[level for n in range(20) for level in word(n % 9 + 1)],
+        *[0] * 25,
+        *[level for n in range(1, 4) for level in word(n)],
+        *[0] * 25,
+    )
+    frames = final(await dictate(spoken, Model(MODELS[0])))
+    assert joined(frames) == ", ".join([" ".join(f"w{n % 9 + 1}" for n in range(20)), "w1 w2 w3."])
+    assert max(heard) == 108 * SIZE  # the decode that sends w1 after the pause hears the audio from sample 0
+
+
+async def test_text_goes_on_after_the_last_word_sent_acc_model_67_stream(monkeypatch):
+    # w1 0.5 s, w2 0.4 s from chunk 5, then 0.5 s words; the decodes after the one that sends w2 hear it otherwise.
+    spoken = said(*word(1, 5), *word(2, 4), *word(3, 5), *word(4, 5), *word(5, 5), *word(6, 5), *word(7, 5))
+    model = Model(MODELS[0])
+    sent = -(-(5 + SETTLE) // STEP) * STEP  # the chunks heard by the decode that sends w2
+
+    def reheard(self, audio):  # later decodes hear w2 as x2, a frame later
+        found = hears(self, audio)
+        late = audio.size > sent * SIZE
+        return [("▁x2", at + FRAME) if late and token == "▁w2" else (token, at) for token, at in found]
+
+    monkeypatch.setattr(Model, "_decode", reheard)
+    assert joined(final(await dictate(spoken, model))) == "w1 w2 w3 w4 w5 w6 w7"  # x2 stands for w2: not sent again
+
+    def lost(self, audio):  # later decodes lose w2; w3 is the nearest word, yet further than a word moves
+        late = audio.size > sent * SIZE
+        return [(token, at) for token, at in hears(self, audio) if not (late and token == "▁w2")]
+
+    monkeypatch.setattr(Model, "_decode", lost)
+    assert joined(final(await dictate(spoken, model))) == "w1 w2 w3 w4 w5 w6 w7"  # nothing lost, nothing sent twice
+
+
+def marked(text):
+    """Each word of text in lower case, with whether it starts with a capital and the mark after it."""
+    found = re.findall(r"([A-Za-z']+)([.,?!:;]?)", text.replace("Mr.", "Mister"))
+    return [(word.lower(), word[0].isupper(), mark) for word, mark in found]
+
+
+async def test_punctuation_and_capitals_come_from_the_speech_on_both_sides_acc_model_67_stream_def_text_3_punct(
+    bark_cache,
+):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    said, again = samples[: loud[-1]], samples[loud[0] :]  # without the silence after the speech, and before it
+    # The sentence with 400 ms of its quiet before it and 100 ms after it, so the first offset cuts no speech, and
+    # again with 100 ms on each side
+    opening = samples[loud[0] - 4 * SIZE : loud[-1] + SIZE]
+    speech = opening[3 * SIZE :]
+    pause = np.zeros(11200, np.int16)  # 700 ms, a breath
+    rng = np.random.default_rng(7)
+
+    def hiss(seconds, level):
+        """White noise at level dBFS, under the gate: what a microphone gives in a pause."""
+        return (rng.standard_normal(seconds * 16000) * 10 ** (level / 20) * 32768).astype(np.int16)
+
+    # The quietest 20 ms between "apostle" and "of" and between "glad" and "to", and the gap before "gospel"
+    first, second, third = 31360, 64640, 77920
+    streams = [
+        np.concatenate(  # breath pauses inside the sentence; the last before its last word
+            [samples[:first], pause, samples[first:second], pause, samples[second:third], pause, samples[third:]]
+        ),
+        np.concatenate([said, np.zeros(16000, np.int16), again]),  # a sentence end at a 1 s pause
+        np.concatenate([opening, hiss(3, -46), speech]),  # a sentence end at a 3 s pause that holds noise
+        np.concatenate([opening, hiss(6, -60), speech]),  # and at a 6 s pause with softer noise
+    ]
+    # Each stream at 6 offsets: its start cut by 0.3 to 2.3 s in steps of 0.4 s, so the decodes fall at other places in
+    # the speech; the code that cut the speech into stretches lost the sentence end at 1.9 s and 2.3 s, and the decoder
+    # whose skips passed the frame with the full stop lost it at the pauses with noise
+    dictations = [stream[offset * SIZE :].tobytes() for stream in streams for offset in range(3, 24, 4)]
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+
+    async def check(worker, share):
+        """The uncut decode and the dictation of each stream this worker takes, with the words heard alike."""
+        found = []
+        for pcm in share:
+            uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
+            got = joined(final(await dictate(pcm, worker)))
+            expected, have = marked(uncut), marked(got)
+            blocks = difflib.SequenceMatcher(None, [w for w, _, _ in expected], [w for w, _, _ in have]).get_matching_blocks()
+            # The first two words, cut by the offset, may be heard otherwise
+            same = [(expected[i + k], have[j + k]) for i, j, n in blocks for k in range(n) if i + k >= 2]
+            found.append((uncut, got, len(expected), same))
+        return found
+
+    # Six workers on the one loaded model decode six dictations at a time.
+    workers = [Model(MODELS[0]) for _ in range(6)]
+    for worker in workers:
+        worker.sessions = model.sessions
+    results = await asyncio.gather(*(check(worker, dictations[n::6]) for n, worker in enumerate(workers)))
+
+    for share in results:
+        for stream, (uncut, got, count, same) in enumerate(share):  # a worker's share holds each stream once, in order
+            assert len(same) >= count - 3, (uncut, got)  # a word may be heard otherwise
+            # Every word heard alike has the capital and the mark of the uncut decode: none added, none lost.
+            assert all(want == have for want, have in same), (uncut, got)
+            assert stream == 0 or "gospel. M" in got, got  # the sentence end at a pause has its full stop
+
+
+async def test_a_breath_pause_keeps_its_clause_running_def_text_3_punct(bark_cache):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    pause = np.zeros(40000, np.int16)  # 2.5 s of zeros, the pause the defect measured
+    # The one sentence with a pause after "apostle", "classes" and "glad", the quietest point between each pair
+    pcm = np.concatenate(
+        [samples[:31200], pause, samples[31200:51840], pause, samples[51840:64640], pause, samples[64640:]]
+    ).tobytes()
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+
+    got = joined(final(await dictate(pcm, model)))
+
+    # The sentence stays one: no full stop, question mark or exclamation mark inside it
+    assert not re.search(r"[.?!]", got.rstrip(".")), got
+    # The words after the pauses keep the comma the speech gives them and the model's lower case; the code before
+    # wrote "classes. And" from a decode whose start the length cut had moved into the quiet lead
+    assert "apostle of the middle" in got and "classes, and" in got and "glad to welcome" in got, got
+
+
+async def test_the_first_words_after_a_quiet_lead_have_the_capital_of_the_uncut_decode_def_text_5_firstword(bark_cache):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    speech = samples[loud[0] - SIZE : loud[-1] + SIZE]
+    hiss = (np.random.default_rng(7).standard_normal(32000) * 10 ** (-60 / 20) * 32768).astype(np.int16)
+    # A dictation starts without speech, as after the click on the button: 2 s, 2.08 s or 1.04 s of zeros, or 2 s of
+    # noise at -60 dBFS; the code that kept such a lead wrote "mister Quilter" or "mister quilter"
+    leads = [np.zeros(32000, np.int16), np.zeros(33280, np.int16), np.zeros(16640, np.int16), hiss]
+    dictations = [np.concatenate([lead, speech, np.zeros(16000, np.int16)]).tobytes() for lead in leads]
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+
+    async def check(worker, pcm):
+        uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
+        return uncut, joined(final(await dictate(pcm, worker)))
+
+    workers = [Model(MODELS[0]) for _ in dictations]
+    for worker in workers:
+        worker.sessions = model.sessions
+    for uncut, got in await asyncio.gather(*(check(worker, pcm) for worker, pcm in zip(workers, dictations))):
+        assert words(got) == words(uncut), (uncut, got)  # the cut of the lead takes no word
+        # The first two words have the capital of the uncut decode and no mark that it has not ("mister. Quilter")
+        assert marked(got)[:2] == marked(uncut)[:2] == [("mister", True, ""), ("quilter", True, "")], (uncut, got)
+
+
+async def test_words_under_the_gate_before_a_pause_are_written_def_text_4_quiet_acc_text_70_draft(bark_cache):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    speech = samples[loud[0] - SIZE : loud[-1] + SIZE]
+    cut = 64640 - (loud[0] - SIZE)  # the quietest 20 ms between "glad" and "to"
+    # The sentence with "to welcome his gospel" 25 dB lower: every chunk of them is under the gate
+    soft = np.concatenate([speech[:cut], (speech[cut:] * 10 ** (-25 / 20)).astype(np.int16)])
+    tail = soft[-(-cut // SIZE) * SIZE :].astype(np.float32) / 32768
+    assert max(np.sqrt(np.mean(tail[n : n + SIZE] ** 2)) for n in range(0, tail.size, SIZE)) < GATE
+    hiss = (np.random.default_rng(7).standard_normal(48000) * 10 ** (-60 / 20) * 32768).astype(np.int16)
+    # A 3 s pause that holds noise at -60 dBFS, then the stop, or the sentence again and the stop
+    dictations = [np.concatenate([soft, hiss]).tobytes(), np.concatenate([soft, hiss, speech]).tobytes()]
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+
+    async def check(worker, pcm):
+        uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
+        return uncut, await dictate(pcm, worker)
+
+    workers = [Model(MODELS[0]) for _ in dictations]
+    for worker in workers:
+        worker.sessions = model.sessions
+    for uncut, events in await asyncio.gather(*(check(worker, pcm) for worker, pcm in zip(workers, dictations))):
+        got = joined(final(events))
+        whole = words(got)
+        # Every word of the uncut decode is written; the code that cut the pause from its first quiet chunk lost
+        # "his gospel"
+        assert whole == words(uncut) and whole[13:17] == ["to", "welcome", "his", "gospel"], (uncut, got)
+        # and each of the four showed as the draft at its place before it was final
+        drafted = {
+            (len(words(written)) + n, heard)
+            for _, written, draft in displays(events)
+            for n, heard in enumerate(words(draft))
+        }
+        assert drafted >= set(enumerate(whole[13:17], 13)), events
+    assert "gospel. M" in got, got  # the sentence end at the pause has its full stop
+
+
+async def test_a_dictation_shows_its_words_as_the_draft_before_they_are_final_acc_text_70_draft(bark_cache):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    # The sentence, a 1 s pause, the sentence again
+    pcm = np.concatenate([samples[: loud[-1]], np.zeros(16000, np.int16), samples[loud[0] :]]).tobytes()
+    model = Model(MODELS[0])
+    await model.initialise(lambda frame: None, threading.Event())
+
+    events = await dictate(pcm, model)
+
+    whole = words(joined(final(events)))  # the words of the final text
+    drafted, other = set(), []
+    for count, written, draft in displays(events):
+        assert draft[-1:] not in tuple(MARKS), events  # the mark after the draft's last word waits, as in the final text
+        place = len(words(written))  # the draft's words stand after the final text so far
+        for n, heard in enumerate(words(draft)):
+            if whole[place + n : place + n + 1] == [heard]:
+                drafted.add(place + n)
+            else:
+                other.append((count, heard))
+    # Each word shows as the draft before it is final; the last words become final at the stop.
+    assert len(drafted) >= len(whole) - 3, (sorted(drafted), events)
+    # A draft word may change before it is final (Mr, Mister); a word cut where the audio ends does not show.
+    assert len(other) <= 3, other
+    assert events[-1][1:] == ("", True)  # the last text takes its draft away
+
+
+def nemotron():
+    """The streaming entry of the model list."""
+    return next(entry for entry in MODELS if entry.get("kind") == "streaming")
+
+
+async def loaded_nemotron(nemotron_cache):
+    """The real streaming model, initialised: the cache seeded or downloaded, loaded and self-tested."""
+    model = NemotronModel(nemotron())
+    await model.initialise(lambda frame: None, threading.Event())
+    return model
+
+
+async def test_nemotron_breath_pauses_leave_no_inner_stop_acc_model_69_nemotron(nemotron_cache):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    # 0.8 s of zeros at 2.0 s and 3.2 s: two breaths inside the sentence, one stream state across both
+    pause = np.zeros(int(0.8 * 16000), np.int16)
+    pcm = np.concatenate((samples[:32000], pause, samples[32000:51200], pause, samples[51200:]))
+    pcm = pcm.tobytes()
+    model = await loaded_nemotron(nemotron_cache)
+
+    # The word starts of the whole decode, then the dictation of the same audio as parec reads it.
+    starts = [max(0, at) for text, at in await model.transcribe(pcm, "en") if text.startswith("▁") and words(text)]
+    assert len(starts) == len(words(REFERENCE))
+    events = await dictate(pcm, model)
+    heard = " ".join(text for _, text in final(events))
+
+    assert words(heard) == words(REFERENCE), heard
+    assert not set(heard) & set("?!") and "." not in heard, heard  # a breath is no sentence end
+    # Every word was sent within 3 s of the token that starts it: a pause adds no wait of its own.
+    sent = ""
+    first = {}
+    for count, text in final(events):
+        sent = f"{sent} {text}".strip()
+        for k in range(len(words(sent))):
+            first.setdefault(k, count)
+    assert len(first) == len(starts), (first, starts)
+    fed = max(first[k] / 10 - starts[k] / 16000 for k in range(len(starts)))
+    assert fed <= 3, fed
+
+
+async def test_nemotron_words_show_within_3_s_of_being_spoken_acc_model_69_nemotron(nemotron_cache, monkeypatch):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
+    # The fixture twice with the silence between the copies cut out: 10.7 s of audio, no pause in the speech.
+    pcm = samples[: loud[-1]].tobytes() + samples[loud[0] :].tobytes()
+    model = await loaded_nemotron(nemotron_cache)
+    # Where each word starts, from the decode of the whole audio.
+    starts = [(words(text)[0], max(0, at)) for text, at in pieces(await model.transcribe(pcm, "en")) if words(text)]
+
+    took = []  # the seconds each feed of the dictation takes
+    begin = model.start
+
+    def start():
+        state = begin()
+        feed = state.feed
+
+        def timed(pcm):
+            began = time.perf_counter()
+            found = feed(pcm)
+            took.append(time.perf_counter() - began)
+            return found
+
+        state.feed = timed
+        return state
+
+    monkeypatch.setattr(model, "start", start)
+
+    events = await dictate(pcm, model)
+
+    assert final(events)[0][0] < len(pcm) // CHUNK  # final text came while the user still spoke
+    # The chunks read when each word of the final text first shows; only the final frames are read, drafts ignored.
+    first = {}
+    shown = ""
+    for count, text in final(events):
+        shown = f"{shown} {text}".strip()
+        for k in range(len(words(shown))):
+            first.setdefault(k, count)
+    assert len(first) == len(starts), (starts, events)
+    # The seconds of audio fed after a word's start before the feed that shows it; a feed may still be running
+    fed = max(count / 10 - starts[k][1] / 16000 for k, count in first.items())
+    assert fed + 2 * statistics.median(took) <= 3, (fed, sorted(took))
+
+
+async def test_nemotron_a_held_word_shows_as_the_draft_and_goes_final_in_a_pause_acc_model_69_nemotron(
+    nemotron_cache, monkeypatch
+):
+    with wave.open(str(FIXTURE)) as clip:
+        samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
+    # 2.5 s of zeros at 2.0 s splits "apostle": its tokens come out before the pause, and the word waits
+    pause = np.zeros(int(2.5 * 16000), np.int16)
+    pcm = np.concatenate((samples[:32000], pause, samples[32000:])).tobytes()
+    model = await loaded_nemotron(nemotron_cache)
+    feeds = []  # the tokens each feed returns
+    begin = model.start
+
+    def start():
+        state = begin()
+        feed = state.feed
+
+        def counted(pcm):
+            found = feed(pcm)
+            feeds.append(found)
+            return found
+
+        state.feed = counted
+        return state
+
+    monkeypatch.setattr(model, "start", start)
+    stream = Spoken()
+    stream.feed_data(pcm)
+    stream.feed_eof()
+    events = []  # (chunks read, text, whether a draft)
+    await listen_stream(
+        stream,
+        model,
+        lambda text: events.append((stream.count, text, False)),
+        lambda text: events.append((stream.count, text, True)),
+        lambda rms: None,
+    )
+
+    split = next(
+        (i for i, found in enumerate(feeds) if any(text.lstrip("▁").startswith("ap") for text, _ in found)), None
+    )
+    token_start = next((at for found in feeds for text, at in found if text.lstrip("▁").startswith("ap")), None)
+    drafted = next((count for count, text, draft in events if draft and "apost" in text), None)
+    final = next((count for count, text, draft in events if not draft and "apost" in text), None)
+    assert split is not None and token_start is not None and drafted is not None, (feeds, events)
+    assert drafted == split + 1, (split, drafted)  # the feed after its token shows the split word as the draft
+    assert final is not None and final - drafted <= 30, (drafted, final)  # and it goes final within 3 s
+    assert final / 10 - token_start / 16000 <= 3, (token_start, final)  # 3 s from the token's own start
+    assert words(" ".join(text for _, text, draft in events if not draft)) == words(REFERENCE)
+    assert sum("apostle" in text for _, text, draft in events if not draft) == 1  # once, not resent
+
+
+def test_the_unknown_token_is_not_written_acc_model_69_nemotron():
+    class Meta:
+        custom_metadata_map = {
+            "window_size": "65",
+            "chunk_shift": "56",
+            "vocab_size": "1024",
+            "cache_last_channel_dim1": "1",
+            "cache_last_channel_dim2": "1",
+            "cache_last_channel_dim3": "1",
+            "cache_last_time_dim3": "1",
+            "pred_hidden": "1",
+        }
+
+    class Encoder:
+        def get_modelmeta(self):
+            return Meta()
+
+        def run(self, names, inputs):
+            return [
+                np.zeros((1, 1, 7), np.float32),
+                np.array([7]),
+                inputs["cache_last_channel"],
+                inputs["cache_last_time"],
+                np.array([0], np.int64),
+            ]
+
+    class Decoder:
+        def run(self, names, inputs):
+            zero = np.zeros((2, 1, 1), np.float32)
+            return [np.zeros((1, 1, 1), np.float32), np.array([1]), zero, zero]
+
+    class Joiner:
+        def __init__(self, ids):
+            self.ids = list(ids)
+
+        def run(self, names, inputs):
+            logits = np.zeros((1, 1, 1, 1025), np.float32)
+            logits[0, 0, 0, self.ids.pop(0) if self.ids else 1024] = 1
+            return [logits]
+
+    vocabulary = ["<unk>", "▁word", "▁w2", "▁w3"] + ["x"] * 1020 + ["<blk>"]
+    stream = NemotronStream((Encoder(), Decoder(), Joiner([0, 1, 1024]), vocabulary))
+
+    found = stream.feed(b"\x00\x00" * 32000)
+
+    # Token 0 (<unk>) went to the decoder but is no word; the word after it is written with the frame it starts at.
+    assert found == [("▁word", 0)]
+    assert stream.tokens == []  # the tokens went out with the feed
+
+
+async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotron():
+    class Scripted:
+        """A streaming model that hears the given tokens, one feed each."""
+
+        streaming = True
+
+        def __init__(self, feeds):
+            self.feeds = feeds
+
+        def start(self):
+            return SimpleNamespace(feed=lambda pcm: self.feeds.pop(0), finish=lambda: [])
+
+        async def _run(self, function, *args):
+            return function(*args)
+
+    async def frames(feeds):
+        sent = []
+        model = Scripted(feeds)
+        await listen_stream(reader(b"\x00\x00" * CHUNK), model, sent.append, lambda text: None, lambda rms: None)
+        return sent
+
+    # A spoken new line or opening quote gives the first word after it no leading space; the held
+    # word's suffix must still be found, or the next feed sends the text before it again. The new line
+    # goes out with the word after it: final text ends at a word.
+    assert await frames(
+        [
+            [("▁hello", 0), ("▁new", 3200), ("▁line", 6400), ("▁world", 9600)],
+            [("▁next", 12800)],
+        ]
+    ) == ["hello", "\nworld", "next"]
+    assert await frames(
+        [
+            [("▁say", 0), ("▁open", 3200), ("▁quote", 6400), ("▁hello", 9600)],
+            [("▁world", 12800)],
+        ]
+    ) == ["say", '"hello', "world"]
+    # The plain feed stays byte-identical.
+    assert await frames(
+        [
+            [("▁say", 0), ("▁hello", 3200)],
+            [("▁world", 6400)],
+        ]
+    ) == ["say", "hello", "world"]
+    # A token that alone is a filler may begin a word: with no piece held it stays for the token after it.
+    assert await frames([[("▁em", 0)], [("ail", 3200), ("▁world", 6400)]]) == ["email", "world"]
+
+
+async def test_a_held_word_shows_as_the_draft_and_goes_final_in_a_pause_acc_model_69_nemotron():
+    class Scripted:
+        """A streaming model that hears the given tokens, one feed each, and counts the feeds."""
+
+        streaming = True
+
+        def __init__(self, feeds):
+            self.feeds = feeds
+            self.count = 0
+
+        def start(self):
+            def feed(pcm):
+                self.count += 1
+                return self.feeds.pop(0)
+
+            return SimpleNamespace(feed=feed, finish=lambda: [])
+
+        async def _run(self, function, *args):
+            return function(*args)
+
+    # One word, 4 s of silence with no new token, then the next word
+    model = Scripted([[("▁hello", 0)]] + [[] for _ in range(40)] + [[("▁world", 32000)]])
+    events = []  # (feeds so far, text, whether a draft)
+    await listen_stream(
+        reader(b"\x00" * (CHUNK * 42)),
+        model,
+        lambda text: events.append((model.count, text, False)),
+        lambda text: events.append((model.count, text, True)),
+        lambda rms: None,
+    )
+
+    drafts = [(count, text) for count, text, draft in events if draft]
+    assert drafts[1] == (1, "hello")  # the feed after the word's token shows it as the draft
+    sent = [(count, text) for count, text, draft in events if not draft]
+    assert sent[0][1] == "hello"  # during the silence the word goes final,
+    assert sent[0][0] <= 1 + 30  # within 3 s of its token,
+    assert sent[0][0] < 42  # before the next token arrives
+    # and it is sent once: the later token is neither a repeat of it nor lost
+    assert [text for _, text in sent] == ["hello", "world"]
+
+
+class Scripted:
+    """A streaming model that hears the given tokens, one feed each."""
+
+    streaming = True
+
+    def __init__(self, feeds):
+        self.feeds = feeds
+
+    def start(self):
+        return SimpleNamespace(feed=lambda pcm: self.feeds.pop(0), finish=lambda: [])
+
+    async def _run(self, function, *args):
+        return function(*args)
+
+
+async def frames(feeds):
+    """The final texts listen_stream sends when the model hears the feeds, one feed a chunk."""
+    sent = []
+    model = Scripted(feeds)
+    await listen_stream(reader(b"\x00" * (CHUNK * len(feeds))), model, sent.append, lambda text: None, lambda rms: None)
+    return sent
+
+
+async def test_a_held_phrase_prefix_waits_for_its_deciding_word_acc_text_85_punctwords_acc_model_69_nemotron():
+    # A two-word spoken mark's first word waits out a pause longer than HOLD: released as a word, its mark
+    # could never be written, since final text is only appended. The whole-audio path holds it the same way.
+    assert await frames(
+        [[("▁say", 0), ("▁full", 3200)]] + [[] for _ in range(19)] + [[("▁stop", 6400), ("▁world", 9600)]]
+    ) == ["say", ". world"]
+    assert await frames(
+        [[("▁say", 0), ("▁open", 3200)]] + [[] for _ in range(19)] + [[("▁quote", 6400), ("▁hello", 9600)]]
+    ) == ["say", '"hello']
+
+
+def spaced(before, text):
+    """The frame as the client writes it after the text before it: src/text.ts spaced()."""
+    attaches = re.match(r'[\s.,?!:;)\]]|"(?=[\s.,?!:;)\]]|\Z)', text)
+    return f" {text}" if re.search(r'[^\s(\[{"\']\Z|\w"\Z', before) and not attaches else text
+
+
+def split_marks():
+    """Every spoken mark between two words, as (the feeds of its tokens, the text of the tokens in one feed).
+
+    The mark's words are one token each; also with its last word going on in one more token, which makes a
+    longer word and no mark; with each of its words in turn in two tokens, cut after every letter but the last;
+    and, for a mark of MARKS, with the model's own mark after the spoken one and before it. Every token list
+    comes in every split into consecutive feeds, and each split again with a pause longer than HOLD before
+    each feed that starts with a new word or a mark. A two-word mark comes a second time directly after a
+    spoken opening mark, which pieces() joins to the word after it, so the mark's first word is then no piece
+    of its own; the opening mark's tokens come in the first feed.
+    """
+    for phrase, mark in PUNCTUATION.items():
+        named = [f"▁{part}" for part in phrase]
+        spellings = [named, named + ["er"]] + [
+            named[:n] + [part[:cut], part[cut:]] + named[n + 1 :]
+            for n, part in enumerate(named)
+            for cut in range(2, len(part))
+        ]
+        if mark in MARKS:
+            spellings += [named + [mark], [mark] + named]
+        for lead in [["▁say"], ["▁say", "▁open", "▁paren"]] if named[1:] else [["▁say"]]:
+            for spelling in spellings:
+                heard = [(token, 3200 * n) for n, token in enumerate([*lead, *spelling, "▁world"])]
+                whole = "".join(text for text, _ in pieces(heard)).strip(" ")
+                rest = heard[len(lead) :]
+                for cuts in range(2 ** len(rest)):
+                    feeds = [heard[: len(lead)]]
+                    for n, token in enumerate(rest):
+                        if cuts >> n & 1:
+                            feeds.append([token])
+                        else:
+                            feeds[-1].append(token)
+                    yield feeds, whole
+                    for n in range(1, len(feeds)):
+                        if feeds[n][0][0].startswith("▁") or feeds[n][0][0] in MARKS:
+                            yield feeds[:n] + [[] for _ in range(HOLD + 1)] + feeds[n:], whole
+
+
+async def test_a_spoken_mark_is_written_alike_however_its_tokens_are_fed_def_text_9_split_acc_text_85_punctwords_acc_model_69_nemotron():
+    # A token is never revised, but a later one changes what the tokens before it say: the stream may send
+    # only what no later token changes, or the text depends on where the audio feeds happen to end.
+    wrong = []
+    count = 0
+    for feeds, whole in split_marks():
+        count += 1
+        text = ""
+        for frame in await frames(list(feeds)):
+            text += spaced(text, frame)
+        if text != whole:
+            wrong.append(f"{[' '.join(token for token, _ in feed) for feed in feeds]} gives {text!r}, not {whole!r}")
+    assert count and not wrong, f"{len(wrong)} of {count} streams differ: " + "; ".join(wrong[:5])
+
+
+async def test_nemotron_buffers_stay_bounded_acc_model_69_nemotron(nemotron_cache):
+    model = await loaded_nemotron(nemotron_cache)
+    state = model.start()
+
+    # 30 s of audio fed as parec reads it: the samples before the next mel frame and the frames before the
+    # next encoder window go, and the tokens of a feed go out with it.
+    for _ in range(300):
+        state.feed(b"\x00\x00" * (CHUNK // 2))
+        assert len(state.frames) < state.window
+        assert len(state.mel.signal) <= MEL_WIN
+        assert state.tokens == []
