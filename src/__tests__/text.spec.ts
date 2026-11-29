@@ -1,0 +1,107 @@
+/**
+ * Text targets: which focused element takes the transcribed text, and the space between
+ * consecutive segments.
+ */
+
+import { spaced, targetKind } from '../text';
+
+function focusable(html: string, selector: string): Element | null {
+  document.body.innerHTML = html;
+  return document.querySelector(selector);
+}
+
+describe('text target', () => {
+  it('ACC-TEXT-28-EDITOR: the content of a CodeMirror editor is an editor target', () => {
+    const content = focusable(
+      '<div class="cm-editor"><div class="cm-content" contenteditable="true"></div></div>',
+      '.cm-content'
+    );
+    expect(targetKind(content)).toBe('editor');
+  });
+
+  it('ACC-TEXT-29-TERMINAL: the xterm textarea inside a terminal is a terminal target, not an input', () => {
+    const textarea = focusable(
+      '<div class="jp-Terminal"><div class="xterm"><textarea class="xterm-helper-textarea"></textarea></div></div>',
+      'textarea'
+    );
+    expect(targetKind(textarea)).toBe('terminal');
+  });
+
+  it('ACC-TEXT-30-INPUT: text inputs and textareas are input targets; other inputs and read-only fields are not', () => {
+    expect(targetKind(focusable('<input type="text">', 'input'))).toBe('input');
+    expect(targetKind(focusable('<input type="search">', 'input'))).toBe(
+      'input'
+    );
+    expect(targetKind(focusable('<textarea></textarea>', 'textarea'))).toBe(
+      'input'
+    );
+    expect(targetKind(focusable('<input type="checkbox">', 'input'))).toBe(
+      'none'
+    );
+    expect(targetKind(focusable('<input type="number">', 'input'))).toBe(
+      'none'
+    );
+    expect(targetKind(focusable('<input type="text" readonly>', 'input'))).toBe(
+      'none'
+    );
+  });
+
+  it('ACC-TEXT-31-NOTARGET: no focus, the page body or a button is no target', () => {
+    expect(targetKind(null)).toBe('none');
+    expect(targetKind(document.body)).toBe('none');
+    expect(targetKind(focusable('<button>Run</button>', 'button'))).toBe(
+      'none'
+    );
+  });
+
+  it('ACC-TEXT-28-EDITOR ACC-TEXT-29-TERMINAL ACC-TEXT-30-INPUT: one space before a segment that follows a character other than whitespace', () => {
+    expect(spaced('', 'hello')).toBe('hello');
+    expect(spaced('say hello', 'world')).toBe(' world');
+    expect(spaced('say hello ', 'world')).toBe('world');
+    expect(spaced('first line\n', 'second')).toBe('second');
+  });
+
+  it('ACC-TEXT-48-OPENER: no space after an opening bracket or quote', () => {
+    expect(spaced('print("', 'hello')).toBe('hello');
+    for (const opener of ['(', '[', '{', '"', "'"]) {
+      expect(spaced(`x = ${opener}`, 'hello')).toBe('hello');
+    }
+    expect(spaced('say', 'hello')).toBe(' hello');
+    expect(spaced('call()', 'hello')).toBe(' hello');
+    expect(spaced('a ', 'b')).toBe('b');
+    // A double quote after a word character is a closing one and takes the space.
+    expect(spaced('his gospel "hello"', 'world')).toBe(' world');
+    expect(spaced('say "', 'hello')).toBe('hello');
+  });
+
+  it('DEF-TEXT-3-PUNCT: no space before a segment that starts with a punctuation mark', () => {
+    expect(spaced('his gospel', '. Mister Quilter')).toBe('. Mister Quilter');
+    expect(spaced('the middle classes', ', and we')).toBe(', and we');
+    for (const mark of ['.', ',', '?', '!', ':', ';']) {
+      expect(spaced('glad', mark)).toBe(mark);
+    }
+    expect(spaced('glad', 'to welcome')).toBe(' to welcome');
+  });
+
+  it('ACC-TEXT-85-PUNCTWORDS: no space before a segment that starts with a newline or a mark the server sends after the word it closes', () => {
+    for (const text of [
+      '\n',
+      '\nnext line',
+      ', and we',
+      '. Mister',
+      '?',
+      ')',
+      ']'
+    ]) {
+      expect(spaced('his gospel', text)).toBe(text);
+    }
+    // An opening quote comes glued to the word after it and takes the space before it; a
+    // closing quote attaches to the word before it.
+    expect(spaced('his gospel', '"Hello')).toBe(' "Hello');
+    expect(spaced('his gospel', '"Hello world"')).toBe(' "Hello world"');
+    expect(spaced('his gospel', '"')).toBe('"');
+    expect(spaced('his gospel', '", and we')).toBe('", and we');
+    // A dash keeps one space on each side.
+    expect(spaced('his gospel', '- next')).toBe(' - next');
+  });
+});

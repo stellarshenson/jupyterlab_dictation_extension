@@ -1,0 +1,850 @@
+/**
+ * Dictation state: the toggle command, the floating panel's states, the button visibility,
+ * the any-key stop and the microphone and server socket around a dictation, driven through
+ * the plugin's own activate with a real command registry.
+ */
+
+import { EditorView } from '@codemirror/view';
+import { Notification } from '@jupyterlab/apputils';
+import { ServerConnection } from '@jupyterlab/services';
+import { CommandRegistry } from '@lumino/commands';
+import { Stream } from '@lumino/signaling';
+import { Widget } from '@lumino/widgets';
+
+import schema from '../../schema/plugin.json';
+
+import plugin, {
+  DICTATION_EVENT,
+  TOGGLE_COMMAND,
+  waveformIcon
+} from '../index';
+import { initialise } from '../init';
+
+jest.mock('@jupyterlab/application', () => ({}));
+jest.mock('@jupyterlab/settingregistry', () => ({ ISettingRegistry: {} }));
+jest.mock('@jupyterlab/ui-components', () => ({
+  LabIcon: class {}
+}));
+// The toolkit select is a custom element and does not load in Jest; card.spec.ts runs the
+// card against this mock too.
+jest.mock('@jupyter/web-components', () => ({
+  jpSelect: () => ({}),
+  jpOption: () => ({}),
+  provideJupyterDesignSystem: () => ({ register: () => undefined })
+}));
+jest.mock('@jupyterlab/apputils', () => ({
+  Notification: {
+    emit: jest.fn(() => 'progress'),
+    update: jest.fn(),
+    dismiss: jest.fn(),
+    error: jest.fn(),
+    info: jest.fn()
+  },
+  Clipboard: { copyToSystem: jest.fn() }
+}));
+jest.mock('@jupyterlab/fileeditor', () => ({ IEditorTracker: {} }));
+jest.mock('@jupyterlab/notebook', () => ({ INotebookTracker: {} }));
+jest.mock('@jupyterlab/terminal', () => ({ ITerminalTracker: {} }));
+jest.mock('@jupyterlab/statusbar', () => ({ IStatusBar: {} }));
+jest.mock('@jupyterlab/services', () => ({
+  ServerConnection: { makeRequest: jest.fn() }
+}));
+// The dialog itself is init.spec.ts's; here it resolves as the user answers it.
+jest.mock('../init', () => ({
+  ...jest.requireActual('../init'),
+  initialise: jest.fn()
+}));
+
+const START = { type: 'start', model: 'bark-3.0-clean', language: 'en' };
+
+/** The server's model list (GET models), each entry with its initialisation and whether it is on disk. */
+let models: Array<{
+  id: string;
+  name: string;
+  initialised: boolean;
+  downloaded?: boolean;
+}>;
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/** The dictation server socket: opened, fed frames and read by hand. */
+class FakeSocket {
+  static readonly OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = 0;
+  sent: unknown[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor(readonly url: string) {
+    FakeSocket.last = this;
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  close() {
+    this.readyState = 3;
+  }
+  open() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+  }
+  receive(frame: object) {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+}
+(window as any).WebSocket = FakeSocket;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  FakeSocket.last = null;
+  models = [
+    { id: 'bark-3.0-clean', name: 'Underdog Bark 3.0 Clean', initialised: true }
+  ];
+  (ServerConnection.makeRequest as jest.Mock).mockImplementation(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => models
+  }));
+});
+
+async function activate(
+  toolbar?: { addFactory: jest.Mock },
+  // The notebook and terminal trackers; null when the test needs neither.
+  trackers: { notebooks?: object; terminals?: object } = {}
+) {
+  const commands = new CommandRegistry();
+  // The commands of jupyterlab_audio_extension, as its src/index.ts defines them.
+  const audio = { on: false, error: '', calls: [] as string[] };
+  commands.addCommand('audio:toggle', {
+    isToggled: () => audio.on,
+    execute: () => undefined
+  });
+  commands.addCommand('audio:enable', {
+    execute: async () => {
+      audio.calls.push('audio:enable');
+      if (audio.error) {
+        throw new Error(audio.error);
+      }
+      audio.on = true;
+    }
+  });
+  commands.addCommand('audio:disable', {
+    execute: () => {
+      audio.calls.push('audio:disable');
+      audio.on = false;
+    }
+  });
+  // The shortcuts plugin registers the schema binding; here it is registered by hand.
+  commands.addKeyBinding({
+    command: TOGGLE_COMMAND,
+    keys: ['Ctrl Shift Space'],
+    selector: 'body'
+  });
+  const listeners: Array<() => void> = [];
+  const composite: Record<string, unknown> = {
+    statusButton: true,
+    model: 'bark-3.0-clean',
+    language: 'en'
+  };
+  const settings = {
+    composite,
+    schema,
+    changed: { connect: (listener: () => void) => listeners.push(listener) },
+    set: async (key: string, value: unknown) => {
+      composite[key] = value;
+      listeners.forEach(listener => listener());
+    }
+  };
+  // The server's event bus, which carries jupyterlab-dictation start and stop.
+  const events = new Stream<object, { schema_id: string; action?: string }>({});
+  const app = {
+    commands,
+    shell: {},
+    serviceManager: {
+      serverSettings: {
+        baseUrl: 'http://localhost:8888/',
+        wsUrl: 'ws://localhost:8888/',
+        token: ''
+      },
+      events: { stream: events }
+    }
+  };
+  plugin.activate(
+    app as any,
+    { load: async () => settings } as any,
+    (trackers.notebooks ?? null) as any,
+    null,
+    (trackers.terminals ?? null) as any,
+    null,
+    toolbar as any
+  );
+  await flush();
+  return { commands, audio, settings, events };
+}
+
+function press(init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    ...init
+  });
+  document.body.dispatchEvent(event);
+  return event;
+}
+
+describe('dictation state', () => {
+  it('ACC-KEYS-15-TOGGLE ACC-STATUS-64-GLYPH ACC-CUE-82-NOLINE ACC-TOPBAR-63-NONE: the command starts then stops dictation; the icon stays the waveform and the floating panel follows; it is the only dictation command', async () => {
+    const { commands } = await activate();
+    const panel = () => document.querySelector('.jp-Dictation-panel');
+    expect(
+      commands.listCommands().filter(id => id.startsWith('dictation:'))
+    ).toEqual([TOGGLE_COMMAND]);
+    expect(panel()).toBeNull();
+    expect(commands.icon(TOGGLE_COMMAND)).toBe(waveformIcon);
+
+    await commands.execute(TOGGLE_COMMAND);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(commands.icon(TOGGLE_COMMAND)).toBe(waveformIcon);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    // The panel shows once the server listens, not while the model downloads or loads.
+    expect(panel()).toBeNull();
+    socket.receive({ type: 'status', state: 'listening' });
+    expect(panel()?.classList.contains('jp-mod-stopped')).toBe(false);
+
+    await commands.execute(TOGGLE_COMMAND);
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(commands.icon(TOGGLE_COMMAND)).toBe(waveformIcon);
+    expect(panel()?.classList.contains('jp-mod-stopped')).toBe(true);
+  });
+
+  it('ACC-KEYS-16-ANYKEY: a letter stops dictation; a modifier alone and the dictation key leave it to the command', async () => {
+    const { commands } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+
+    press({ keyCode: 16, shiftKey: true });
+    press({ keyCode: 32, ctrlKey: true, shiftKey: true });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+    // The stopping letter is consumed, so it reaches neither the shortcuts nor the editor.
+    expect(press({ keyCode: 65 }).defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+
+    // A click leaves focus on the status section button; a letter there still stops dictation.
+    const button = document.createElement('button');
+    button.className = 'jp-Dictation-button';
+    document.body.appendChild(button);
+    await commands.execute(TOGGLE_COMMAND);
+    button.focus();
+    button.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'a', keyCode: 65 })
+    );
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+  });
+
+  it('ACC-KEYS-84-ENTER: Enter stops dictation and is not consumed, so it reaches the editor, terminal or field; every other stopping key stays consumed', async () => {
+    const { commands } = await activate();
+    // A bubble listener after the plugin's capture listener: only a key left unconsumed reaches it.
+    const reached: string[] = [];
+    const listener = (event: Event) =>
+      reached.push((event as KeyboardEvent).key);
+    document.addEventListener('keydown', listener);
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    FakeSocket.last!.receive({ type: 'status', state: 'listening' });
+
+    const enter = press({ key: 'Enter', keyCode: 13 });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(enter.defaultPrevented).toBe(false);
+
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    FakeSocket.last!.receive({ type: 'status', state: 'listening' });
+    const letter = press({ key: 'a', keyCode: 65 });
+    document.removeEventListener('keydown', listener);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(letter.defaultPrevented).toBe(true);
+    expect(reached).toEqual(['Enter']);
+  });
+
+  it('ACC-AUDIO-24-ENABLE ACC-AUDIO-25-RESTORE ACC-INIT-44-LOADING: start turns capture on and sends start; loading shows until listening; stop sends stop, and capture goes off after status stopped', async () => {
+    const { commands, audio } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(audio.calls).toEqual(['audio:enable']);
+
+    const socket = FakeSocket.last!;
+    expect(socket.url).toBe(
+      'ws://localhost:8888/jupyterlab-dictation-extension/stream'
+    );
+    socket.open();
+    expect(socket.sent).toEqual([START]);
+
+    socket.receive({ type: 'status', state: 'loading' });
+    expect(Notification.emit).toHaveBeenCalledWith(
+      'Loading the speech model',
+      'in-progress',
+      { autoClose: false }
+    );
+    socket.receive({ type: 'status', state: 'listening' });
+    expect(Notification.dismiss).toHaveBeenCalledWith('progress');
+
+    await commands.execute(TOGGLE_COMMAND);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    // The remaining text comes first, so capture stays on until status stopped.
+    expect(audio.calls).toEqual(['audio:enable']);
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+    expect(audio.on).toBe(false);
+  });
+
+  it('ACC-AUDIO-25-RESTORE: capture that was on before the start is neither enabled nor disabled', async () => {
+    const { commands, audio } = await activate();
+    audio.on = true;
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    await commands.execute(TOGGLE_COMMAND);
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(audio.calls).toEqual([]);
+    expect(audio.on).toBe(true);
+  });
+
+  it('ACC-AUDIO-26-MICERR: a failing audio:enable returns dictation to idle and shows its message', async () => {
+    const { commands, audio } = await activate();
+    audio.error = 'Microphone permission denied.';
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(Notification.error).toHaveBeenCalledWith(
+      'Microphone permission denied.'
+    );
+    expect(FakeSocket.last).toBeNull();
+  });
+
+  it('ACC-AUDIO-25-RESTORE: a server error frame stops dictation and shows its message; capture goes off after status stopped', async () => {
+    const { commands, audio } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'error', message: 'parec ended with code 1' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(Notification.error).toHaveBeenCalledWith('parec ended with code 1');
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+  });
+
+  it('ACC-MODEL-49-LANGUAGE ACC-MODEL-52-CHOICE: the start names the model and language of the settings', async () => {
+    const { commands, settings } = await activate();
+    models.push({ id: 'second', name: 'Second', initialised: true });
+    await settings.set('model', 'second');
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([
+      { type: 'start', model: 'second', language: 'en' }
+    ]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  it('ACC-STATUS-68-CARD ACC-MODEL-52-CHOICE: dictation adds the Transcription card under the name in its schema, a new card for each opening of the panel; the next start uses the model chosen in the card', async () => {
+    const toolbar = { addFactory: jest.fn() };
+    models.push({ id: 'second', name: 'Second', initialised: true });
+    const { commands } = await activate(toolbar);
+    expect(toolbar.addFactory).toHaveBeenCalledWith(
+      'AudioSettings',
+      schema['jupyter.lab.toolbars'].AudioSettings[0].name,
+      expect.any(Function)
+    );
+    const factory: () => Widget = toolbar.addFactory.mock.calls[0][2];
+    const card = factory();
+    expect(factory()).not.toBe(card);
+    Widget.attach(card, document.body);
+    await flush();
+
+    card.node.querySelector<HTMLInputElement>('input[value="second"]')!.click();
+    await flush();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([
+      { type: 'start', model: 'second', language: 'en' }
+    ]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  /** The Transcription card of the audio settings panel, as the open panel holds it. */
+  async function openCard(toolbar: { addFactory: jest.Mock }) {
+    const factory: () => Widget = toolbar.addFactory.mock.calls[0][2];
+    const card = factory();
+    Widget.attach(card, document.body);
+    await flush();
+    /** The Download or Reset button of the model `id`. */
+    const action = (id: string) =>
+      card.node
+        .querySelector(`input[value="${id}"]`)!
+        .closest('.jp-Dictation-model')!
+        .querySelector('button')!;
+    return { card, action };
+  }
+
+  it('ACC-STATUS-71-DOWNLOAD: Download in the card opens the initialisation dialog for that model without Start dictation; the chosen model stays and no dictation starts', async () => {
+    const toolbar = { addFactory: jest.fn() };
+    models[0].downloaded = true;
+    models.push({ id: 'second', name: 'Second', initialised: false });
+    const { commands, audio, settings } = await activate(toolbar);
+    const { action } = await openCard(toolbar);
+    expect(action('second').textContent).toBe('Download');
+    let end: (start: boolean) => void = () => undefined;
+    (initialise as jest.Mock).mockImplementation(
+      () => new Promise(resolve => (end = resolve))
+    );
+
+    action('second').click();
+    // A second click while the dialog is open, or hidden, opens no second dialog.
+    action('second').click();
+    expect(initialise).toHaveBeenCalledTimes(1);
+    expect((initialise as jest.Mock).mock.calls[0]).toEqual([
+      models[1],
+      'en',
+      expect.any(Function),
+      null,
+      false
+    ]);
+
+    // The self-test passed and the dialog closed; the card asks the server and shows it.
+    models[1].initialised = models[1].downloaded = true;
+    end(false);
+    await flush();
+    expect(action('second').textContent).toBe('Reset');
+    expect(settings.composite.model).toBe('bark-3.0-clean');
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(audio.calls).toEqual([]);
+    expect(FakeSocket.last).toBeNull();
+  });
+
+  it('ACC-STATUS-72-RESET: Reset in the card sends DELETE for that model, and the card shows it as not on disk; a refused reset shows why', async () => {
+    const toolbar = { addFactory: jest.fn() };
+    models[0].downloaded = true;
+    await activate(toolbar);
+    const { action } = await openCard(toolbar);
+    const request = ServerConnection.makeRequest as jest.Mock;
+    let status = 500;
+    request.mockImplementation(async (url: string, init: RequestInit) => {
+      if (init.method === 'DELETE' && status === 204) {
+        models[0].initialised = models[0].downloaded = false;
+      }
+      return { ok: status < 400, status, json: async () => models };
+    });
+
+    action('bark-3.0-clean').click();
+    await flush();
+    expect(request.mock.calls[1].slice(0, 2)).toEqual([
+      'http://localhost:8888/jupyterlab-dictation-extension/models/bark-3.0-clean',
+      { method: 'DELETE' }
+    ]);
+    expect(Notification.error).toHaveBeenCalledWith(
+      'The reset of Underdog Bark 3.0 Clean failed: HTTP 500'
+    );
+    expect(action('bark-3.0-clean').textContent).toBe('Reset');
+
+    status = 204;
+    action('bark-3.0-clean').click();
+    await flush();
+    expect(action('bark-3.0-clean').textContent).toBe('Download');
+    expect(Notification.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('ACC-STATUS-72-RESET: Reset is disabled for the model dictation is running with, also after another model is chosen, until dictation stops', async () => {
+    const toolbar = { addFactory: jest.fn() };
+    models[0].downloaded = true;
+    models.push({
+      id: 'second',
+      name: 'Second',
+      initialised: true,
+      downloaded: true
+    });
+    const { commands, settings } = await activate(toolbar);
+    const { action } = await openCard(toolbar);
+    const disabled = () => [
+      action('bark-3.0-clean').disabled,
+      action('second').disabled
+    ];
+    expect(disabled()).toEqual([false, false]);
+
+    await commands.execute(TOGGLE_COMMAND);
+    expect(disabled()).toEqual([true, false]);
+    await flush();
+    FakeSocket.last!.open();
+    // Dictation still runs with the model of its start.
+    await settings.set('model', 'second');
+    expect(disabled()).toEqual([true, false]);
+
+    await commands.execute(TOGGLE_COMMAND);
+    expect(disabled()).toEqual([false, false]);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  it('ACC-INIT-39-DIALOG ACC-MODEL-53-NEWMODEL ACC-INIT-43-UNTILPASS: a start for a model without a pass opens the dialog for it, sends no start and leaves the microphone off', async () => {
+    const { commands, audio, settings } = await activate();
+    models.push({ id: 'second', name: 'Second', initialised: false });
+    (initialise as jest.Mock).mockResolvedValue(false);
+
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(initialise).not.toHaveBeenCalled();
+    FakeSocket.last!.open();
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+    FakeSocket.last = null;
+    audio.calls.length = 0;
+
+    await settings.set('model', 'second');
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(initialise).toHaveBeenCalledTimes(1);
+    expect((initialise as jest.Mock).mock.calls[0].slice(0, 2)).toEqual([
+      models[1],
+      'en'
+    ]);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(audio.calls).toEqual([]);
+    expect(FakeSocket.last).toBeNull();
+
+    // Closed or failed: the next start opens it again.
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(initialise).toHaveBeenCalledTimes(2);
+    expect(FakeSocket.last).toBeNull();
+  });
+
+  it('ACC-INIT-46-READY: Start dictation after a passed self-test starts dictation', async () => {
+    const { commands, audio } = await activate();
+    models[0].initialised = false;
+    (initialise as jest.Mock).mockImplementation(async () => {
+      models[0].initialised = true;
+      return true;
+    });
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(audio.calls).toEqual(['audio:enable']);
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([START]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  it('ACC-INIT-39-DIALOG: a start while the dialog is open opens no second dialog', async () => {
+    const { commands } = await activate();
+    models[0].initialised = false;
+    (initialise as jest.Mock).mockReturnValue(new Promise(() => undefined));
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(initialise).toHaveBeenCalledTimes(1);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+  });
+
+  it('ACC-KEYS-60-INWINDOW: while the dialog is open the dictation key neither starts dictation nor opens a second dialog; its Start dictation still starts', async () => {
+    const { commands } = await activate();
+    models[0].initialised = false;
+    let answer: (start: boolean) => void = () => undefined;
+    (initialise as jest.Mock).mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(initialise).toHaveBeenCalledTimes(1);
+
+    // The self-test has passed and Ready shows, so a start would now run.
+    models[0].initialised = true;
+    const keys = (event: KeyboardEvent) => commands.processKeydownEvent(event);
+    document.body.addEventListener('keydown', keys);
+    press({ keyCode: 32, ctrlKey: true, shiftKey: true });
+    document.body.removeEventListener('keydown', keys);
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(FakeSocket.last).toBeNull();
+    expect(ServerConnection.makeRequest).toHaveBeenCalledTimes(1);
+    expect(initialise).toHaveBeenCalledTimes(1);
+
+    answer(true);
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([START]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  it('ACC-INIT-39-DIALOG: a failing model list returns dictation to idle and says why', async () => {
+    const { commands, audio } = await activate();
+    (ServerConnection.makeRequest as jest.Mock).mockResolvedValue({
+      ok: false,
+      status: 404
+    });
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(Notification.error).toHaveBeenCalledWith(
+      'The speech model list failed: HTTP 404'
+    );
+    expect(audio.calls).toEqual([]);
+    expect(FakeSocket.last).toBeNull();
+  });
+
+  it('ACC-STATUS-35-VISIBLE ACC-STATUS-38-SETTING: the status section button shows idle and running, unless its setting is off', async () => {
+    const { commands, settings } = await activate();
+    expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);
+    await commands.execute(TOGGLE_COMMAND);
+    expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);
+    await commands.execute(TOGGLE_COMMAND);
+
+    await settings.set('statusButton', false);
+    expect(commands.isVisible(TOGGLE_COMMAND)).toBe(false);
+    await commands.execute(TOGGLE_COMMAND);
+    expect(commands.isVisible(TOGGLE_COMMAND)).toBe(false);
+    await commands.execute(TOGGLE_COMMAND);
+
+    await settings.set('statusButton', true);
+    expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);
+  });
+
+  it('ACC-KEYS-47-AFTERSTOP: the stopping letter is consumed, the next one is not, and text after the stop lands at the caret', async () => {
+    const { commands } = await activate();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'one two';
+    document.body.appendChild(input);
+    input.focus();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+
+    const key = (keyCode: number) => {
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        keyCode
+      });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(key(65)).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(key(66)).toBe(false);
+
+    input.setSelectionRange(3, 3);
+    socket.receive({ type: 'text', text: 'hi' });
+    expect(input.value).toBe('one hi two');
+    socket.receive({ type: 'status', state: 'stopped' });
+    input.remove();
+  });
+});
+
+describe('jupyterlab-dictation start and stop through the event bus', () => {
+  let focus: jest.SpyInstance;
+  beforeEach(() => {
+    focus = jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+  });
+  afterEach(() => focus.mockRestore());
+
+  it('ACC-CLI-79-START: a start starts dictation in the tab with the focus, as the button does; a tab without the focus and a tab that runs dictation do nothing', async () => {
+    const { commands, events, audio } = await activate();
+    focus.mockReturnValue(false);
+    events.emit({ schema_id: DICTATION_EVENT, action: 'start' });
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(FakeSocket.last).toBeNull();
+
+    focus.mockReturnValue(true);
+    events.emit({ schema_id: DICTATION_EVENT, action: 'start' });
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(audio.calls).toEqual(['audio:enable']);
+    const socket = FakeSocket.last!;
+    socket.open();
+    expect(socket.sent).toEqual([START]);
+
+    // A second start neither stops nor starts again.
+    events.emit({ schema_id: DICTATION_EVENT, action: 'start' });
+    await flush();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(FakeSocket.last).toBe(socket);
+    expect(socket.sent).toEqual([START]);
+  });
+
+  it('ACC-CLI-80-STOP: a stop stops the running dictation as a key does; an event of another schema does nothing', async () => {
+    const { commands, events } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+
+    events.emit({ schema_id: 'https://example.org/other', action: 'stop' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+    // The focus does not matter for a stop.
+    focus.mockReturnValue(false);
+    events.emit({ schema_id: DICTATION_EVENT, action: 'stop' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    socket.receive({ type: 'status', state: 'stopped' });
+  });
+});
+
+describe('ACC-TEXT-70-DRAFT: the draft frame', () => {
+  const labels = () =>
+    Array.from(document.querySelectorAll('.jp-Dictation-draftLabel')).map(
+      label => label.textContent
+    );
+  let input: HTMLInputElement;
+
+  beforeEach(() => {
+    input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+  });
+
+  afterEach(() => input.remove());
+
+  /** Starts dictation; `end` stops it, so no dictation runs into the next test. */
+  async function dictate(trackers?: {
+    notebooks?: object;
+    terminals?: object;
+  }) {
+    const { commands } = await activate(undefined, trackers);
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    const end = async () => {
+      if (commands.isToggled(TOGGLE_COMMAND)) {
+        await commands.execute(TOGGLE_COMMAND);
+      }
+      socket.receive({ type: 'status', state: 'stopped' });
+    };
+    return { commands, socket, end };
+  }
+
+  it('a draft shows in a label at the focused field and is not written; the next draft replaces it and an empty one removes it', async () => {
+    const { socket, end } = await dictate();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual(['hello']);
+    socket.receive({ type: 'draft', text: 'hello world' });
+    expect(labels()).toEqual(['hello world']);
+    expect(input.value).toBe('');
+    socket.receive({ type: 'draft', text: '' });
+    expect(labels()).toEqual([]);
+    await end();
+  });
+
+  it('final text is written and removes its draft; the draft after it holds what is still not final', async () => {
+    const { socket, end } = await dictate();
+    socket.receive({ type: 'draft', text: 'hello wor' });
+    socket.receive({ type: 'text', text: 'Hello,' });
+    expect(input.value).toBe('Hello,');
+    expect(labels()).toEqual([]);
+    socket.receive({ type: 'draft', text: 'world' });
+    expect(labels()).toEqual(['world']);
+    expect(input.value).toBe('Hello,');
+    await end();
+  });
+
+  it('a key press removes the draft; a draft after the stop shows nothing, and the final text after it is still written', async () => {
+    const { commands, socket, end } = await dictate();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual(['hello']);
+    press({ keyCode: 65 });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(labels()).toEqual([]);
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual([]);
+    socket.receive({ type: 'text', text: 'Hello.' });
+    expect(input.value).toBe('Hello.');
+    await end();
+  });
+
+  it('the draft goes when the field loses the focus, and at a pointer press', async () => {
+    const { socket, end } = await dictate();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual(['hello']);
+    input.blur();
+    expect(labels()).toEqual([]);
+
+    input.focus();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual(['hello']);
+    input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(labels()).toEqual([]);
+    await end();
+  });
+
+  it('with nothing that takes text in focus, a draft shows nowhere', async () => {
+    const { socket, end } = await dictate();
+    input.blur();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(labels()).toEqual([]);
+    expect(Notification.info).not.toHaveBeenCalled();
+    await end();
+  });
+
+  it('a draft shows in the label at the focused terminal, and nothing goes to the shell', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="jp-Terminal"><textarea></textarea></div>'
+    );
+    const node = document.body.lastElementChild!;
+    const send = jest.fn();
+    const terminal = { node, content: { node, session: { send } } };
+    const terminals = {
+      find: (test: (widget: object) => boolean) => [terminal].find(test)
+    };
+    const { socket, end } = await dictate({ terminals });
+    node.querySelector('textarea')!.focus();
+    socket.receive({ type: 'draft', text: 'touch notes' });
+    expect(labels()).toEqual(['touch notes']);
+    expect(send).not.toHaveBeenCalled();
+    await end();
+    node.remove();
+  });
+
+  it('a draft shows after the caret of the focused cell editor, in no label, and the cell keeps its text', async () => {
+    const view = new EditorView({ doc: 'ab', parent: document.body });
+    // jsdom has no scrollIntoView, which the draft calls.
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    // jsdom gives the focus to an element with a tab index only.
+    view.contentDOM.tabIndex = 0;
+    const editor = { host: view.dom.parentElement, hasFocus: () => true };
+    const { socket, end } = await dictate({
+      notebooks: { activeCell: { editor } }
+    });
+    view.contentDOM.focus();
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(
+      view.contentDOM.querySelector('.jp-Dictation-draft')?.textContent
+    ).toBe('hello');
+    expect(labels()).toEqual([]);
+    expect(view.state.doc.toString()).toBe('ab');
+    await end();
+    expect(view.contentDOM.querySelector('.jp-Dictation-draft')).toBeNull();
+    view.destroy();
+  });
+});

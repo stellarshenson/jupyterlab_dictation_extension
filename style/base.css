@@ -3,3 +3,331 @@
 
     https://jupyterlab.readthedocs.io/en/stable/developer/css.html
 */
+
+/* While dictation runs, the waveform takes the button's colour, which the audio extension's
+   active microphone rule sets (the button carries jp-Audio-mic) */
+.jp-Dictation-button.lm-mod-toggled .jp-icon3[stroke] {
+  stroke: currentcolor;
+}
+
+/* Initialisation dialog */
+.jp-Dictation-init-model {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+}
+
+.jp-Dictation-init-model dd {
+  margin: 0;
+}
+
+.jp-Dictation-init-bar {
+  width: 100%;
+}
+
+.jp-Dictation-init-steps li[data-state='failed'],
+.jp-Dictation-init-result[data-result='failed'] {
+  color: var(--jp-error-color1);
+}
+
+/* The status bar item of a hidden download, after the advanced file browser's copy status:
+   the model name, a 60px bar and the bytes */
+.jp-Dictation-status {
+  gap: 6px;
+  cursor: pointer;
+}
+
+.jp-Dictation-status-track {
+  display: block;
+  width: 60px;
+  height: 6px;
+  overflow: hidden;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+}
+
+.jp-Dictation-status-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--jp-brand-color1);
+}
+
+.jp-Dictation-status-bytes {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The audio panel clips a card's content; the Language list opens below its control and
+   must stay visible past the card's bottom edge (ACC-STATUS-86) */
+.jp-AudioSettings-card.jp-Dictation-card {
+  overflow: visible;
+}
+
+/* The Transcription card of the audio settings panel (ACC-STATUS-68); the audio extension
+   styles the card header and the rows. A model is a radio button beside its name, with the
+   licence and the download size under the name; the label's children are the grid's items */
+.jp-Dictation-model {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 8px;
+  padding: 2px 8px 4px;
+}
+
+.jp-Dictation-model label {
+  display: contents;
+  cursor: pointer;
+}
+
+.jp-Dictation-model input {
+  grid-row: span 2;
+  margin: 2px 0 0;
+  accent-color: var(--jp-brand-color1);
+}
+
+.jp-Dictation-modelName {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-Dictation-modelFacts,
+.jp-Dictation-modelState {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+/* Under the name and the facts: whether the model's files are on disk, and the button that
+   downloads them (ACC-STATUS-71) or resets them (ACC-STATUS-72) */
+.jp-Dictation-modelDisk {
+  display: flex;
+  grid-column: 2;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* The design system's small button, 20px in a dense row. Download is the surface button */
+.jp-Dictation-modelAction {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 6%,
+    var(--jp-layout-color1)
+  );
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+}
+
+.jp-Dictation-modelAction:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The card class outranks JupyterLab's .jp-ThemedContainer button:focus-visible */
+.jp-Dictation-card .jp-Dictation-modelAction:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+.jp-Dictation-modelAction:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 11%,
+    var(--jp-layout-color1)
+  );
+}
+
+/* Reset deletes files, which a download brings back: the danger outline, never the fill */
+.jp-Dictation-modelAction.jp-mod-danger {
+  border-color: var(--jp-error-color1);
+  background: transparent;
+  color: var(--jp-error-color1);
+}
+
+.jp-Dictation-modelAction.jp-mod-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--jp-error-color1) 15%, transparent);
+}
+
+/* The Language control is JupyterLab's toolkit select (jp-select): the value column's width,
+   in the 24px row, and its list opens below the control, a normal dropdown (ACC-STATUS-86).
+   The field is recessed as JupyterLab's styled select: 4% black over the panel colour */
+.jp-Dictation-card jp-select {
+  flex: 1 1 auto;
+
+  /* The list is capped at six 24px rows */
+  --listbox-max-height: 6;
+  min-width: 0;
+  border-color: var(--jp-border-color2);
+  background: color-mix(in srgb, var(--jp-layout-color1) 96%, black);
+}
+
+.jp-Dictation-card jp-select:hover {
+  border-color: var(--jp-border-color2);
+  background: var(--jp-input-hover-background);
+}
+
+/* The select's indicator is a 16px box around an inline chevron; its 20px line box escapes the
+   box and propagates a 2px overflow up to the panel, which then draws a scrollbar for nothing
+   (DEF-STATUS-8-CARDSCROLL). A zero line box fits the glyph */
+.jp-Dictation-card jp-select::part(indicator) {
+  line-height: 0;
+}
+
+/* The grey draft (ACC-TEXT-70-DRAFT): words not final yet, after the caret of an editor */
+.jp-Dictation-draft,
+.jp-Dictation-draftLabel {
+  color: var(--jp-ui-font-color2);
+}
+
+/* The draft at a terminal or a text field: a label on the page body, drawn as a tooltip
+   (z-index of .jp-Tooltip); the pointer reaches what it covers */
+.jp-Dictation-draftLabel {
+  position: fixed;
+  z-index: 10001;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: var(--jp-border-radius);
+  background: var(--jp-layout-color1);
+  box-shadow: var(--jp-elevation-z6);
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  pointer-events: none;
+}
+
+/* The floating panel (ACC-CUE-73-PANEL), an in-panel popup of the design system on the page
+   body, under menus and dialogs (z-index 10000); src/panel.ts places it clear of the text
+   (ACC-CUE-74-CLEAR). Only the click area of its stop button (40 px, below) takes the
+   pointer, so a click elsewhere on it reaches the text under it. The glyph and the bars
+   take the audio extension's live microphone green, brand blue without that extension
+   (ACC-CUE-73-PANEL).
+
+   While dictation runs the panel is painted the theme's error red, so the red marks the on
+   state (ACC-CUE-83-REDBG); the stopped panel goes back to the surface colour. The live
+   green is 1.1:1 on the light theme's red and 1.6:1 on the dark theme's, so the glyph and
+   the bars keep it on a surface chip, which is 5.0:1 and 4.4:1 against the red; the time
+   takes var(--jp-layout-color0), 4.98:1 on the light red and 5.13:1 on the dark */
+.jp-Dictation-panel {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 230px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-error-color1);
+  box-shadow: var(--jp-elevation-z6);
+  color: var(--jp-Audio-live-color, var(--jp-brand-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  pointer-events: none;
+  animation: jp-dictation-rise 200ms ease-out;
+}
+
+.jp-Dictation-panel.jp-mod-stopped {
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-Dictation-panel.jp-mod-stopped > :not(.jp-Dictation-panelStopped),
+.jp-Dictation-panel:not(.jp-mod-stopped) > .jp-Dictation-panelStopped {
+  display: none;
+}
+
+.jp-Dictation-panelGlyph {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--jp-layout-color1);
+}
+
+.jp-Dictation-panelGlyph svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: currentcolor;
+}
+
+.jp-Dictation-panelBars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 2px;
+  background: var(--jp-layout-color1);
+}
+
+.jp-Dictation-panelBars i {
+  width: 4px;
+  background: currentcolor;
+}
+
+.jp-Dictation-panelTime {
+  flex: 1;
+  color: var(--jp-layout-color0);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The design system's surface button, 24px with a 14px glyph */
+.jp-Dictation-panelStop {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 6%,
+    var(--jp-layout-color1)
+  );
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* Its click area spans the panel's 40px height; the visible button stays 24px. The inset
+   counts from inside the button's 1px border: 22px + 2 x 9px = 40px */
+.jp-Dictation-panelStop::before {
+  position: absolute;
+  inset: -9px;
+  content: '';
+}
+
+.jp-Dictation-panelStop:hover {
+  background: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 11%,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-Dictation-panelStop svg {
+  width: 14px;
+  height: 14px;
+  fill: currentcolor;
+}
+
+/* It rises 12 px into place once, as it appears */
+@keyframes jp-dictation-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}

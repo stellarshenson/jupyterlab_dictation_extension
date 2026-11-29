@@ -1,11 +1,99 @@
+import { EditorView } from '@codemirror/view';
+
 import {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
 
+import {
+  Clipboard,
+  IToolbarWidgetRegistry,
+  MainAreaWidget,
+  Notification
+} from '@jupyterlab/apputils';
+
+import { URLExt } from '@jupyterlab/coreutils';
+
+import { IEditorTracker } from '@jupyterlab/fileeditor';
+
+import { INotebookTracker } from '@jupyterlab/notebook';
+
+import { ServerConnection } from '@jupyterlab/services';
+
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
 
-import { requestAPI } from './request';
+import { IStatusBar } from '@jupyterlab/statusbar';
+
+import { ITerminalTracker } from '@jupyterlab/terminal';
+
+import { LabIcon } from '@jupyterlab/ui-components';
+
+import { CommandRegistry } from '@lumino/commands';
+
+import { TranscriptionCard } from './card';
+
+import { clearDraft, draftInEditor, draftLabel } from './draft';
+
+import { IModel, initialise } from './init';
+
+import { DictationPanel } from './panel';
+
+import { spaced, targetKind } from './text';
+
+/**
+ * The command that starts and stops dictation, bound to Ctrl+Shift+Space in the schema.
+ */
+export const TOGGLE_COMMAND = 'dictation:toggle';
+
+/**
+ * The event of the server's event bus by which `jupyterlab-dictation start` and `stop` reach the
+ * open tabs (routes.py EVENT).
+ */
+export const DICTATION_EVENT =
+  'https://github.com/stellarshenson/jupyterlab_dictation_extension/events/dictation';
+
+// Commands of jupyterlab_audio_extension (its src/index.ts): the toggle is toggled while
+// capture is on, enable resolves once capture streams or rejects with the error message.
+const AUDIO_TOGGLE = 'audio:toggle';
+const AUDIO_ENABLE = 'audio:enable';
+const AUDIO_DISABLE = 'audio:disable';
+
+// Server status states that show the progress notification.
+const PROGRESS: Record<string, string> = {
+  loading: 'Loading the speech model'
+};
+
+/**
+ * Three-bar waveform (mockup V03-I); stroked, so `jp-icon3` themes the stroke.
+ */
+export const waveformIcon = new LabIcon({
+  name: 'dictation:waveform',
+  svgstr:
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path class="jp-icon3" fill="none" stroke="#616161" stroke-width="2" stroke-linecap="round" d="M7 9v6M12 5v14M17 9v6"/></svg>'
+});
+
+/** One dictation, from its start until the server reports it stopped. */
+interface ISession {
+  socket: WebSocket | null;
+  /** The id of the model of the settings at the start. */
+  model: string;
+  /** The last segment written; seeded from the previous dictation at the start of a session. */
+  last: string;
+  /** The id of the progress notification; empty when none shows. */
+  progress: string;
+  /** The server reported status listening; the floating panel shows from then. */
+  listening: boolean;
+  done: boolean;
+}
+
+/** A frame from the server websocket. */
+interface IFrame {
+  type: 'status' | 'text' | 'draft' | 'level' | 'error';
+  state?: string;
+  text?: string;
+  level?: number;
+  message?: string;
+}
 
 /**
  * Initialization data for the @stellarshenson/jupyterlab-dictation-extension extension.
@@ -13,41 +101,511 @@ import { requestAPI } from './request';
 const plugin: JupyterFrontEndPlugin<void> = {
   id: '@stellarshenson/jupyterlab-dictation-extension:plugin',
   description:
-    "Dictation for JupyterLab: speech to text from the audio extension's microphone, with a button, toggle and push-to-transcribe key bindings and an on-screen cue",
+    "Dictation for JupyterLab: speech to text from the audio extension's microphone, with a button in its status bar section, a toggle key binding and an on-screen cue",
   autoStart: true,
-  optional: [ISettingRegistry],
+  requires: [ISettingRegistry],
+  optional: [
+    INotebookTracker,
+    IEditorTracker,
+    ITerminalTracker,
+    IStatusBar,
+    IToolbarWidgetRegistry
+  ],
   activate: (
     app: JupyterFrontEnd,
-    settingRegistry: ISettingRegistry | null
+    settingRegistry: ISettingRegistry,
+    notebooks: INotebookTracker | null,
+    editors: IEditorTracker | null,
+    terminals: ITerminalTracker | null,
+    statusBar: IStatusBar | null,
+    toolbarRegistry: IToolbarWidgetRegistry | null
   ) => {
     console.log(
       'JupyterLab extension @stellarshenson/jupyterlab-dictation-extension is activated!'
     );
 
-    if (settingRegistry) {
-      settingRegistry
-        .load(plugin.id)
-        .then(settings => {
-          console.log(
-            '@stellarshenson/jupyterlab-dictation-extension settings loaded:',
-            settings.composite
-          );
-        })
-        .catch(reason => {
-          console.error(
-            'Failed to load settings for @stellarshenson/jupyterlab-dictation-extension.',
-            reason
-          );
-        });
-    }
+    let running = false;
+    let statusButton = true;
+    // The model and language of the settings, sent with every start and init.
+    let model = '';
+    let language = '';
+    // The initialisation dialog is open, or hidden to the status bar; the toggle command does
+    // nothing meanwhile, and a second start opens no second dialog.
+    let initialising = false;
+    // The running dictation; a stopped one finishes on its own socket.
+    let session: ISession | null = null;
+    // The last two characters written, across dictations: a terminal decides the space before a
+    // new dictation's first segment from them, so a closing quote carried over still takes its
+    // space.
+    let lastWritten = '';
+    // Dictation turned microphone capture on and has not turned it off.
+    let ownsCapture = false;
 
-    requestAPI<any>('hello', app.serviceManager.serverSettings)
-      .then(data => {
-        console.log(data);
+    // The floating panel over the main area, the only on-screen cue (ACC-CUE-82-NOLINE):
+    // from status listening, then Stopped for 2 s.
+    const panel = new DictationPanel(
+      () => stop(),
+      () => focused(),
+      () => {
+        // A main-area widget's content, under its toolbar.
+        const widget = app.shell.currentWidget as MainAreaWidget | null;
+        return (
+          widget?.content?.node ??
+          widget?.node ??
+          document.getElementById('jp-main-dock-panel')
+        );
+      }
+    );
+
+    const update = () => {
+      panel.update(!!session?.listening);
+      app.commands.notifyCommandChanged(TOGGLE_COMMAND);
+    };
+
+    const setRunning = (value: boolean) => {
+      running = value;
+      update();
+    };
+
+    // Returns the UI to idle when `current` is the running dictation; the draft goes with it.
+    const idle = (current: ISession) => {
+      if (session === current) {
+        session = null;
+        setRunning(false);
+        clearDraft();
+      }
+    };
+
+    // Leaves capture as dictation found it, once no dictation runs.
+    const release = () => {
+      if (ownsCapture && !session) {
+        ownsCapture = false;
+        void app.commands.execute(AUDIO_DISABLE);
+      }
+    };
+
+    const finish = (current: ISession) => {
+      if (current.done) {
+        return;
+      }
+      current.done = true;
+      if (current.progress) {
+        Notification.dismiss(current.progress);
+      }
+      current.socket?.close();
+      idle(current);
+      release();
+    };
+
+    // The focused element.
+    const focused = () => {
+      let active = document.activeElement;
+      // A toolkit field such as the file browser filter (jp-search) keeps its input in a shadow root.
+      while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+      }
+      return active;
+    };
+
+    // The notebook cell or file editor that holds the focus.
+    const focusedEditor = () =>
+      [
+        notebooks?.activeCell?.editor,
+        editors?.currentWidget?.content.editor
+      ].find(candidate => candidate?.hasFocus());
+
+    // The terminal that holds the focused element.
+    const focusedTerminal = (active: Element | null) =>
+      terminals?.find(widget => widget.node.contains(active));
+
+    // Writes a segment where the focus is: an editor, a terminal, a text field, else a notification.
+    const write = (current: ISession, text: string) => {
+      const active = focused();
+      // One space before a segment, unless the text before the caret ends in whitespace or an opener (text.ts).
+      const next = (before: string) => spaced(before, text);
+      const kind = targetKind(active);
+      let written = false;
+      if (kind === 'editor') {
+        const editor = focusedEditor();
+        if (editor?.replaceSelection) {
+          const caret = editor.getOffsetAt(editor.getSelection().start);
+          const source = editor.model.sharedModel.getSource();
+          editor.replaceSelection(next(source.slice(0, caret)));
+          // replaceSelection does not scroll; as with typing, the caret row comes back into view
+          // once it leaves it, and with no margin nothing scrolls while it is visible.
+          const view = EditorView.findFromDOM(editor.host);
+          view?.dispatch({
+            effects: EditorView.scrollIntoView(view.state.selection.main, {
+              xMargin: 0,
+              yMargin: 0
+            })
+          });
+          written = true;
+        }
+      } else if (kind === 'terminal') {
+        const terminal = focusedTerminal(active);
+        if (terminal) {
+          terminal.content.session.send({
+            type: 'stdin',
+            content: [next(current.last)]
+          });
+          written = true;
+        }
+      } else if (kind === 'input') {
+        const input = active as HTMLInputElement | HTMLTextAreaElement;
+        const start = input.selectionStart ?? input.value.length;
+        input.setRangeText(
+          next(input.value.slice(0, start)),
+          start,
+          input.selectionEnd ?? start,
+          'end'
+        );
+        // composed: a shadow-root input's host listens for the event outside the shadow root.
+        input.dispatchEvent(
+          new Event('input', { bubbles: true, composed: true })
+        );
+        written = true;
+      }
+      if (written) {
+        current.last = text;
+        lastWritten = (lastWritten + text).slice(-2);
+      } else {
+        Notification.info(text, {
+          autoClose: false,
+          actions: [
+            { label: 'Copy', callback: () => Clipboard.copyToSystem(text) }
+          ]
+        });
+      }
+    };
+
+    // Shows the words that are not final yet where write would put them, in place of the
+    // draft shown; nothing is written, and an empty text shows nothing.
+    const draft = (text: string) => {
+      clearDraft();
+      if (!text) {
+        return;
+      }
+      const active = focused();
+      const kind = targetKind(active);
+      if (kind === 'editor') {
+        const host = focusedEditor()?.host;
+        const view = host && EditorView.findFromDOM(host);
+        if (view) {
+          draftInEditor(view, text);
+        }
+      } else if (kind === 'terminal') {
+        const terminal = focusedTerminal(active);
+        if (terminal) {
+          draftLabel(terminal.content.node, text, true);
+        }
+      } else if (kind === 'input') {
+        draftLabel(active!, text, false);
+      }
+    };
+
+    const receive = (current: ISession, frame: IFrame) => {
+      if (frame.type === 'text') {
+        clearDraft(); // the final text takes the place of its draft
+        write(current, frame.text ?? '');
+      } else if (frame.type === 'draft') {
+        // A stopped dictation shows no draft; its final text still follows.
+        if (session === current) {
+          draft(frame.text ?? '');
+        }
+      } else if (frame.type === 'level') {
+        panel.level(frame.level ?? 0);
+      } else if (frame.type === 'error') {
+        Notification.error(frame.message ?? '');
+        idle(current); // the server sends status stopped next
+      } else if (frame.state === 'stopped') {
+        finish(current);
+      } else if (frame.state && PROGRESS[frame.state]) {
+        const message = PROGRESS[frame.state];
+        if (current.progress) {
+          Notification.update({ id: current.progress, message });
+        } else {
+          current.progress = Notification.emit(message, 'in-progress', {
+            autoClose: false
+          });
+        }
+      } else {
+        current.listening = true; // status listening, the only other state
+        update();
+        if (current.progress) {
+          Notification.dismiss(current.progress);
+          current.progress = '';
+        }
+      }
+    };
+
+    const server = app.serviceManager.serverSettings;
+    const connect = () => {
+      let url = URLExt.join(
+        server.wsUrl,
+        'jupyterlab-dictation-extension',
+        'stream'
+      );
+      if (server.token) {
+        url += `?token=${encodeURIComponent(server.token)}`;
+      }
+      return new WebSocket(url);
+    };
+
+    // The server's model list.
+    const models = async (): Promise<IModel[]> => {
+      const response = await ServerConnection.makeRequest(
+        URLExt.join(server.baseUrl, 'jupyterlab-dictation-extension', 'models'),
+        {},
+        server
+      );
+      if (!response.ok) {
+        throw new Error(
+          `The speech model list failed: HTTP ${response.status}`
+        );
+      }
+      return response.json();
+    };
+
+    // Deletes the downloaded files and the self-test pass of a model on the server.
+    const reset = async (entry: IModel) => {
+      const response = await ServerConnection.makeRequest(
+        URLExt.join(
+          server.baseUrl,
+          'jupyterlab-dictation-extension',
+          'models',
+          entry.id
+        ),
+        { method: 'DELETE' },
+        server
+      );
+      if (!response.ok) {
+        throw new Error(
+          `The reset of ${entry.name} failed: HTTP ${response.status}`
+        );
+      }
+    };
+
+    // Opens the initialisation dialog for `entry`, unless one is open or hidden. With `begin`
+    // the dialog offers Start dictation; resolves true when the user chose it.
+    // shortcut: the one dialog also stops the toggle command while a download the card
+    // started runs for a model other than the chosen one; lift it when the list holds two.
+    const init = async (entry: IModel, begin: boolean) => {
+      if (initialising) {
+        return false;
+      }
+      initialising = true;
+      try {
+        return await initialise(entry, language, connect, statusBar, begin);
+      } finally {
+        initialising = false;
+      }
+    };
+
+    const start = async () => {
+      const current: ISession = {
+        socket: null,
+        model,
+        last: lastWritten,
+        progress: '',
+        listening: false,
+        done: false
+      };
+      session = current;
+      setRunning(true);
+      let entry: IModel | undefined;
+      try {
+        // The chosen model's entry; undefined when the list lacks it.
+        entry = (await models()).find(listed => listed.id === model);
+      } catch (reason) {
+        idle(current);
+        Notification.error(
+          reason instanceof Error ? reason.message : String(reason)
+        );
+        return;
+      }
+      if (session !== current) {
+        return; // stopped while the list loaded
+      }
+      if (entry?.initialised === false) {
+        idle(current);
+        if (await init(entry, true)) {
+          void start();
+        }
+        return;
+      }
+      if (!app.commands.isToggled(AUDIO_TOGGLE)) {
+        try {
+          await app.commands.execute(AUDIO_ENABLE);
+        } catch (reason) {
+          idle(current);
+          Notification.error(
+            reason instanceof Error ? reason.message : String(reason)
+          );
+          return;
+        }
+        ownsCapture = true;
+      }
+      if (session !== current) {
+        release(); // stopped while capture turned on
+        return;
+      }
+      const socket = connect();
+      current.socket = socket;
+      socket.onopen = () =>
+        socket.send(JSON.stringify({ type: 'start', model, language }));
+      socket.onmessage = event => receive(current, JSON.parse(event.data));
+      socket.onclose = () => {
+        if (session === current) {
+          Notification.error('The dictation server closed the connection.');
+        }
+        finish(current);
+      };
+    };
+
+    // The server sends the remaining text and status stopped after a stop.
+    const stop = () => {
+      const current = session;
+      if (!current) {
+        return;
+      }
+      idle(current);
+      if (current.socket?.readyState === WebSocket.OPEN) {
+        current.socket.send(JSON.stringify({ type: 'stop' }));
+      } else if (current.socket) {
+        finish(current); // not open yet, so nothing runs on the server
+      }
+    };
+
+    // The audio status section's button is this command's toolbar item ("jupyter.lab.toolbars"
+    // AudioStatus in the schema).
+    app.commands.addCommand(TOGGLE_COMMAND, {
+      label: 'Toggle Dictation',
+      caption: () => (running ? 'Stop dictation' : 'Start dictation'),
+      // jp-Audio-mic: the audio extension's microphone rule sets the button's colour, which
+      // the waveform takes while dictation runs (style/base.css).
+      className: 'jp-Dictation-button jp-Audio-mic',
+      icon: waveformIcon,
+      isToggled: () => running,
+      isVisible: () => statusButton,
+      execute: args => {
+        // The key neither starts nor stops dictation while the initialisation dialog is open;
+        // the dialog's own Start dictation calls start() directly.
+        if (initialising) {
+          return;
+        }
+        // The toolbar button focuses itself after its click; the focus goes back to where the user types.
+        if (args.toolbar) {
+          const typing = document.activeElement as HTMLElement | null;
+          setTimeout(() => typing?.focus());
+        }
+        return running ? stop() : void start();
+      }
+    });
+
+    // jupyterlab-dictation start and stop (cli.py) reach every open tab through the server's event
+    // bus: the tab whose document has the focus starts dictation as the status section button
+    // does, and the tab that runs dictation stops it.
+    app.serviceManager.events.stream.connect((_, event) => {
+      if (event.schema_id !== DICTATION_EVENT) {
+        return;
+      }
+      if (event.action === 'stop') {
+        stop();
+      } else if (!running && document.hasFocus()) {
+        void app.commands.execute(TOGGLE_COMMAND);
+      }
+    });
+
+    // A press on the status section button, on the status bar item of a hidden download, or
+    // on the floating panel's stop button leaves the focus where the user types, so the text
+    // goes there.
+    document.addEventListener(
+      'mousedown',
+      event => {
+        if (
+          (event.target as Element).closest?.(
+            '.jp-Dictation-button, .jp-Dictation-status, .jp-Dictation-panel'
+          )
+        ) {
+          event.preventDefault();
+        }
+      },
+      true
+    );
+
+    // The draft goes when its text target loses the focus, and at a pointer press, which
+    // moves the caret or the focus; the next draft frame shows it at the caret of that time.
+    document.addEventListener('focusout', clearDraft, true);
+    document.addEventListener('pointerdown', clearDraft, true);
+
+    // Any key press stops dictation. A modifier alone is the start of a chord, and the
+    // dictation key and Enter or Space on the focused button stop it through the command -
+    // stopping here too would start it again. Enter stops dictation and reaches the focused
+    // editor, terminal or field as it would without dictation (ACC-KEYS-84-ENTER); every
+    // other stopping key is consumed.
+    document.addEventListener(
+      'keydown',
+      event => {
+        if (
+          !running ||
+          CommandRegistry.isModifierKeyPressed(event) ||
+          ((event.key === 'Enter' || event.key === ' ') &&
+            (event.target as Element).closest?.('.jp-Dictation-button'))
+        ) {
+          return;
+        }
+        const keystroke = CommandRegistry.keystrokeForKeydownEvent(event);
+        const ownKey = app.commands.keyBindings.some(
+          binding =>
+            binding.command === TOGGLE_COMMAND &&
+            binding.keys.includes(keystroke)
+        );
+        if (!ownKey) {
+          if (event.key !== 'Enter') {
+            // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          stop();
+        }
+      },
+      true
+    );
+
+    const settings = settingRegistry.load(plugin.id);
+
+    // The Transcription card of the audio extension's settings panel ("jupyter.lab.toolbars"
+    // AudioSettings in the schema); the panel asks for a new card each time it opens. Its
+    // Download opens the initialisation dialog without Start dictation, and update() tells
+    // it through the command registry when dictation starts or stops.
+    toolbarRegistry?.addFactory(
+      'AudioSettings',
+      'dictation-transcription',
+      () =>
+        new TranscriptionCard(settings, models, {
+          download: entry => init(entry, false),
+          reset,
+          running: () => session?.model,
+          changed: app.commands.commandChanged
+        })
+    );
+
+    settings
+      .then(loaded => {
+        const read = () => {
+          statusButton = loaded.composite.statusButton as boolean;
+          model = loaded.composite.model as string;
+          language = loaded.composite.language as string;
+          update();
+        };
+        read();
+        loaded.changed.connect(read);
       })
       .catch(reason => {
         console.error(
-          `The jupyterlab_dictation_extension server extension appears to be missing.\n${reason}`
+          'Failed to load settings for @stellarshenson/jupyterlab-dictation-extension.',
+          reason
         );
       });
   }

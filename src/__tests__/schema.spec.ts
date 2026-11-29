@@ -1,0 +1,106 @@
+/**
+ * The settings schema JupyterLab reads the shortcut and the audio status section item from.
+ */
+
+import schema from '../../schema/plugin.json';
+
+import { TOGGLE_COMMAND } from '../index';
+
+// index.ts names these packages' tokens and icons at load time; nothing here calls them.
+jest.mock('@jupyterlab/application', () => ({}));
+jest.mock('@jupyterlab/settingregistry', () => ({ ISettingRegistry: {} }));
+jest.mock('@jupyterlab/ui-components', () => ({ LabIcon: class {} }));
+jest.mock('@jupyter/web-components', () => ({
+  jpSelect: () => ({}),
+  jpOption: () => ({}),
+  provideJupyterDesignSystem: () => ({ register: () => undefined })
+}));
+jest.mock('@jupyterlab/apputils', () => ({}));
+jest.mock('@jupyterlab/fileeditor', () => ({ IEditorTracker: {} }));
+jest.mock('@jupyterlab/notebook', () => ({ INotebookTracker: {} }));
+jest.mock('@jupyterlab/terminal', () => ({ ITerminalTracker: {} }));
+jest.mock('@jupyterlab/services', () => ({}));
+
+// The model list the server reads (models.py), run as Python from the project root, where
+// jest runs, so the schema is checked against it.
+const MODELS: Array<Record<string, any>> = JSON.parse(
+  jest
+    .requireActual('child_process')
+    .execFileSync(
+      'python3',
+      [
+        '-c',
+        'import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])["MODELS"]))',
+        'jupyterlab_dictation_extension/models.py'
+      ],
+      { encoding: 'utf8' }
+    )
+);
+
+describe('schema/plugin.json', () => {
+  it('ACC-KEYS-5-DEFAULT ACC-KEYS-7-SCHEMA: jupyter.lab.shortcuts binds Ctrl Shift Space to the dictation command', () => {
+    expect(schema['jupyter.lab.shortcuts']).toContainEqual({
+      command: TOGGLE_COMMAND,
+      keys: ['Ctrl Shift Space'],
+      selector: 'body'
+    });
+  });
+
+  it('ACC-TOPBAR-63-NONE: no TopBar toolbar entry, no menu item and no showControls setting', () => {
+    expect(Object.keys(schema['jupyter.lab.toolbars'])).toEqual([
+      'AudioStatus',
+      'AudioSettings'
+    ]);
+    expect(Object.keys(schema)).not.toContain('jupyter.lab.menus');
+    expect(Object.keys(schema.properties)).not.toContain('showControls');
+  });
+
+  it("ACC-MODEL-52-CHOICE ACC-MODEL-51-PINNED: the model setting is an enum of the extension's model list, the pinned Bark by default", () => {
+    const model = schema.properties.model;
+    expect(model.enum).toEqual(MODELS.map(entry => entry.id));
+    expect(model.default).toBe('bark-3.0-clean');
+    expect(MODELS.find(entry => entry.id === model.default)?.revision).toBe(
+      '4be3a531cc981843978fbb4ba20bf85de60091f3'
+    );
+  });
+
+  it('ACC-MODEL-56-ATTRIBUTION ACC-MODEL-52-CHOICE: the model setting describes every entry with its name, author, licence, size and source link', () => {
+    for (const entry of MODELS) {
+      for (const field of ['name', 'author', 'licence', 'source_url']) {
+        expect(entry[field]).toBeTruthy();
+        expect(schema.properties.model.description).toContain(entry[field]);
+      }
+      expect(schema.properties.model.description).toContain(
+        `${(entry.size / 1e6).toFixed(1)} MB`
+      );
+    }
+  });
+
+  it('ACC-MODEL-49-LANGUAGE: the language setting is an enum of en, en by default', () => {
+    expect(schema.properties.language).toMatchObject({
+      enum: ['en'],
+      default: 'en'
+    });
+  });
+
+  it('ACC-STATUS-68-CARD: the AudioSettings toolbar carries the Transcription card, with no command', () => {
+    expect(schema['jupyter.lab.toolbars'].AudioSettings).toEqual([
+      { name: 'dictation-transcription', rank: 50 }
+    ]);
+  });
+
+  it('ACC-STATUS-33-PLACE ACC-STATUS-38-SETTING: the AudioStatus toolbar carries the dictation command with its own visibility, enabled by default', () => {
+    expect(schema['jupyter.lab.toolbars'].AudioStatus).toEqual([
+      {
+        name: 'dictation-toggle',
+        command: TOGGLE_COMMAND,
+        label: '',
+        rank: 50
+      }
+    ]);
+    expect(schema.properties.statusButton).toMatchObject({
+      type: 'boolean',
+      default: true
+    });
+  });
+});
