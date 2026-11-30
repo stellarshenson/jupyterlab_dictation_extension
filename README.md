@@ -14,6 +14,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 - **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and the mark after the last word comes with the next words or at stop
 - **Grey draft** - words the model has heard but not yet made final show in grey about 1 s after they are spoken: after the caret in a notebook cell or file editor, and in a label at a terminal or a text field; the final text, with its punctuation, replaces them, and a draft is never written into the document, the shell or the field
+- **Spoken punctuation** - say comma, full stop or period, question mark, exclamation mark, colon, semicolon, dash, open or close bracket, open or close quote, or new line, and the mark is written instead of the words; in a terminal a spoken new line presses Enter, and nothing else in the dictated text does
 - **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows with a three-bar waveform whether or not dictation runs, once the dictation server part answers and while its option below is on; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
 - **Transcription card** - the gear at the end of the audio status section opens the audio settings panel, where dictation adds a Transcription card after the audio card: the model list with each model's name, licence and download size, and the language; a choice is saved to the dictation settings below, and the next start of dictation uses it
 - **Download and Reset** - the card says for each model whether its files are on the server's disk; Download opens the initialisation dialog for a model that is not, without changing the chosen model, and Reset deletes the downloaded files and the self-test result of one that is, except the model dictation is running with
@@ -30,12 +31,16 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 - `jupyterlab_audio_extension`, which captures the browser microphone and delivers the audio to the server
 - `parec` (PulseAudio utilities) and `setpriv` (util-linux) on the server
 
-## Speech model
+## Speech models
 
-The default model is [Underdog Bark 3.0 Clean](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean/tree/6d34ed8639b2b9a33e764acf06748519bbb950cf) by Conway Research, in the ONNX conversion by codingSalafi ([codingSalafi/akoway-bark-3.0-clean-onnx](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/tree/4be3a531cc981843978fbb4ba20bf85de60091f3)), licensed under [CC BY 4.0](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/blob/4be3a531cc981843978fbb4ba20bf85de60091f3/LICENSE-NOTICE.txt). It transcribes English on the CPU through onnxruntime and leaves out filler words.
+The Transcription card and the settings offer two models; both transcribe English on the server's CPU.
 
-- **Pinned revision** - the files download from revision `4be3a531cc981843978fbb4ba20bf85de60091f3`, never from a branch, so they stay the ones released under CC BY 4.0
-- **First use** - the extension ships no weights; the first start of dictation opens a dialog that names the model, its author, its licence and the download size, about 243 MB; the model downloads only after you click Accept licence and download
+The default model is [Underdog Bark 3.0 Clean](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean/tree/6d34ed8639b2b9a33e764acf06748519bbb950cf) by Conway Research, in the ONNX conversion by codingSalafi ([codingSalafi/akoway-bark-3.0-clean-onnx](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/tree/4be3a531cc981843978fbb4ba20bf85de60091f3)), licensed under [CC BY 4.0](https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/blob/4be3a531cc981843978fbb4ba20bf85de60091f3/LICENSE-NOTICE.txt). It runs through onnxruntime and leaves out filler words.
+
+The second model is [NVIDIA Nemotron Speech Streaming EN 0.6B](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b), in the int8 ONNX export by Fangjun Kuang of sherpa-onnx ([csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25](https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/tree/52056fdc070914a48dcd68b31b44d6a6f5b85902)). It is licensed by NVIDIA Corporation under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/). It reads the audio as one continuous stream and keeps its state for the whole dictation, also through pauses.
+
+- **Pinned revision** - each model's files download from one fixed revision, `4be3a531cc981843978fbb4ba20bf85de60091f3` for Bark and `52056fdc070914a48dcd68b31b44d6a6f5b85902` for Nemotron, never from a branch
+- **First use** - the extension ships no weights; the first start of dictation with a model opens a dialog that names the model, its author, its licence and the download size, about 243 MB for Bark and 662 MB for Nemotron; the model downloads only after you click Accept licence and download
 - **Self-test** - after the download the dialog loads the model and transcribes a LibriSpeech sample (CC BY 4.0); Start dictation shows once the transcript matches, and the dialog returns on every start until a self-test has passed
 
 ## Settings
