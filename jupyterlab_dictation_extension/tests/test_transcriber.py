@@ -1,5 +1,6 @@
 import asyncio
 import difflib
+import random
 import re
 import statistics
 import subprocess
@@ -1127,9 +1128,9 @@ async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotro
         await listen_stream(reader(b"\x00\x00" * CHUNK), model, sent.append, lambda text: None, lambda rms: None)
         return sent
 
-    # A spoken new line or opening quote gives the first word after it no leading space; the held
-    # word's suffix must still be found, or the next feed sends the text before it again. The new line
-    # goes out with the word after it: final text ends at a word.
+    # A spoken new line or opening quote gives the first word after it no leading space; the next feed
+    # must not send the text before it again. The new line goes out with the word after it: final text
+    # ends at a word.
     assert await frames(
         [
             [("▁hello", 0), ("▁new", 3200), ("▁line", 6400), ("▁world", 9600)],
@@ -1149,7 +1150,7 @@ async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotro
             [("▁world", 6400)],
         ]
     ) == ["say", "hello", "world"]
-    # A token that alone is a filler may begin a word: with no piece held it stays for the token after it.
+    # A token that alone is a filler may begin a word: it stays for the token after it.
     assert await frames([[("▁em", 0)], [("ail", 3200), ("▁world", 6400)]]) == ["email", "world"]
 
 
@@ -1283,6 +1284,73 @@ async def test_a_spoken_mark_is_written_alike_however_its_tokens_are_fed_def_tex
         for frame in await frames(list(feeds)):
             text += spaced(text, frame)
         if text != whole:
+            wrong.append(f"{[' '.join(token for token, _ in feed) for feed in feeds]} gives {text!r}, not {whole!r}")
+    assert count and not wrong, f"{len(wrong)} of {count} streams differ: " + "; ".join(wrong[:5])
+
+
+def random_streams():
+    """Seeded random token lists, as (the feeds of their tokens, the text of the tokens in one feed).
+
+    The tokens are of every kind pieces() reads past a token: words in one token or two, a token that goes
+    on with the token before it, spoken marks and opening marks with their words in one token or two, a word
+    that begins a spoken phrase followed by any word ('full moon', 'open door'), fillers, words whose first
+    token alone is a filler ('em ail') and marks the model writes. Each list comes in a random split into
+    feeds three ways: consecutive feeds, short runs of empty feeds between them, and a pause longer than HOLD
+    before feeds that start with a new word or a mark.
+    """
+    rng = random.Random("stream-commit")
+    opening = [phrase for phrase in PUNCTUATION if phrase[0] in OPENING]
+
+    def word(text):
+        """A word as one token, or as two cut at a random letter."""
+        if len(text) > 1 and rng.random() < 0.5:
+            cut = rng.randrange(1, len(text))
+            return [f"▁{text[:cut]}", text[cut:]]
+        return [f"▁{text}"]
+
+    kinds = [
+        lambda: word(rng.choice(["hello", "world", "table", "water", "seven", "marker"])),
+        lambda: [token for part in rng.choice(list(PUNCTUATION)) for token in word(part)],
+        lambda: [token for part in rng.choice(opening) for token in word(part)],
+        lambda: word(rng.choice(sorted(PREFIXES))),
+        lambda: [rng.choice(["er", "s", "ing"])],
+        lambda: [rng.choice('.,?!:"')],
+        lambda: rng.choice([["▁um"], ["▁uh", ","], ["▁em"]]),
+        lambda: rng.choice([["▁em", "ail"], ["▁um", "p", "ire"]]),
+    ]
+    for _ in range(1000):
+        heard = [token for _ in range(rng.randint(3, 7)) for token in rng.choice(kinds)()]
+        heard = [(token, 1600 * n) for n, token in enumerate(heard)]
+        whole = "".join(text for text, _ in pieces(heard)).strip(" ")
+        feeds = [[heard[0]]]
+        for token in heard[1:]:
+            if rng.random() < 0.5:
+                feeds.append([token])
+            else:
+                feeds[-1].append(token)
+        yield feeds, whole
+        yield [step for feed in feeds for step in [[] for _ in range(rng.randint(0, 5))] + [feed]], whole
+        paused = [feeds[0]]
+        for feed in feeds[1:]:
+            if (feed[0][0].startswith("▁") or feed[0][0] in MARKS) and rng.random() < 0.6:
+                paused += [[] for _ in range(HOLD + 1 + rng.randint(0, 6))]
+            paused.append(feed)
+        yield paused, whole
+
+
+async def test_random_token_streams_are_written_alike_however_they_are_fed_def_text_9_split_def_text_10_fillertoken_acc_model_69_nemotron():
+    # A cut after a word that begins no spoken phrase ends every phrase only while no phrase has more than two words
+    assert max(len(phrase) for phrase in PUNCTUATION) == 2
+    wrong = []
+    count = 0
+    for feeds, whole in random_streams():
+        count += 1
+        text = ""
+        for frame in await frames(list(feeds)):
+            text += spaced(text, frame)
+        # Without spaces: the client gives each frame its space (src/text.ts spaced()) and cannot tell an
+        # opening quote from a closing one; the class test pins the spaces of every spoken mark
+        if text.replace(" ", "") != whole.replace(" ", ""):
             wrong.append(f"{[' '.join(token for token, _ in feed) for feed in feeds]} gives {text!r}, not {whole!r}")
     assert count and not wrong, f"{len(wrong)} of {count} streams differ: " + "; ".join(wrong[:5])
 

@@ -38,14 +38,11 @@ STEP = 2  # chunks (200 ms) of new audio between two decodes of the running audi
 # word, the marks before it or its capital; a pause does not count, since only the words after it decide them
 SETTLE = 12
 LATEST = 22  # chunks (2.2 s) after a word's start by which it is final anyway
-# Chunks (1.8 s) with no new token after which the streaming model's trailing word counts as whole, so a held
-# word that begins no spoken phrase is final: the model emits a token about 1 s after its start, so LATEST's
-# 2.2 s would put the word past 3 s from the token's start. What waits even then, until a later token decides
-# it or the stream ends: a word that begins a spoken phrase, also directly after an opening mark; the marks
-# after the last final word, which go out with the next word (a spoken dash counts as a word); and a token
-# that alone is a filler, which may begin a word.
-# shortcut: a continuation token more than 18 chunks (1.8 s) after its predecessor starts a new word, unless
-# the word so far still waits; upgrade if measured dictation shows such a gap inside a word.
+# Chunks (1.8 s) with no new token after which the streaming model's trailing group of tokens counts as whole,
+# so settled() may cut after it and a word before a pause that begins no spoken phrase is final: the model emits
+# a token about 1 s after its start, so LATEST's 2.2 s would put the word past 3 s from the token's start.
+# shortcut: a continuation token more than 18 chunks (1.8 s) after its predecessor starts a new word when the
+# stream cut after the predecessor; upgrade if measured dictation shows such a gap inside a word.
 HOLD = 18
 # Chunks (0.6 s) after a word's start from which the draft shows it; before, the audio ends inside the word and the
 # model hears a part of it ("apost") or another word
@@ -209,6 +206,32 @@ def pieces(tokens):
             result.append([text, at])
         n += 1
     return result
+
+
+def settled(tokens, closed):
+    """The largest b from which pieces() converts tokens[b:] alone as it does after tokens[:b], whatever follows.
+
+    pieces() is back in its start state at b when token b begins a new group of tokens (closed: the
+    trailing group is whole, so b may be len(tokens)) and the group before b is the last piece of
+    pieces(tokens[:b]) as a word that begins no spoken phrase. Then no decision of pieces() before b
+    reads a token after b: the group is no filler, mark, opening mark or new line, a spoken phrase has
+    at most two words, and an opening mark glued before the word has its word. The only decision after
+    b that reads the word before it is the leading space of an opening mark, which every frame strips.
+    0 when there is no such b.
+    """
+    # Token i begins a group unless pieces() adds it to the group before it
+    bounds = [0] + [
+        i
+        for i in range(1, len(tokens))
+        if tokens[i][0].startswith("▁") or not tokens[i][0].strip(MARKS) or not tokens[i - 1][0].strip(MARKS)
+    ]
+    bounds += [len(tokens)] if closed else []
+    for start, b in reversed(list(zip(bounds, bounds[1:]))):
+        word = "".join(token for token, _ in tokens[start:b]).replace("▁", " ").strip()
+        done = pieces(tokens[:b])
+        if done and done[-1][0].lstrip(" " + MARKS) == word and spoken(word) not in PREFIXES:
+            return b
+    return 0
 
 
 def words(text):
@@ -573,68 +596,34 @@ async def listen_stream(stream, model, send, draft, level):
 
     Every chunk is fed, silence too: a breath inside a sentence continues the same stream, and the
     model writes no stop for it. A greedy RNNT never revises a token it emitted, but a later token
-    changes what the tokens before it say: it goes on with the trailing word, completes a spoken
-    phrase, is the word an opening mark waits for, or is the model's own mark next to a spoken one.
-    So after each feed the pieces are sent as final text up to a word no later token can change,
-    as in listen(): the trailing word waits for a piece after it, with the word before it when
-    that begins a spoken phrase, and the marks after the last final word wait for the next word
-    and go out with it. The tokens of the unsent pieces stay, and those of a trailing
-    filler, which is no piece and may begin a word. The unsent pieces are shown as the draft
-    after every feed; a held new line shows as no draft. After HOLD chunks with no new token the
-    trailing word counts as whole and goes final unless it begins a spoken phrase, so such a
-    word before a pause is not held past 3 s (a spoken dash counts as a word); a mark at the end
-    waits for the next word however long the pause. The end of the stream feeds NEMOTRON_TAIL
-    seconds of zeros and sends the rest. One empty draft goes first, so a draft a dictation
-    before left is removed.
+    can change what the tokens before it say, and final text is only appended. So after each feed
+    the tokens are cut at settled(): the text of the tokens before the cut is final, the tokens
+    after it stay, and their text is the draft, so a word shows as the draft on the feed of its
+    token. In order, the frames hold the pieces of all tokens converted in one call. After HOLD
+    chunks with no new token the trailing group counts as whole, so the cut may follow it. The end
+    of the stream feeds NEMOTRON_TAIL seconds of zeros and sends the rest. One empty draft goes
+    first, so a draft a dictation before left is removed.
     """
     state = model.start()
-    tokens = []  # the tokens not sent yet: those of the unsent pieces and of a trailing filler
-    held = []  # the pieces not sent yet, shown as the draft: those after the last final word
-    quiet = 0  # chunks fed since the last token; from HOLD chunks on the trailing word counts as whole
+    tokens = []  # the tokens after the last final text
+    quiet = 0  # chunks fed since the last token; from HOLD chunks on the trailing group counts as whole
     draft("")
     rest = b""
 
-    def begins(piece):
-        """Whether a piece is a word that begins a spoken phrase; pieces() joins an opening mark to its word."""
-        return spoken(piece[0].strip(MARKS + " ")) in PREFIXES
-
     async def decode(chunk=None):
-        nonlocal tokens, held, quiet
+        nonlocal tokens, quiet
         if chunk is None:
             found = await model._run(state.finish)
         else:
             found = await model._run(state.feed, chunk)
         quiet = 0 if chunk is None or found else quiet + 1
         tokens += found
-        found = pieces(tokens)
-        # Final is what no later token can change, since text is only appended, and it ends at a word, as in
-        # listen(): the marks after that word wait for the next word and go out in its frame. So until the
-        # stream ends, every frame ends at a word, to which the client joins the next frame, and no frame is
-        # an opening mark alone; a mark the model wrote stays among the tokens until the word after it is
-        # final, so the same mark spoken next to it collapses with it. A later token can go on with the
-        # trailing word, also with one that names a mark, or complete the spoken phrase the word before it
-        # begins: the trailing word waits, and with it that word. HOLD chunks with no token make the
-        # trailing word whole: it is then final unless it begins a spoken phrase (a spoken dash is a word,
-        # as in word_piece()).
-        final = len(found)
-        if chunk is not None:
-            if found and word_piece(found[-1][0]) and (quiet < HOLD or begins(found[-1])):
-                final -= 2 if found[1:] and begins(found[-2]) else 1
-            while final and not word_piece(found[final - 1][0]):
-                final -= 1
-        ready, held = found[:final], found[final:]
-        text = "".join(piece for piece, _ in ready).strip(" ")
+        cut = len(tokens) if chunk is None else settled(tokens, quiet >= HOLD)
+        text = "".join(piece for piece, _ in pieces(tokens[:cut])).strip(" ")
         if text:
             send(text)
-        # The unsent pieces' tokens stay, and a trailing filler's, also when no piece is held: a later feed
-        # completes, extends or follows them. The leading space is normalised: pieces() gives the first word
-        # after a newline or an opening mark a context-dependent space.
-        tokens = next(
-            tokens[k:]
-            for k in range(len(tokens) + 1)
-            if [p[0].lstrip(" ") for p in pieces(tokens[k:])] == [p[0].lstrip(" ") for p in held]
-        )
-        draft("".join(piece for piece, _ in held).strip())  # a held new line alone is no draft to show
+        tokens = tokens[cut:]
+        draft("".join(piece for piece, _ in pieces(tokens)).strip())  # a new line alone is no draft to show
 
     while data := await stream.read(1 << 16):
         rest += data
