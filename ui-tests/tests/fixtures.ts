@@ -142,9 +142,20 @@ export async function listSecondLanguage(
 ): Promise<void> {
   await page.addInitScript(() => {
     const fetch = window.fetch.bind(window);
+    const plugin = '@stellarshenson/jupyterlab-dictation-extension:plugin';
+    // The test server validates a save against its own schema, which lists English alone, so
+    // a save of the dictation settings stays in the page and every later read returns it.
+    let saved: string | undefined;
     window.fetch = async (input, init) => {
-      const response = await fetch(input, init);
       const url = input instanceof Request ? input.url : String(input);
+      const method = input instanceof Request ? input.method : init?.method;
+      if (url.includes(`/api/settings/${plugin}`) && method === 'PUT') {
+        const body =
+          input instanceof Request ? await input.clone().text() : init!.body;
+        saved = JSON.parse(body as string).raw;
+        return new Response(null, { status: 204 });
+      }
+      const response = await fetch(input, init);
       if (!url.includes('/api/settings') || response.status !== 200) {
         return response;
       }
@@ -153,10 +164,11 @@ export async function listSecondLanguage(
       // plugin itself (the reload after registry.set).
       const entries = Array.isArray(body.settings) ? body.settings : [body];
       for (const entry of entries) {
-        if (
-          entry.id === '@stellarshenson/jupyterlab-dictation-extension:plugin'
-        ) {
+        if (entry.id === plugin) {
           entry.schema.properties.language.enum.push('pl');
+          if (saved !== undefined) {
+            entry.raw = saved;
+          }
         }
       }
       return new Response(JSON.stringify(body), {

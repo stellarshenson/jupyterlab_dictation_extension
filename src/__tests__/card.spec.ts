@@ -18,12 +18,9 @@ jest.mock('@jupyterlab/apputils', () => ({
   Notification: { error: jest.fn() }
 }));
 
-// The toolkit select is a custom element and does not load in Jest; the Galata test runs the
-// real one. The element stays a plain unknown element here, with its value and open flags.
-jest.mock('@jupyter/web-components', () => ({
-  jpSelect: () => ({}),
-  jpOption: () => ({}),
-  provideJupyterDesignSystem: () => ({ register: () => undefined })
+// The caret of the Language select; the package does not load in Jest.
+jest.mock('@jupyterlab/ui-components', () => ({
+  caretDownEmptyIcon: { element: () => document.createElement('span') }
 }));
 
 const PLUGIN = '@stellarshenson/jupyterlab-dictation-extension:plugin';
@@ -153,18 +150,17 @@ function radio(card: TranscriptionCard, id: string): HTMLInputElement {
   return card.node.querySelector(`input[type="radio"][value="${id}"]`)!;
 }
 
-/** The Language control: JupyterLab's jp-select, with its value and open flags. */
-function language(
-  card: TranscriptionCard
-): HTMLElement & { value: string; open: boolean } {
-  return card.node.querySelector('jp-select')!;
+/** The Language control: the native select of JupyterLab's HTMLSelect. */
+function language(card: TranscriptionCard): HTMLSelectElement {
+  return card.node.querySelector('select')!;
 }
 
 /** The values and labels of the Language control's options. */
 function languages(card: TranscriptionCard): string[][] {
-  return Array.from(language(card).querySelectorAll('jp-option')).map(
-    option => [option.getAttribute('value')!, option.textContent!]
-  );
+  return Array.from(language(card).options).map(option => [
+    option.value,
+    option.textContent!
+  ]);
 }
 
 /** The model the card shows as chosen. */
@@ -206,10 +202,6 @@ describe('Transcription card', () => {
       ['en', 'English'],
       ['pl', 'Polish']
     ]);
-    // JupyterLab's toolkit select, a normal dropdown whose list opens below its control
-    // (ACC-STATUS-86).
-    expect(card.node.querySelector('select')).toBeNull();
-    expect(language(card).getAttribute('position')).toBe('below');
     expect(language(card).value).toBe('en');
   });
 
@@ -247,22 +239,34 @@ describe('Transcription card', () => {
     expect(chosen(card)).toEqual(['second-model']);
   });
 
-  it('DEF-STATUS-7-DROPDOWN: Escape closes the open Language list alone, and the closed control leaves Escape to the panel', async () => {
-    const { settings } = await load();
+  it("DEF-STATUS-11-LANGUAGE-SELECT: the Language control is JupyterLab's HTMLSelect, a native select right of its label that lists the schema's languages, and a change is saved", async () => {
+    const { registry, settings } = await load();
     const card = await open(settings);
-    const heard: string[] = [];
-    card.node.addEventListener('keydown', event => heard.push(event.key));
-    const press = (open: boolean) => {
-      language(card).open = open;
-      language(card).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
-      );
-    };
+    const select = card.node.querySelector(
+      '.jp-HTMLSelect.jp-DefaultStyle > select'
+    ) as HTMLSelectElement;
 
-    press(true);
-    expect(heard).toEqual([]);
-    press(false);
-    expect(heard).toEqual(['Escape']);
+    expect(select).toBeInstanceOf(HTMLSelectElement);
+    expect(select.getAttribute('aria-label')).toBe('Language');
+    expect(select.parentElement!.previousElementSibling!.textContent).toBe(
+      'Language'
+    );
+    expect(
+      Array.from(select.options).map(option => [
+        option.value,
+        option.textContent
+      ])
+    ).toEqual([
+      ['en', 'English'],
+      ['pl', 'Polish']
+    ]);
+    expect(select.value).toBe('en');
+
+    select.value = 'pl';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect((await registry.get(PLUGIN, 'language')).user).toBe('pl');
+    expect(Notification.error).not.toHaveBeenCalled();
   });
 
   it('ACC-STATUS-68-CARD: a save the settings refuse shows the error, and the card returns to the saved model', async () => {
@@ -291,9 +295,7 @@ describe('Transcription card', () => {
     expect(card.node.textContent).toContain(
       'The speech model list failed: HTTP 500'
     );
-    expect(card.node.querySelectorAll('input, select, jp-select')).toHaveLength(
-      0
-    );
+    expect(card.node.querySelectorAll('input, select')).toHaveLength(0);
   });
 
   it('ACC-STATUS-68-CARD: a card disposed while the model list loads stays empty', async () => {
@@ -308,9 +310,7 @@ describe('Transcription card', () => {
     answer(MODELS);
     await flush();
 
-    expect(card.node.querySelectorAll('input, select, jp-select')).toHaveLength(
-      0
-    );
+    expect(card.node.querySelectorAll('input, select')).toHaveLength(0);
   });
 });
 

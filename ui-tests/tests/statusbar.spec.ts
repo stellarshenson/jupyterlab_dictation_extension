@@ -24,8 +24,9 @@ const DIVIDER = `${PILL} .jp-Audio-divider`;
 const GEAR = `${PILL} [data-vc-control="gear"]`;
 const PANEL = '.jp-AudioSettings';
 const CARD = `${PANEL} .jp-Dictation-card`;
-const LANGUAGE = `${CARD} jp-select`;
-const OPTION = `${LANGUAGE} jp-option`;
+// JupyterLab's HTMLSelect: a native select in its wrapper (src/card.ts).
+const LANGUAGE = `${CARD} .jp-HTMLSelect select`;
+const OPTION = `${LANGUAGE} option`;
 const WAVEFORM_PATH = 'M7 9v6M12 5v14M17 9v6';
 
 test.use({
@@ -80,6 +81,29 @@ function languageSetting(
     },
     { plugin: PLUGIN, value }
   );
+}
+
+/**
+ * Whether the browser shows the Language list. A native select's open list is drawn by the
+ * browser outside the page: the DOM holds no box of it and a page screenshot does not show
+ * it, so a case sees that it is open (:open), never where it is drawn.
+ */
+function listOpen(page: IJupyterLabPageFixture): Promise<boolean> {
+  return page.locator(LANGUAGE).evaluate(select => select.matches(':open'));
+}
+
+/** The colours the browser draws the Language options in, and the select's colour scheme. */
+function listColours(
+  page: IJupyterLabPageFixture
+): Promise<{ text: string; background: string; scheme: string }> {
+  return page.locator(LANGUAGE).evaluate(select => {
+    const option = getComputedStyle(select.querySelector('option')!);
+    return {
+      text: option.color,
+      background: option.backgroundColor,
+      scheme: getComputedStyle(select).colorScheme
+    };
+  });
 }
 
 /** The WCAG contrast of two computed `rgb(...)` colours. */
@@ -376,10 +400,8 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
     'MIT · 1.0 MB'
   ]);
   await expect(model('bark-3.0-clean')).toBeChecked();
-  await expect(card.locator('jp-select jp-option')).toHaveText(['English']);
-  expect(
-    await card.locator('jp-select').evaluate(select => (select as any).value)
-  ).toBe('en');
+  await expect(page.locator(OPTION)).toHaveText(['English']);
+  await expect(page.locator(LANGUAGE)).toHaveValue('en');
   // The licence and size stand under the model name, right of its radio button.
   const name = (await card
     .locator('.jp-Dictation-modelName')
@@ -412,7 +434,7 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
     .toEqual([{ ...START, model: 'second-model' }]);
 });
 
-test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the open Language list drops below its control, fully visible in the panel and clear of the gear, readable in both themes, and a pointer choice saves without closing the panel', async ({
+test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the Language control is a native dropdown inside the panel and clear of the gear, with room below it for its list; the list opens and closes, its options are readable in both themes, and a pointer choice saves without closing the panel', async ({
   page,
   baseURL
 }) => {
@@ -423,147 +445,106 @@ test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the open Langu
   const options = page.locator(OPTION);
   await expect(select).toBeVisible();
   await settle(page);
-  // Closed, the list is hidden; the options are the schema's, each with its name.
+  // This case sees the control, its options, whether the list is open and the colours the
+  // browser draws the options in. It cannot see the open list's box: the browser draws the
+  // list of a native select outside the page, below the control where the window has room.
+  // A dropdown: one row, one choice.
+  expect(
+    await select.evaluate((node: HTMLSelectElement) => [
+      node.multiple,
+      node.size
+    ])
+  ).toEqual([false, 0]);
   await expect(options).toHaveText(['English', 'Polish']);
-  await expect(options.nth(1)).toBeHidden();
+  await expect(select).toHaveValue('en');
+  expect(await listOpen(page)).toBe(false);
 
-  await select.click();
-  await expect(options.nth(1)).toBeVisible();
-  await settle(page);
   const control = (await select.boundingBox())!;
   const gear = (await page.locator(GEAR).boundingBox())!;
   const panel = (await page.locator(PANEL).boundingBox())!;
-  const listBox = await select.evaluate(select => {
-    const box = select
-      .shadowRoot!.querySelector('.listbox')!
-      .getBoundingClientRect();
-    return {
-      x: box.x,
-      y: box.y,
-      width: box.width,
-      height: box.height,
-      right: box.right,
-      bottom: box.bottom
-    };
-  });
-  const list = await options.evaluateAll(nodes =>
-    nodes.map(node => {
-      const box = node.getBoundingClientRect();
-      return {
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        right: box.right,
-        bottom: box.bottom
-      };
-    })
-  );
   const viewport = page.viewportSize()!;
-  // A normal select: the list opens below its control.
-  expect(listBox.y).toBeGreaterThanOrEqual(control.y + control.height - 1);
-  for (const box of [listBox, ...list]) {
-    // Fully inside the panel and the screen, and short of the gear under the panel.
-    expect(box.y).toBeGreaterThanOrEqual(panel.y);
-    expect(box.x).toBeGreaterThanOrEqual(panel.x);
-    expect(box.right).toBeLessThanOrEqual(panel.x + panel.width);
-    expect(box.bottom).toBeLessThanOrEqual(panel.y + panel.height);
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.right).toBeLessThanOrEqual(viewport.width);
-    expect(box.bottom).toBeLessThanOrEqual(viewport.height);
-    expect(box.bottom).toBeLessThanOrEqual(gear.y);
-    // The list is the control's width, not the width of its text (the listbox insets it
-    // by its 1px border and padding).
-    expect(box.width).toBeGreaterThanOrEqual(control.width - 8);
-  }
-  // The second option lies past the card's bottom edge, and a point inside it belongs to
-  // the list: the card clips none of it and no other card covers it (ACC-STATUS-86).
-  const card = (await page.locator(CARD).boundingBox())!;
-  const second = list[1];
-  expect(second.y + second.height / 2).toBeGreaterThan(card.y + card.height);
-  expect(
-    await page.evaluate(
-      ({ x, y }) => {
-        const select = document.querySelector('.jp-Dictation-card jp-select')!;
-        const hit = document.elementFromPoint(x, y);
-        return !!hit && (hit === select || select.contains(hit));
-      },
-      { x: second.x + second.width / 2, y: second.y + second.height / 2 }
-    )
-  ).toBe(true);
+  const bottom = control.y + control.height;
+  // Fully inside the panel and the screen, and above the gear under the panel.
+  expect(control.x).toBeGreaterThanOrEqual(panel.x);
+  expect(control.y).toBeGreaterThanOrEqual(panel.y);
+  expect(control.x + control.width).toBeLessThanOrEqual(panel.x + panel.width);
+  expect(bottom).toBeLessThanOrEqual(panel.y + panel.height);
+  expect(control.x + control.width).toBeLessThanOrEqual(viewport.width);
+  expect(bottom).toBeLessThanOrEqual(gear.y);
+  // Room inside the panel below the control for the whole list, one control height a row
+  // (an estimate of the browser's row): the list opens there, clear of the gear.
+  expect(panel.y + panel.height - bottom).toBeGreaterThanOrEqual(
+    (await options.count()) * control.height
+  );
 
-  // The list follows the theme in both: its own background against the option's text.
-  const colours = () =>
-    select.evaluate(select => {
-      const listbox = select.shadowRoot!.querySelector('.listbox')!;
-      const option = Array.from(select.querySelectorAll('jp-option'))[1];
-      return {
-        list: getComputedStyle(listbox).backgroundColor,
-        text: getComputedStyle(option).color
-      };
-    });
-  let now = await colours();
-  expect(contrast(now.list, now.text)).toBeGreaterThanOrEqual(3);
+  // A click opens the list; Escape closes it alone, saves nothing (the user's settings hold
+  // no language, English is the schema's default), and the panel stays.
+  await select.click();
+  await expect.poll(() => listOpen(page)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => listOpen(page)).toBe(false);
+  await expect(page.locator(PANEL)).toBeVisible();
+  expect(await languageSetting(page)).toBeUndefined();
+  await expect(select).toHaveValue('en');
+
+  // The list follows the theme in both: the options' text against their background, and
+  // the select's colour scheme, in which the browser draws the rest of the list.
+  let now = await listColours(page);
+  expect(contrast(now.background, now.text)).toBeGreaterThanOrEqual(4.5);
+  expect(now.scheme).toBe('light');
   await page.theme.setDarkTheme();
   await settle(page);
-  if (await options.nth(1).isHidden()) {
-    await select.click();
-    await expect(options.nth(1)).toBeVisible();
-    await settle(page);
-  }
-  now = await colours();
-  expect(contrast(now.list, now.text)).toBeGreaterThanOrEqual(3);
+  now = await listColours(page);
+  expect(contrast(now.background, now.text)).toBeGreaterThanOrEqual(4.5);
+  expect(now.scheme).toBe('dark');
   await expect(page.locator(PANEL)).toBeVisible();
 
-  // A pointer choice saves the setting, and the panel stays open.
-  await options.nth(1).click();
+  // A pointer choice in the browser's list, made here with selectOption, which changes the
+  // selection and fires change as the browser does: it saves the setting, and the panel
+  // stays open.
+  await select.selectOption('pl');
   await expect.poll(() => languageSetting(page)).toBe('pl');
+  await expect(select).toHaveValue('pl');
   await expect(page.locator(PANEL)).toBeVisible();
-  await expect(options.nth(1)).toBeHidden();
-  expect(await select.evaluate(select => (select as any).value)).toBe('pl');
+  expect(await listOpen(page)).toBe(false);
 });
 
-test('DEF-STATUS-7-DROPDOWN-KEY: the Language list opens by keyboard below its control, the arrows move the choice, Enter saves it, and Escape closes the list alone', async ({
+test('DEF-STATUS-7-DROPDOWN-KEY: the Language list opens by keyboard, Escape closes the list alone, the arrows move the choice and Enter saves it', async ({
   page,
   baseURL
 }) => {
   await listSecondLanguage(page);
   await load(page, baseURL);
-  // The earlier case left Polish saved; start from English.
-  await languageSetting(page, 'en');
   await page.locator(GEAR).click();
   const select = page.locator(LANGUAGE);
-  const options = page.locator(OPTION);
+  await expect(select).toHaveValue('en');
+  // This case sees the list open and close and the choice it saves; where the browser
+  // draws the list is outside the page (ACC-STATUS-86-LANGUAGE-DROPDOWN).
   await select.focus();
   await page.keyboard.press('Enter');
-  await expect(options.nth(1)).toBeVisible();
-  const control = (await select.boundingBox())!;
-  const listBox = await select.evaluate(select => {
-    const box = select
-      .shadowRoot!.querySelector('.listbox')!
-      .getBoundingClientRect();
-    return { y: box.y };
-  });
-  expect(listBox.y).toBeGreaterThanOrEqual(control.y + control.height - 1);
+  await expect.poll(() => listOpen(page)).toBe(true);
 
-  // Escape closes the open list, saves nothing and leaves the panel open.
+  // Escape closes the open list, saves nothing (the user's settings hold no language) and
+  // leaves the panel open.
   await page.keyboard.press('Escape');
-  await expect(options.nth(1)).toBeHidden();
+  await expect.poll(() => listOpen(page)).toBe(false);
   await expect(page.locator(PANEL)).toBeVisible();
-  await expect.poll(() => languageSetting(page)).toBe('en');
+  await expect(select).toBeFocused();
+  expect(await languageSetting(page)).toBeUndefined();
+  await expect(select).toHaveValue('en');
 
-  // Enter opens, ArrowDown moves to Polish, Enter saves it.
+  // Enter opens, ArrowDown moves to Polish, Enter saves it and closes the list.
   await page.keyboard.press('Enter');
-  await expect(options.nth(1)).toBeVisible();
+  await expect.poll(() => listOpen(page)).toBe(true);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect.poll(() => languageSetting(page)).toBe('pl');
+  await expect(select).toHaveValue('pl');
+  await expect.poll(() => listOpen(page)).toBe(false);
   await expect(page.locator(PANEL)).toBeVisible();
-  await expect(options.nth(1)).toBeHidden();
 });
 
-test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards without scrolling, and the open Language list stays below its control inside the panel', async ({
+test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards without scrolling, the Language control has room below it inside the panel for its list, and opening the list moves neither the control nor the scroll position', async ({
   page,
   baseURL
 }) => {
@@ -573,7 +554,6 @@ test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards wit
   const panel = page.locator(PANEL);
   const body = page.locator(`${PANEL} .jp-AudioSettings-body`);
   const select = page.locator(LANGUAGE);
-  const options = page.locator(OPTION);
   await expect(select).toBeVisible();
   await settle(page);
   // The page head stays and the body scrolls the cards. A scroll container the cards fill:
@@ -591,35 +571,33 @@ test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards wit
   let box = await scroll();
   expect(box.scrollHeight).toBe(box.clientHeight);
 
-  // The list opens below the control, inside the panel, and moves neither the card nor the
-  // panel's scroll position.
+  // The control lies inside the panel's body with room below it for the whole list, one
+  // control height a row (an estimate of the browser's row): the browser opens the list
+  // there, below the control, not over the Model row above it.
+  const control = (await select.boundingBox())!;
+  const edge = (await body.boundingBox())!;
+  expect(control.x).toBeGreaterThanOrEqual(edge.x);
+  expect(control.y).toBeGreaterThanOrEqual(edge.y);
+  expect(control.x + control.width).toBeLessThanOrEqual(
+    edge.x + edge.width + 1
+  );
+  expect(
+    edge.y + edge.height - (control.y + control.height)
+  ).toBeGreaterThanOrEqual(
+    (await page.locator(OPTION).count()) * control.height
+  );
+
+  // Opening the list, which the browser draws outside the page, moves neither the control
+  // nor the panel's scroll position.
   await select.click();
-  await expect(options.first()).toBeVisible();
+  await expect.poll(() => listOpen(page)).toBe(true);
   await settle(page);
   box = await scroll();
   expect(box.scrollHeight).toBe(box.clientHeight);
   expect(box.scrollTop).toBe(0);
-  const control = (await select.boundingBox())!;
-  const edge = (await body.boundingBox())!;
-  const list = await options.evaluateAll(nodes =>
-    nodes.map(node => {
-      const rect = node.getBoundingClientRect();
-      return {
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        right: rect.right,
-        bottom: rect.bottom
-      };
-    })
-  );
-  for (const rect of list) {
-    expect(rect.y).toBeGreaterThanOrEqual(control.y + control.height - 1);
-    expect(rect.bottom).toBeLessThanOrEqual(edge.y + edge.height + 1);
-    expect(rect.x).toBeGreaterThanOrEqual(edge.x);
-    expect(rect.right).toBeLessThanOrEqual(edge.x + edge.width + 1);
-  }
+  expect(await select.boundingBox()).toEqual(control);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => listOpen(page)).toBe(false);
   await expect(panel).toBeVisible();
 });
 

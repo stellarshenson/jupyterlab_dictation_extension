@@ -6,13 +6,7 @@ import { Notification } from '@jupyterlab/apputils';
 
 import type { ISettingRegistry } from '@jupyterlab/settingregistry';
 
-import {
-  jpOption,
-  jpSelect,
-  provideJupyterDesignSystem
-} from '@jupyter/web-components';
-
-import type { Select as LanguageSelect } from '@jupyter/web-components';
+import { caretDownEmptyIcon } from '@jupyterlab/ui-components';
 
 import type { ISignal } from '@lumino/signaling';
 
@@ -21,9 +15,6 @@ import { Widget } from '@lumino/widgets';
 import { add, IModel, megabytes } from './init';
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
-
-// JupyterLab's own select (jp-select), which the lab shares and themes; register it once.
-provideJupyterDesignSystem().register([jpSelect(), jpOption()]);
 
 /** What the card's Download and Reset buttons do, and the model dictation runs with. */
 export interface IModelActions {
@@ -134,30 +125,30 @@ export class TranscriptionCard extends Widget {
         showDisk();
         actions.changed.connect(showDisk, this);
 
-        const select = document.createElement('jp-select') as LanguageSelect;
+        // A normal dropdown whose list opens below its control (ACC-STATUS-86): JupyterLab's
+        // HTMLSelect (ui-components), a native select in its wrapper with its caret, built
+        // as its DOM because the card is not React; right of its label (DEF-STATUS-11).
+        const wrapper = add(
+          label('Language').parentElement!,
+          'div',
+          'jp-HTMLSelect jp-DefaultStyle'
+        );
+        const select = add(wrapper, 'select', '');
         select.dataset.setting = 'language';
         select.setAttribute('aria-label', 'Language');
-        // A normal select: the list opens below the control (ACC-STATUS-86). The placement
-        // is forced below because the design system flips the list above whenever the
-        // control sits lower than half the window, which it does in this panel; the small
-        // scale is the 24px row of the card.
-        select.setAttribute('position', 'below');
-        select.setAttribute('scale', 'xsmall');
         for (const code of loaded.schema.properties!.language
           .enum as string[]) {
-          const option = document.createElement('jp-option');
-          option.setAttribute('value', code);
-          option.textContent = languageNames.of(code)!;
-          select.append(option);
+          add(select, 'option', '', languageNames.of(code)!).value = code;
         }
-        // Escape closes the panel; while the list is open it closes the list alone, as
-        // the native select it replaces did.
-        select.addEventListener('keydown', event => {
-          if (event.key === 'Escape' && select.open) {
-            event.stopPropagation();
-          }
-        });
-        label('Language').after(select);
+        // HTMLSelect's caret, 2px from the top of the 20px control (style/base.css).
+        wrapper.append(
+          caretDownEmptyIcon.element({
+            tag: 'span',
+            stylesheet: 'select',
+            right: '4px',
+            top: '2px'
+          })
+        );
 
         const show = () => {
           for (const { radio } of rows) {
@@ -170,8 +161,7 @@ export class TranscriptionCard extends Widget {
         loaded.changed.connect(show, this);
 
         this.node.addEventListener('change', event => {
-          const control = event.target as
-            HTMLInputElement | HTMLSelectElement | LanguageSelect;
+          const control = event.target as HTMLInputElement | HTMLSelectElement;
           loaded
             .set(control.dataset.setting!, control.value)
             .catch((reason: Error) => {

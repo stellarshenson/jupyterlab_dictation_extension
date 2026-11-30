@@ -60,12 +60,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The audio panel clips a card's content; the Language list opens below its control and
-   must stay visible past the card's bottom edge (ACC-STATUS-86) */
-.jp-AudioSettings-card.jp-Dictation-card {
-  overflow: visible;
-}
-
 /* The Transcription card of the audio settings panel (ACC-STATUS-68); the audio extension
    styles the card header and the rows. A model is a radio button beside its name, with the
    licence and the download size under the name; the label's children are the grid's items */
@@ -155,30 +149,15 @@
   background: color-mix(in srgb, var(--jp-error-color1) 15%, transparent);
 }
 
-/* The Language control is JupyterLab's toolkit select (jp-select): the value column's width,
-   in the 24px row, and its list opens below the control, a normal dropdown (ACC-STATUS-86).
-   The field is recessed as JupyterLab's styled select: 4% black over the panel colour */
-.jp-Dictation-card jp-select {
-  flex: 1 1 auto;
-
-  /* The list is capped at six 24px rows */
-  --listbox-max-height: 6;
-
-  min-width: 0;
-  border-color: var(--jp-border-color2);
-  background: color-mix(in srgb, var(--jp-layout-color1) 96%, black);
+/* The Language control is JupyterLab's HTMLSelect at its natural width, as high as the
+   card's 20px buttons and with its right edge on theirs: the audio row insets 10px, the
+   model rows 8px, and the HTMLSelect wrapper pads 2px (DEF-STATUS-11) */
+.jp-Dictation-card .jp-HTMLSelect.jp-DefaultStyle {
+  margin-right: -4px;
 }
 
-.jp-Dictation-card jp-select:hover {
-  border-color: var(--jp-border-color2);
-  background: var(--jp-input-hover-background);
-}
-
-/* The select's indicator is a 16px box around an inline chevron; its 20px line box escapes the
-   box and propagates a 2px overflow up to the panel, which then draws a scrollbar for nothing
-   (DEF-STATUS-8-CARDSCROLL). A zero line box fits the glyph */
-.jp-Dictation-card jp-select::part(indicator) {
-  line-height: 0;
+.jp-Dictation-card .jp-HTMLSelect.jp-DefaultStyle select {
+  height: 20px;
 }
 
 /* The grey draft (ACC-TEXT-70-DRAFT): words not final yet, after the caret of an editor */

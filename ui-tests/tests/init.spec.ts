@@ -100,7 +100,7 @@ test.describe('lab loaded by the test', () => {
   // The server stand-in and the request log are in place before the lab loads.
   test.use({ autoGoto: false });
 
-  test('ACC-INIT-14-FIRSTUSE: loading the lab asks the dictation server nothing; the first start initialises once, the next start does not', async ({
+  test('ACC-INIT-14-FIRSTUSE: loading the lab asks the dictation server for its model list alone and initialises nothing; the first start initialises once, the next start does not', async ({
     page,
     audio,
     dictation
@@ -117,7 +117,9 @@ test.describe('lab loaded by the test', () => {
     await audio.install();
     // The plugin activated before goto returned; give a load-time request time to show.
     await page.waitForTimeout(1000);
-    expect(requests).toEqual([]);
+    // The one request is the check that the server part answers (ACC-STATUS-87-NOSERVER-CARD,
+    // ACC-STATUS-88-NOSERVER-BUTTON); initialisation runs on the socket, which stays unopened.
+    expect(requests).toEqual(['/jupyterlab-dictation-extension/models']);
     expect(dictation.sockets).toBe(0);
 
     await accept(page, dictation);

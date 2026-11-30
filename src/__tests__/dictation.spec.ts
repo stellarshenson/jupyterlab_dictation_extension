@@ -23,14 +23,9 @@ import { initialise } from '../init';
 jest.mock('@jupyterlab/application', () => ({}));
 jest.mock('@jupyterlab/settingregistry', () => ({ ISettingRegistry: {} }));
 jest.mock('@jupyterlab/ui-components', () => ({
-  LabIcon: class {}
-}));
-// The toolkit select is a custom element and does not load in Jest; card.spec.ts runs the
-// card against this mock too.
-jest.mock('@jupyter/web-components', () => ({
-  jpSelect: () => ({}),
-  jpOption: () => ({}),
-  provideJupyterDesignSystem: () => ({ register: () => undefined })
+  LabIcon: class {},
+  // The caret of the card's Language select (card.ts).
+  caretDownEmptyIcon: { element: () => document.createElement('span') }
 }));
 jest.mock('@jupyterlab/apputils', () => ({
   Notification: {
@@ -180,6 +175,8 @@ async function activate(
     toolbar as any
   );
   await flush();
+  // The model list request of the check at activation (ACC-STATUS-87) is no request a test counts.
+  (ServerConnection.makeRequest as jest.Mock).mockClear();
   return { commands, audio, settings, events };
 }
 
@@ -621,6 +618,62 @@ describe('dictation state', () => {
     await settings.set('statusButton', true);
     expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);
   });
+
+  it.each([200, 500, 403])(
+    'ACC-STATUS-87-NOSERVER-CARD ACC-STATUS-88-NOSERVER-BUTTON: when the server part answers the model list with HTTP %d, activation adds the Transcription card and the status section button',
+    async status => {
+      if (status !== 200) {
+        (ServerConnection.makeRequest as jest.Mock).mockResolvedValue({
+          ok: false,
+          status
+        });
+      }
+      const toolbar = { addFactory: jest.fn() };
+      const { commands } = await activate(toolbar);
+      expect(toolbar.addFactory).toHaveBeenCalledTimes(1);
+      expect(toolbar.addFactory).toHaveBeenCalledWith(
+        'AudioSettings',
+        schema['jupyter.lab.toolbars'].AudioSettings[0].name,
+        expect.any(Function)
+      );
+      expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);
+      expect(commands.isEnabled(TOGGLE_COMMAND)).toBe(true);
+    }
+  );
+
+  it.each([
+    ['answers 404', async () => ({ ok: false, status: 404 })],
+    [
+      'cannot be reached',
+      async () => {
+        throw new TypeError('Failed to fetch');
+      }
+    ]
+  ])(
+    'ACC-STATUS-87-NOSERVER-CARD ACC-STATUS-88-NOSERVER-BUTTON: when the server part %s, activation adds no Transcription card and no status section button; the dictation key stays bound and starts nothing',
+    async (_, answer) => {
+      (ServerConnection.makeRequest as jest.Mock).mockImplementation(answer);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const toolbar = { addFactory: jest.fn() };
+      const { commands } = await activate(toolbar);
+      expect(toolbar.addFactory).not.toHaveBeenCalled();
+      expect(commands.isVisible(TOGGLE_COMMAND)).toBe(false);
+
+      const keys = (event: KeyboardEvent) =>
+        commands.processKeydownEvent(event);
+      document.body.addEventListener('keydown', keys);
+      press({ keyCode: 32, ctrlKey: true, shiftKey: true });
+      document.body.removeEventListener('keydown', keys);
+      await flush();
+      expect(warn).toHaveBeenCalledWith(
+        "Cannot execute key binding 'Ctrl Shift Space': command 'dictation:toggle' is not enabled."
+      );
+      warn.mockRestore();
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(ServerConnection.makeRequest).not.toHaveBeenCalled();
+      expect(Notification.error).not.toHaveBeenCalled();
+    }
+  );
 
   it('ACC-KEYS-47-AFTERSTOP: the stopping letter is consumed, the next one is not, and text after the stop lands at the caret', async () => {
     const { commands } = await activate();

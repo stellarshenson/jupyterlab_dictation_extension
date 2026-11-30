@@ -126,6 +126,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     let running = false;
     let statusButton = true;
+    // The server part answered the model list at activation (ACC-STATUS-87, ACC-STATUS-88).
+    let served = false;
     // The model and language of the settings, sent with every start and init.
     let model = '';
     let language = '';
@@ -353,9 +355,14 @@ const plugin: JupyterFrontEndPlugin<void> = {
     };
 
     // The server's model list.
+    const modelsUrl = URLExt.join(
+      server.baseUrl,
+      'jupyterlab-dictation-extension',
+      'models'
+    );
     const models = async (): Promise<IModel[]> => {
       const response = await ServerConnection.makeRequest(
-        URLExt.join(server.baseUrl, 'jupyterlab-dictation-extension', 'models'),
+        modelsUrl,
         {},
         server
       );
@@ -478,7 +485,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     };
 
     // The audio status section's button is this command's toolbar item ("jupyter.lab.toolbars"
-    // AudioStatus in the schema).
+    // AudioStatus in the schema). It shows, and the command runs, once the server part has
+    // answered the check at activation below.
     app.commands.addCommand(TOGGLE_COMMAND, {
       label: 'Toggle Dictation',
       caption: () => (running ? 'Stop dictation' : 'Start dictation'),
@@ -487,7 +495,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
       className: 'jp-Dictation-button jp-Audio-mic',
       icon: waveformIcon,
       isToggled: () => running,
-      isVisible: () => statusButton,
+      isEnabled: () => served,
+      isVisible: () => served && statusButton,
       execute: args => {
         // The key neither starts nor stops dictation while the initialisation dialog is open;
         // the dialog's own Start dictation calls start() directly.
@@ -575,20 +584,35 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     const settings = settingRegistry.load(plugin.id);
 
-    // The Transcription card of the audio extension's settings panel ("jupyter.lab.toolbars"
-    // AudioSettings in the schema); the panel asks for a new card each time it opens. Its
-    // Download opens the initialisation dialog without Start dictation, and update() tells
-    // it through the command registry when dictation starts or stops.
-    toolbarRegistry?.addFactory(
-      'AudioSettings',
-      'dictation-transcription',
-      () =>
-        new TranscriptionCard(settings, models, {
-          download: entry => init(entry, false),
-          reset,
-          running: () => session?.model,
-          changed: app.commands.commandChanged
-        })
+    // The check at activation: the card and the status section button are added only once the
+    // server part answers the model list. Without it - a 404 from this route when the lab
+    // started before this package was installed, or no answer at all - neither is added and
+    // the key starts nothing (ACC-STATUS-87, ACC-STATUS-88). Any other answer, a 500 or a 403
+    // too, adds both, and the card then shows why its list failed.
+    ServerConnection.makeRequest(modelsUrl, {}, server).then(
+      response => {
+        if (response.status === 404) {
+          return;
+        }
+        served = true;
+        update();
+        // The Transcription card of the audio extension's settings panel ("jupyter.lab.toolbars"
+        // AudioSettings in the schema); the panel asks for a new card each time it opens. Its
+        // Download opens the initialisation dialog without Start dictation, and update() tells
+        // it through the command registry when dictation starts or stops.
+        toolbarRegistry?.addFactory(
+          'AudioSettings',
+          'dictation-transcription',
+          () =>
+            new TranscriptionCard(settings, models, {
+              download: entry => init(entry, false),
+              reset,
+              running: () => session?.model,
+              changed: app.commands.commandChanged
+            })
+        );
+      },
+      () => undefined
     );
 
     settings

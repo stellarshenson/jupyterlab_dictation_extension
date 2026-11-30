@@ -10,11 +10,6 @@ import { TOGGLE_COMMAND } from '../index';
 jest.mock('@jupyterlab/application', () => ({}));
 jest.mock('@jupyterlab/settingregistry', () => ({ ISettingRegistry: {} }));
 jest.mock('@jupyterlab/ui-components', () => ({ LabIcon: class {} }));
-jest.mock('@jupyter/web-components', () => ({
-  jpSelect: () => ({}),
-  jpOption: () => ({}),
-  provideJupyterDesignSystem: () => ({ register: () => undefined })
-}));
 jest.mock('@jupyterlab/apputils', () => ({}));
 jest.mock('@jupyterlab/fileeditor', () => ({ IEditorTracker: {} }));
 jest.mock('@jupyterlab/notebook', () => ({ INotebookTracker: {} }));
