@@ -2,19 +2,32 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.62] - 2026-11-30
+
+### Changed
+
+- The floating panel shows its microphone, bars, time and stop button in one colour directly on the red, white in a light theme and almost black in a dark theme, with no boxes behind them
+- The floating panel goes to the top edge of the work area when the place you type is in the lower half, and to the bottom edge otherwise, unless it would cover the line you write, the draft or the focused field there
+- The Language setting offers only the languages of the chosen model, and auto only for a model that has several languages and detects the one you speak; both models still have English alone
+
+### Fixed
+
+- With Underdog Bark 3.0 Clean, a mark could be written several times when a word that can begin a spoken mark, such as open or new, followed it and a pause of about 2 s came after that word; in a terminal, one spoken new line could press Enter several times
+- With Underdog Bark 3.0 Clean, the word after a spoken opening bracket or quote could be cut short, for example "(hel)" for "(hello)"
+
+<!-- <END NEW CHANGELOG ENTRY> -->
+
 ## [0.8.61] - 2026-11-30
 
 First release.
 
 ### Added
 
-- Dictation into the focused notebook cell, file editor, terminal or text field: the words show first in a grey draft and are then written with their punctuation, with no pause or stop needed
+- Dictation into the focused notebook cell, file editor, terminal or text field: the words show first in a grey draft and are then written with their punctuation, with no pause or stop needed; the mark after the last word comes with the next words or at stop
 - Two speech models that run on the server's CPU: Underdog Bark 3.0 Clean, the default, and NVIDIA Nemotron Speech Streaming EN 0.6B; each downloads from a pinned revision only after its licence is accepted, and passes a self-test before its first use
-- Spoken punctuation: comma, full stop, question mark, exclamation mark, colon, semicolon, dash, brackets, quotes and new line are written as their marks; in a terminal a spoken new line presses Enter
+- Spoken punctuation: comma, full stop, question mark, exclamation mark, colon, semicolon, dash, brackets, quotes and new line are written as their marks; in a terminal a spoken new line presses Enter, which comes with the next words or at stop
 - A dictation button in the status bar section of `jupyterlab_audio_extension`, and the Ctrl+Shift+Space shortcut, which start and stop dictation; any other key stops it, and Enter also reaches the place you type
 - A floating panel while dictation runs, with bars that follow the voice, the elapsed time and a stop button
 - A Transcription card in the audio settings panel, to choose, download or reset a model and to set the language
 - The `jupyterlab-dictation` command line, which sets up and resets the model, changes the settings, and starts and stops dictation, with an agent skill
 - When the dictation server part does not answer, the page shows no dictation button and no Transcription card, and the shortcut starts nothing
-
-<!-- <END NEW CHANGELOG ENTRY> -->

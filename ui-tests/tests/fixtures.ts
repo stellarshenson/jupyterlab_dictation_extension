@@ -38,6 +38,8 @@ export class DictationServer {
   readonly resets: string[] = [];
   /** Entries added after the server's own model list, as a release listing more models would. */
   extraModels: Array<{ id: string; [key: string]: unknown }> = [];
+  /** Languages the model list reports in place of the server's own, per model id. */
+  languages: Record<string, string[]> = {};
 
   /**
    * Answers GET models with the server's list and the extra entries, each initialised and on
@@ -52,10 +54,11 @@ export class DictationServer {
       await route.fulfill({ status: 204 });
       return;
     }
-    const listed: Array<{ id: string }> = await (await route.fetch()).json();
+    const listed: typeof this.extraModels = await (await route.fetch()).json();
     await route.fulfill({
       json: [...listed, ...this.extraModels].map(entry => ({
         ...entry,
+        languages: this.languages[entry.id] ?? entry.languages,
         initialised: !this.uninitialised.has(entry.id),
         downloaded: !this.uninitialised.has(entry.id)
       }))
@@ -128,23 +131,25 @@ export async function listSecondModel(
       author: 'Test Author',
       licence: 'MIT',
       licence_url: 'https://example.org/licence',
-      size: 1000000
+      size: 1000000,
+      languages: ['en']
     }
   ];
 }
 
 /**
- * A second language in the enum of the settings schema, as a release listing two would have;
- * call it before the lab loads. English stays the default.
+ * The `added` models and languages in the enums of the settings schema, as a release listing
+ * them would have; call it before the lab loads. Bark and English stay the defaults.
  */
-export async function listSecondLanguage(
-  page: IJupyterLabPageFixture
+async function extendSchema(
+  page: IJupyterLabPageFixture,
+  added: { models: string[]; languages: string[] }
 ): Promise<void> {
-  await page.addInitScript(() => {
+  await page.addInitScript(added => {
     const fetch = window.fetch.bind(window);
     const plugin = '@stellarshenson/jupyterlab-dictation-extension:plugin';
-    // The test server validates a save against its own schema, which lists English alone, so
-    // a save of the dictation settings stays in the page and every later read returns it.
+    // The test server validates a save against its own schema, which lists neither, so a
+    // save of the dictation settings stays in the page and every later read returns it.
     let saved: string | undefined;
     window.fetch = async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
@@ -165,7 +170,8 @@ export async function listSecondLanguage(
       const entries = Array.isArray(body.settings) ? body.settings : [body];
       for (const entry of entries) {
         if (entry.id === plugin) {
-          entry.schema.properties.language.enum.push('pl');
+          entry.schema.properties.model.enum.push(...added.models);
+          entry.schema.properties.language.enum.push(...added.languages);
           if (saved !== undefined) {
             entry.raw = saved;
           }
@@ -176,7 +182,49 @@ export async function listSecondLanguage(
         headers: { 'Content-Type': 'application/json' }
       });
     };
+  }, added);
+}
+
+/**
+ * Polish as a second language of Bark, in the model list and in the enum of the settings
+ * schema, as a release listing two would have; call it before the lab loads. English stays
+ * the default.
+ */
+export async function listSecondLanguage(
+  page: IJupyterLabPageFixture,
+  dictation: DictationServer
+): Promise<void> {
+  await extendSchema(page, { models: [], languages: ['pl'] });
+  dictation.languages['bark-3.0-clean'] = ['en', 'pl'];
+}
+
+/**
+ * Two stand-ins beside Bark, which has English alone: hint has two languages and needs one of
+ * them, detect has two and detects the one spoken; call it before the lab loads.
+ */
+export async function listStandIns(
+  page: IJupyterLabPageFixture,
+  dictation: DictationServer
+): Promise<void> {
+  await extendSchema(page, {
+    models: ['hint', 'detect'],
+    languages: ['pl', 'auto', 'de']
   });
+  const standIn = {
+    author: 'Test Author',
+    licence: 'MIT',
+    licence_url: 'https://example.org/licence',
+    size: 1000000
+  };
+  dictation.extraModels = [
+    { ...standIn, id: 'hint', name: 'Hint Model', languages: ['en', 'pl'] },
+    {
+      ...standIn,
+      id: 'detect',
+      name: 'Detect Model',
+      languages: ['auto', 'de', 'pl']
+    }
+  ];
 }
 
 /**

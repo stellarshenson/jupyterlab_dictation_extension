@@ -70,6 +70,14 @@ The moving line under the top bar while dictation runs
   - log: 2026-11-22T19:50:18Z @kj added
   - log: 2026-11-22T19:58:17Z @kj root-cause overridden; reason: the cause names the stacking rule, the element widths and the screenshot measurement that prove it
   - log: 2026-11-24T00:16:44Z @kj closed
+- [x] `DEF-CUE-13-BOXES` **The running panel shows dark boxes instead of mock-up V07's look** - MEDIUM; owner, with a screenshot: the mock-up I chose looked better; microphone, bars and stop square each sit in a dark box on the red, icons green, time dark; V07 draws everything in one colour with no box; `style/base.css`
+  - evidence: Galata cue.spec.ts:149 finds no box background and passes; the owner chose option A on 2026-11-30; Galata 72/72
+  - repro: start dictation, look at the floating panel, compare V07 in tmp/mockups/dictation-indicator.html
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-11-30T15:49:13Z @kj green glyph and bars (owner, 2026-11-24) have 1.1:1 and 1.6:1 contrast on the red background (owner, 2026-11-25), so the build put surface-colour boxes behind them without asking
+  - log: 2026-11-30T15:49:13Z @kj added
+  - log: 2026-11-30T17:06:44Z @kj V07's look on the red built and accepted (wf_af9ee4d0-123, 6/6): one colour at least 4.98:1 in 7 themes, 5.13:1 in Steel Dark; the owner chose option A of the mock-up; open until the browser tests and the review pass
+  - log: 2026-11-30T18:57:18Z @kj closed: fixed; review round 4 SHIP
 
 ## Dictated text `TEXT`
 
@@ -172,4 +180,42 @@ The text dictation writes at the caret
   - log: 2026-11-29T21:50:34Z @kj root-cause overridden; reason: the record names the matching step, why a filler token had no piece to match and the missing condition, so it is longer than 50 words
   - log: 2026-11-29T21:50:34Z @kj fix (stream-commit build-1, 0.8.60): listen_stream cuts its tokens only at settled(), after a group of tokens that pieces(tokens[:b]) keeps as its last piece, a word that begins no spoken phrase; a filler is no piece, so no cut follows its token, and the token stays until the token after it completes the word or the stream ends. The suffix search of round-14-fix attempt 2 is deleted. Patch tmp/workflows/stream-commit/change-1-stream-commit.diff; reason: the fix line names the mechanism, why it keeps the filler token and the deleted search
   - log: 2026-11-29T21:50:35Z @kj closed; reason: the evidence names both tests with their counts on the fix and on the code before it and the suite
+- [x] `DEF-TEXT-12-REPEATMARK` **On the Bark model a mark before a held word is written several times** - MAJOR; a mark, then a word that begins a spoken phrase (open, new, end, line), then a pause of about 2 s: the mark is written up to 5 times; a spoken new line presses Enter as often in a terminal; `jupyterlab_dictation_extension/transcriber.py`
+  - evidence: 3 regression tests pass, test_transcriber.py:532, :547, :580; stand-in models, pause 3 s: 0.8.61 sends 5 new lines, now 1; pytest 102/102 with both real models; never shown with real Bark
+  - related: ACC-TEXT-85-PUNCTWORDS
+  - root-cause: 2026-11-30T15:34:45Z @kj confirmed with stand-in models, not real Bark: settled -= 1 held the phrase word but let the mark before it go out, so last was a mark; the next decode found only the word before that mark and sent the mark again
+  - root-cause: 2026-11-30T13:54:42Z @kj likely: listen() holds the phrase word but sends the mark before it, so last is a mark; the next decode matches only words near it, finds the word before the mark and sends the mark again (transcriber.py:676-680, 706-713)
+  - repro: stand-in models: 'do it new line open', 2.5 s pause, 'bracket x', with 'it' starting 300 ms before 'new': 5 newlines; tmp/workflows/bark-repeat/evidence/probe_pause.py; not run with the real model
+  - test-tags: UNIT
+  - log: 2026-11-30T13:54:42Z @kj added
+  - log: 2026-11-30T15:09:37Z @kj attempted: attempt 1, final text ends at a word until the stop - fixes the repro; 17,810 of 20,000 stand-in dictations right, released code 16,172; check rejected it over 27 of 60,000 where only it was wrong, after about 12 s of audio with no final word
+  - log: 2026-11-30T15:09:38Z @kj attempted: attempt 2, one decode may hear 24 s while text waits - stopped, not checked: adds decode work for contrived timing; attempt 1 kept, its 12 s limit stated in a code comment
+  - log: 2026-11-30T15:34:45Z @kj attempt 1 restored, only comments and a docstring differ; independent check accepted 7/7, pytest 95 passed, 0 skipped; review round 3 running
+  - log: 2026-11-30T16:25:02Z @kj review round 3: PLAN, the listen() fix stays; the word_piece() change is taken back, because a dash could be lost (quiet before a pause of 2.6 s or more, or missed by one decode); 72,000 random runs right: released 53,951, fix 55,926, planned edit 56,606
+  - log: 2026-11-30T17:02:12Z @kj round-3 plan applied (word_piece() has the released rule again); independent check accepted 8/8, pytest 96 passed, 0 skipped with both real models
+  - log: 2026-11-30T18:57:18Z @kj closed: fixed; review round 4 SHIP
+- [x] `DEF-TEXT-14-OPENWORD` **On the Bark model the word after a spoken opening mark can be cut short** - MAJOR; after a spoken opening bracket or quote, the first partial hearing of the next word can become final: 'print open bracket hello close bracket now' gives 'print (hel) now'; released code and the DEF-TEXT-12-REPEATMARK fix alike; `jupyterlab_dictation_extension/transcriber.py`
+  - evidence: test_transcriber.py:612 fails without the change and passes with it, with stand-in models; pytest 102/102 with both real models; never shown with real Bark
+  - related: ACC-TEXT-85-PUNCTWORDS, DEF-TEXT-12-REPEATMARK
+  - repro: stand-in models, 500 ms a word, the last word heard only as far as spoken, no pause; tmp/workflows/text-round-3/evidence/arbiter3/opener.py; not run with the real model
+  - test-tags: UNIT
+  - root-cause: 2026-11-30T16:25:01Z @kj pieces() joins the word to the opening mark and gives the pair the mark's place; listen() counts SETTLE and LATEST from there, so the word's first hearing can be final at once and later decodes skip the corrected word
+  - log: 2026-11-30T16:25:01Z @kj added
+  - log: 2026-11-30T17:02:12Z @kj pieces() keeps the opening mark as its own piece; independent check accepted 8/8: 80,000 stand-in dictations right 73,065 (released 61,041), Nemotron the same in 306,000 tests, pytest 96 passed; not shown with real Bark
+  - log: 2026-11-30T18:57:18Z @kj closed: fixed; review round 4 SHIP
+
+## Speech model `MODEL`
+
+The speech models and their settings
+
+- log: 2026-11-30T20:24:28Z @kj category created
+
+- [x] `DEF-MODEL-15-INDENT` **The Language row in the Settings Editor starts 7 px too far right** - MINOR; in the Settings Editor the label and list of Language start 7 px further right than those of Speech model above; not in 0.8.61, came with `src/field.tsx`; the owner wants it fixed before 0.8.62
+  - evidence: Galata settings.spec.ts:77 failed on the old wheel (593 and 720 px against 586 and 713) and passes now; both rows at 586 and 713 px in the real Settings Editor, light and dark; Galata 73/73
+  - related: ACC-MODEL-89-LANGFIT
+  - repro: open the dictation settings in the Settings Editor; compare the left edges of the Speech model and Language rows
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-11-30T20:24:28Z @kj JupyterLab's wrapper of the field has the class jp-FormGroup-contentItem (margin-left 7px) and the h3 in src/field.tsx has it too, so the margin applies twice
+  - log: 2026-11-30T20:24:28Z @kj added
+  - log: 2026-11-30T21:17:54Z @kj closed: fixed; review round 5 SHIP
 

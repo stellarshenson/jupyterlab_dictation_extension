@@ -12,6 +12,7 @@ import {
   expect,
   listSecondLanguage,
   listSecondModel,
+  listStandIns,
   START,
   test
 } from './fixtures';
@@ -436,9 +437,10 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
 
 test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the Language control is a native dropdown inside the panel and clear of the gear, with room below it for its list; the list opens and closes, its options are readable in both themes, and a pointer choice saves without closing the panel', async ({
   page,
-  baseURL
+  baseURL,
+  dictation
 }) => {
-  await listSecondLanguage(page);
+  await listSecondLanguage(page, dictation);
   await load(page, baseURL);
   await page.locator(GEAR).click();
   const select = page.locator(LANGUAGE);
@@ -511,9 +513,10 @@ test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the Language c
 
 test('DEF-STATUS-7-DROPDOWN-KEY: the Language list opens by keyboard, Escape closes the list alone, the arrows move the choice and Enter saves it', async ({
   page,
-  baseURL
+  baseURL,
+  dictation
 }) => {
-  await listSecondLanguage(page);
+  await listSecondLanguage(page, dictation);
   await load(page, baseURL);
   await page.locator(GEAR).click();
   const select = page.locator(LANGUAGE);
@@ -601,6 +604,50 @@ test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards wit
   await expect(panel).toBeVisible();
 });
 
+test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the card lists the languages of the chosen model, Auto only for the one that detects it; choosing a model without the saved language saves one it has, which the next start sends', async ({
+  page,
+  baseURL,
+  dictation
+}) => {
+  await listStandIns(page, dictation);
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const select = page.locator(LANGUAGE);
+  const options = page.locator(OPTION);
+  const choose = (id: string) =>
+    page.locator(`${CARD} input[value="${id}"]`).check();
+  await expect(options).toHaveText(['English']);
+
+  await choose('hint');
+  await expect(options).toHaveText(['English', 'Polish']);
+  await select.selectOption('pl');
+  await expect.poll(() => languageSetting(page)).toBe('pl');
+
+  await choose('bark-3.0-clean');
+  await expect(options).toHaveText(['English']);
+  await expect.poll(() => languageSetting(page)).toBe('en');
+  await expect(select).toHaveValue('en');
+  await page.locator(STATUS_BUTTON).click();
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await page.locator(STATUS_BUTTON).click();
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([START, { type: 'stop' }]);
+
+  await choose('detect');
+  await expect(options).toHaveText(['Auto', 'German', 'Polish']);
+  await expect.poll(() => languageSetting(page)).toBe('auto');
+  await expect(select).toHaveValue('auto');
+  await page.locator(STATUS_BUTTON).click();
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([
+      START,
+      { type: 'stop' },
+      { type: 'start', model: 'detect', language: 'auto' }
+    ]);
+});
+
 const KEY = 'Control+Shift+Space';
 const DIALOG = '.jp-Dialog';
 const SECOND = 'Second Test Model';
@@ -613,8 +660,11 @@ test('ACC-STATUS-71-DOWNLOAD: a model not on disk has Download, which opens the 
   dictation
 }) => {
   await listSecondModel(page, dictation);
+  await listSecondLanguage(page, dictation);
   dictation.uninitialised.add('second-model');
   await load(page, baseURL);
+  // Bark has Polish here, the second model does not: an init names no language.
+  await languageSetting(page, 'pl');
   await page.locator(GEAR).click();
   const card = page.locator(CARD);
   await expect(card.locator(STATE)).toHaveText([
@@ -676,7 +726,7 @@ test('ACC-STATUS-71-DOWNLOAD: a model not on disk has Download, which opens the 
     .click();
   await expect
     .poll(() => dictation.received)
-    .toEqual([{ type: 'init', model: 'second-model', language: 'en' }]);
+    .toEqual([{ type: 'init', model: 'second-model' }]);
   // The dialog is modal over the panel, which is a main-area tab and stays open.
   await expect(page.locator(PANEL)).toBeVisible();
 

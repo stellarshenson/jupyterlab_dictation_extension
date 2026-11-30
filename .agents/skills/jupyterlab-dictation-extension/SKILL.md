@@ -10,7 +10,7 @@ Runs beside the JupyterLab server and talks to the lab's own server. The user's 
 ## Rules
 
 - Licence belongs to the user. Show what `init` prints, ask, pass `--accept-licence` only after a yes. Never accept for them
-- `reset` deletes the model. Only `init` brings it back, a new 243 MB download. Ask first
+- `reset` deletes the model. Only `init` brings it back, a new download. Ask first
 - `start` writes where the focus is, in the tab that has it. Tell user to click into the target first. Typed in a JupyterLab terminal, it dictates into that terminal
 - Text never comes back to the CLI. It lands in the tab
 - Microphone stays on until `stop`, a key press in the tab or its stop button. Stop when done

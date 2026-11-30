@@ -215,9 +215,15 @@ async def test_start_refuses_an_unlisted_model_or_language_acc_model_52_choice_a
     ws = await jp_ws_fetch(*ROUTE)
     for start, error in [
         ({"type": "start", "model": "../../etc", "language": "en"}, "Unknown speech model '../../etc'"),
-        ({"type": "start", "model": "bark-3.0-clean"}, "Unsupported language None; dictation takes en"),
-        ({"type": "start", "model": "bark-3.0-clean", "language": "de"}, "Unsupported language 'de'; dictation takes en"),
-        ({"type": "init", "model": "bark-3.0-clean", "language": "de"}, "Unsupported language 'de'; dictation takes en"),
+        (
+            {"type": "start", "model": "bark-3.0-clean"},
+            "Unsupported language None; Underdog Bark 3.0 Clean (ONNX) takes en",
+        ),
+        (
+            {"type": "start", "model": "bark-3.0-clean", "language": "de"},
+            "Unsupported language 'de'; Underdog Bark 3.0 Clean (ONNX) takes en",
+        ),
+        ({"type": "init", "model": "../../etc"}, "Unknown speech model '../../etc'"),
     ]:
         await ws.write_message(json.dumps(start))
         assert await frame(ws) == {"type": "error", "message": error}
@@ -225,6 +231,87 @@ async def test_start_refuses_an_unlisted_model_or_language_acc_model_52_choice_a
             assert await frame(ws) == {"type": "status", "state": "stopped"}
 
     assert parecs == [] and heard == []
+    ws.close()
+
+
+@pytest.fixture
+def standins(monkeypatch):
+    """The server's model list as four stand-ins: one language, several with a hint needed, several with
+    detection, and one with detection."""
+    monkeypatch.setattr(routes, "MODELS", [
+        {**MODELS[0], "id": "one", "name": "One", "languages": ["en"]},
+        {**MODELS[0], "id": "hint", "name": "Hint", "languages": ["en", "pl"]},
+        {**MODELS[0], "id": "detect", "name": "Detect", "languages": ["de", "pl"], "detects": True},
+        {**MODELS[0], "id": "single", "name": "Single", "languages": ["en"], "detects": True},
+    ])
+
+
+async def languages(jp_fetch):
+    """The languages the model list reports per model id."""
+    response = await jp_fetch("jupyterlab-dictation-extension", "models")
+    return {entry["id"]: entry["languages"] for entry in json.loads(response.body)}
+
+
+async def refused_start(ws, model, language, takes):
+    """A start of model with language is refused, and the error names the languages the model takes."""
+    await ws.write_message(json.dumps({"type": "start", "model": model, "language": language}))
+    error = f"Unsupported language {language!r}; {model.capitalize()} takes {takes}"
+    assert await frame(ws) == {"type": "error", "message": error}
+    assert await frame(ws) == {"type": "status", "state": "stopped"}
+
+
+async def test_start_takes_only_the_languages_of_its_model_acc_model_89_langfit(
+    jp_ws_fetch, jp_fetch, parecs, heard, standins, tmp_path
+):
+    assert await languages(jp_fetch) == {
+        "one": ["en"],
+        "hint": ["en", "pl"],
+        "detect": ["auto", "de", "pl"],
+        "single": ["en"],
+    }
+    ws = await jp_ws_fetch(*ROUTE)
+    await refused_start(ws, "one", "pl", "en")
+    await refused_start(ws, "hint", "de", "en, pl")
+    await refused_start(ws, "detect", "en", "auto, de, pl")
+    assert parecs == [] and heard == []
+
+    await ws.write_message(json.dumps({"type": "start", "model": "hint", "language": "pl"}))
+    await stop_after_speech(ws, tmp_path)
+    while await frame(ws) != {"type": "status", "state": "stopped"}:
+        pass
+    assert heard[0] == ("hint", "load") and set(heard[1:]) == {("hint", "pl")}
+    ws.close()
+
+
+async def test_auto_only_for_a_model_that_detects_one_of_several_languages_acc_model_90_autolang(
+    jp_ws_fetch, jp_fetch, parecs, heard, standins, tmp_path
+):
+    assert [model for model, offered in (await languages(jp_fetch)).items() if "auto" in offered] == ["detect"]
+    assert [routes.choices(entry) for entry in MODELS] == [["en"], ["en"]]  # no shipped model offers it
+    ws = await jp_ws_fetch(*ROUTE)
+    await refused_start(ws, "one", "auto", "en")
+    await refused_start(ws, "hint", "auto", "en, pl")
+    await refused_start(ws, "single", "auto", "en")
+    assert parecs == [] and heard == []
+
+    await ws.write_message(json.dumps({"type": "start", "model": "detect", "language": "auto"}))
+    await stop_after_speech(ws, tmp_path)
+    while await frame(ws) != {"type": "status", "state": "stopped"}:
+        pass
+    # No language reached any transcription, so the model detects it.
+    assert heard[0] == ("detect", "load") and set(heard[1:]) == {("detect", None)}
+    ws.close()
+
+
+async def test_an_init_needs_no_language_acc_status_71_download(jp_ws_fetch, monkeypatch):
+    async def initialise(self, send, cancel):
+        send({"type": "step", "step": "download", "state": "running", "model": self.entry["id"]})
+
+    monkeypatch.setattr(Model, "initialise", initialise)
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(INIT)
+
+    assert await frame(ws) == {"type": "step", "step": "download", "state": "running", "model": "bark-3.0-clean"}
     ws.close()
 
 

@@ -19,7 +19,7 @@ import urllib.request
 from tornado.httpclient import HTTPRequest
 from tornado.websocket import websocket_connect
 
-from .models import MODELS
+from .models import MODELS, choices
 from .routes import WAIT
 
 API = "jupyterlab-dictation-extension"
@@ -209,8 +209,7 @@ async def _initialise(entry):
     )
     socket = await websocket_connect(request)
     try:
-        # The self-test clip is English, whatever language the settings hold
-        await socket.write_message(json.dumps({"type": "init", "model": entry["id"], "language": "en"}))
+        await socket.write_message(json.dumps({"type": "init", "model": entry["id"]}))
         shown = -1
         while (message := await socket.read_message()) is not None:
             frame = json.loads(message)
@@ -241,14 +240,27 @@ def cmd_config(a):
         value = json.loads(a.value)
     except ValueError:
         value = a.value  # a word that is not JSON is a string
-    raw = json.dumps({**answer["settings"], a.key: value}, indent=2)
+    changed = {a.key: value}
+    if a.key in ("model", "language"):
+        chosen = {**values, **changed}
+        listed = _call("GET", f"{API}/models")[1]
+        languages = next((entry["languages"] for entry in listed if entry["id"] == chosen["model"]), None)
+        if languages and chosen["language"] not in languages:  # None: the schema refuses the model
+            if a.key == "language":
+                raise Fail(
+                    f"{value!r} is not one of {languages}, the languages of {chosen['model']} - "
+                    "jupyterlab-dictation config --help lists them"
+                )
+            changed["language"] = languages[0]
+    raw = json.dumps({**answer["settings"], **changed}, indent=2)
     status, answer = _call("PUT", SETTINGS, {"raw": raw}, refusals=(400,))
     if status == 400:
         raise Fail(
             f"{answer['message'].splitlines()[0]} - jupyterlab-dictation config lists the keys, "
             "and jupyterlab-dictation config --help their values"
         )
-    print(f"{a.key}: {json.dumps(value)} saved; open JupyterLab tabs take it after a reload of the page")
+    for key, value in changed.items():
+        print(f"{key}: {json.dumps(value)} saved; open JupyterLab tabs take it after a reload of the page")
     return 0
 
 
@@ -301,6 +313,7 @@ def _sub(sub, name, help_, description, epilog):
 
 def _parser():
     ids = [entry["id"] for entry in MODELS]
+    languages = "; ".join(f"{', '.join(choices(entry))} with {entry['id']}" for entry in MODELS)
     parser = argparse.ArgumentParser(
         prog="jupyterlab-dictation",
         description="Dictation of the running JupyterLab from the command line: speech to text in the browser tab "
@@ -349,11 +362,13 @@ examples:
         "print the dictation settings, or set one",
         "Without arguments prints each dictation setting of the running lab as KEY: VALUE, the value in JSON. "
         "With KEY VALUE it saves one through the lab's settings API, which refuses a key or a value the "
-        "settings schema does not allow. VALUE is read as JSON when it parses, else as a string. Open "
-        "JupyterLab tabs take a new value after a reload of the page.\n\n"
+        "settings schema does not allow. A language the chosen model does not have is refused, and setting a "
+        "model without the saved language also sets the language to the first one of that model. VALUE is read "
+        "as JSON when it parses, else as a string. Open JupyterLab tabs take a new value after a reload of the "
+        "page.\n\n"
         "keys:\n"
         f"  model         speech model id: {', '.join(ids)}\n"
-        "  language      the language spoken: en\n"
+        f"  language      the language spoken: {languages}\n"
         "  statusButton  true or false: the dictation button in the audio status section",
         "examples:\n  jupyterlab-dictation config\n  jupyterlab-dictation config statusButton false\n"
         f"  jupyterlab-dictation config model {ids[0]}",

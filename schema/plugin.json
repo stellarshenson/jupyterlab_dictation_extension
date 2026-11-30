@@ -42,7 +42,7 @@
     "language": {
       "type": "string",
       "title": "Language",
-      "description": "The language you speak. Dictation transcribes this language instead of detecting it; English (en) is the only one for now.",
+      "description": "The language you speak, one the chosen model supports; both models support English (en) alone.",
       "enum": ["en"],
       "default": "en"
     }

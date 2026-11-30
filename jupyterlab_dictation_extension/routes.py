@@ -2,7 +2,8 @@
 
 GET models answers with the model list of models.py, each entry with "initialised": true once
 the model has passed its self-test, "downloaded": true while every file of it is on disk and
-"running": true while a dictation runs with it.
+"running": true while a dictation runs with it. Its "languages" are the values the language
+setting takes with the model (choices() in models.py).
 
 DELETE models/<id> deletes the downloaded files and the self-test pass of that model of the list
 and answers 204; an id the list does not hold gets 404.
@@ -16,9 +17,10 @@ remaining text sent; 409 when none runs, which still reaches a tab whose start h
 server yet, 504 when it has not stopped within WAIT seconds.
 
 The websocket at stream takes four messages from the browser:
-- {"type": "start", "model": id, "language": "en"} starts dictation with a model of the list
+- {"type": "start", "model": id, "language": code} starts dictation with a model of the list and
+  one of its languages, which include auto when the model detects the language
 - {"type": "stop"} stops it
-- {"type": "init", "model": id, "language": "en"} downloads, loads and self-tests the model;
+- {"type": "init", "model": id} downloads, loads and self-tests the model;
   the browser sends it only after the user accepted the model's licence
 - {"type": "cancel"} stops the download of the running init and deletes the files of that
   model revision downloaded so far; a socket that closes while its init runs cancels it the same way
@@ -37,8 +39,8 @@ It answers an init with {"type": "step", "step": "download" | "load" | "selftest
 "running" | "done" | "failed"}, with "reason" when failed and the self-test transcript as "text"
 when the self-test is done, and {"type": "progress", "done": bytes, "total": bytes} while the
 files download. A failed step ends the init; a cancel fails the download step with reason
-"cancelled". An init naming a model or language the server does
-not accept gets an error. A start or init while another runs on the socket is ignored.
+"cancelled". An init naming a model the server does not list gets an error. A start or init
+while another runs on the socket is ignored.
 """
 
 import asyncio
@@ -54,7 +56,7 @@ from jupyter_server.base.websocket import WebSocketMixin
 from jupyter_server.utils import url_path_join
 from tornado.websocket import WebSocketClosedError, WebSocketHandler
 
-from .models import MODELS
+from .models import MODELS, choices
 from .transcriber import GATE, PAREC, downloaded, initialised, listen, model_for, reset
 
 # The event that tells the open tabs to start or stop dictation; src/index.ts names it too.
@@ -85,6 +87,7 @@ class ModelsHandler(APIHandler):
         self.finish(json.dumps([
             {
                 **entry,
+                "languages": choices(entry),
                 "initialised": initialised(entry),
                 "downloaded": downloaded(entry),
                 "running": entry["id"] in self._running.values(),
@@ -184,12 +187,10 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
             self._parec.terminate()  # its output ends, so listen transcribes the rest and returns
 
     def _model(self, message):
-        """The model the browser names; the model and the language must be ones the server offers."""
+        """The model the browser names; it must be one the server lists."""
         entry = next((entry for entry in MODELS if entry["id"] == message.get("model")), None)
         if entry is None:
             raise ValueError(f"Unknown speech model {message.get('model')!r}")
-        if message.get("language") != "en":
-            raise ValueError(f"Unsupported language {message.get('language')!r}; dictation takes en")
         if entry["id"] not in self._models:
             self._models[entry["id"]] = model_for(entry)
         return self._models[entry["id"]]
@@ -205,6 +206,10 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
     async def _dictate(self, message):
         try:
             model = self._model(message)
+            language = message.get("language")
+            if language not in choices(model.entry):
+                takes = ", ".join(choices(model.entry))
+                raise ValueError(f"Unsupported language {language!r}; {model.entry['name']} takes {takes}")
             self._running[self] = model.entry["id"]
             if not initialised(model.entry):
                 self._send({
@@ -222,7 +227,8 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
             if self._stopping:  # stopped while parec started
                 self._parec.terminate()
             self._status("listening")
-            await listen(self._parec.stdout, model, self._text, self._draft, message["language"], self._level)
+            language = None if language == "auto" else language  # auto gives the model no language
+            await listen(self._parec.stdout, model, self._text, self._draft, language, self._level)
             if await self._parec.wait() and not self._stopping:
                 error = (await self._parec.stderr.read()).decode().strip()
                 raise RuntimeError(error or f"parec ended with code {self._parec.returncode}")

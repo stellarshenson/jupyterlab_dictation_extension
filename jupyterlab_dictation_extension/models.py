@@ -2,7 +2,9 @@
 
 Each model downloads from its Hugging Face repository at the pinned revision, never a branch,
 so the files stay those released under the licence named here. files maps each file to its
-size in bytes; size is their sum, the download size.
+size in bytes; size is their sum, the download size. languages holds the codes of the languages
+the model transcribes, its first language first; the optional detects is True for a model that
+detects the spoken one without a hint.
 """
 
 MODELS = [
@@ -10,6 +12,7 @@ MODELS = [
         "id": "bark-3.0-clean",
         "name": "Underdog Bark 3.0 Clean (ONNX)",
         "author": "Conway Research, converted to ONNX by codingSalafi",
+        "languages": ["en"],
         "licence": "CC BY 4.0",
         "licence_url": "https://huggingface.co/codingSalafi/akoway-bark-3.0-clean-onnx/blob/4be3a531cc981843978fbb4ba20bf85de60091f3/LICENSE-NOTICE.txt",
         # The last revision of the original released under CC BY 4.0
@@ -29,6 +32,7 @@ MODELS = [
         "id": "nemotron-streaming-en-0.6b",
         "name": "NVIDIA Nemotron Speech Streaming EN 0.6B (int8 ONNX, 560 ms)",
         "author": "NVIDIA, ONNX export by Fangjun Kuang (sherpa-onnx)",
+        "languages": ["en"],
         "licence": "NVIDIA Open Model License",
         "licence_url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
         "licence_notice": "Licensed by NVIDIA Corporation under the NVIDIA Open Model License",
@@ -47,3 +51,12 @@ MODELS = [
 
 for _model in MODELS:
     _model["size"] = sum(_model["files"].values())
+
+
+def choices(entry):
+    """The values the language setting takes with the model; auto gives the model no language.
+
+    A switch to a model that does not take the saved language takes the first one.
+    """
+    auto = ["auto"] if entry.get("detects") and len(entry["languages"]) > 1 else []
+    return auto + entry["languages"]

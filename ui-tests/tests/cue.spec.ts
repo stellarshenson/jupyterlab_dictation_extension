@@ -33,9 +33,12 @@ async function settle(page: IJupyterLabPageFixture): Promise<void> {
   }, PANEL);
 }
 
-// The panel's own place: 16 px above the bottom edge of the work area, in the middle. The work
-// area is a main-area widget's content, under its toolbar.
-async function home(page: IJupyterLabPageFixture): Promise<IBox> {
+// The panel's place at an edge: 16 px from the bottom or the top edge of the work area, in the
+// middle. The work area is a main-area widget's content, under its toolbar.
+async function home(
+  page: IJupyterLabPageFixture,
+  edge: 'bottom' | 'top' = 'bottom'
+): Promise<IBox> {
   const panel = (await page.locator(PANEL).boundingBox())!;
   const work = await page.evaluate(() => {
     const widget = (window as any).jupyterapp.shell.currentWidget;
@@ -44,7 +47,7 @@ async function home(page: IJupyterLabPageFixture): Promise<IBox> {
   });
   return {
     x: work.x + (work.width - panel.width) / 2,
-    y: work.y + work.height - 16 - panel.height,
+    y: edge === 'top' ? work.y + 16 : work.y + work.height - 16 - panel.height,
     width: panel.width,
     height: panel.height
   };
@@ -143,7 +146,7 @@ test('ACC-CUE-82-NOLINE: while dictation runs the floating panel is the only cue
   await expect(panel).toHaveCount(0, { timeout: 5000 });
 });
 
-test("ACC-CUE-83-REDBG: while dictation runs the panel background is the theme's error red in the light and the dark theme, and its text and glyph stay legible on it", async ({
+test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has the look of mock-up V07 on the theme's error red in the light and the dark theme: the glyph, the bars, the bold time and the outlined stop button are white in the light theme and #111 in the dark theme, whatever the theme's --jp-layout-color0, with no box behind them and no border around the panel; the stopped panel is not red", async ({
   page,
   dictation
 }) => {
@@ -152,11 +155,16 @@ test("ACC-CUE-83-REDBG: while dictation runs the panel background is the theme's
   await expect.poll(() => dictation.received).toEqual([START]);
   await expect(panel).toBeVisible();
 
-  // The panel's computed colours: the red, its text and glyphs, and each element's own
-  // backing, with the live colour the glyph and the bars take.
+  // Steel Dark's --jp-layout-color0 in both themes: their own values are the colours the
+  // panel must have, so with them a panel that takes this variable would pass too.
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty('--jp-layout-color0', '#252b32')
+  );
+
+  // The panel's computed styles, the theme's error red and --jp-layout-color0.
   const read = async () => {
     await settle(page);
-    return panel.evaluate(node => {
+    return panel.evaluate((node: HTMLElement) => {
       const probe = (value: string) => {
         const span = document.body.appendChild(document.createElement('span'));
         span.style.color = value;
@@ -164,24 +172,34 @@ test("ACC-CUE-83-REDBG: while dictation runs the panel background is the theme's
         span.remove();
         return colour;
       };
-      const glyph = node.querySelector(
-        '.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped)'
-      )!;
-      const bars = node.querySelector('.jp-Dictation-panelBars')!;
+      const style = (selector: string) =>
+        getComputedStyle(node.querySelector(selector)!);
+      const glyph = '.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped)';
+      const time = style('.jp-Dictation-panelTime');
+      const stop = style('.jp-Dictation-panelStop');
       return {
         background: getComputedStyle(node).backgroundColor,
         error: probe('var(--jp-error-color1)'),
-        live: probe('var(--jp-Audio-live-color, var(--jp-brand-color1))'),
-        text: getComputedStyle(node.querySelector('.jp-Dictation-panelTime')!)
-          .color,
-        glyph: getComputedStyle(glyph.querySelector('path')!).fill,
-        glyphChip: getComputedStyle(glyph).backgroundColor,
-        bars: Array.from(
-          node.querySelectorAll('.jp-Dictation-panelBars i'),
-          bar => getComputedStyle(bar).backgroundColor
-        ),
-        barsChip: getComputedStyle(bars).backgroundColor,
-        box: [node.offsetWidth, node.offsetHeight]
+        layout: probe('var(--jp-layout-color0)'),
+        parts: [
+          style(`${glyph} path`).fill,
+          ...Array.from(
+            node.querySelectorAll('.jp-Dictation-panelBars i'),
+            bar => getComputedStyle(bar).backgroundColor
+          ),
+          time.color,
+          style('.jp-Dictation-panelStop path').fill
+        ],
+        fills: [
+          style(glyph).backgroundColor,
+          style('.jp-Dictation-panelBars').backgroundColor,
+          stop.backgroundColor
+        ],
+        outline: stop.border,
+        weight: time.fontWeight,
+        // The size with the border and inside it: equal, as the panel has no border.
+        box: [node.offsetWidth, node.offsetHeight],
+        inside: [node.clientWidth, node.clientHeight]
       };
     });
   };
@@ -190,23 +208,20 @@ test("ACC-CUE-83-REDBG: while dictation runs the panel background is the theme's
   const light = await read();
   await page.theme.setDarkTheme();
   const dark = await read();
-  for (const theme of [light, dark]) {
-    // The theme's error red is the panel's background: the on state in both themes.
+  for (const [theme, colour] of [
+    [light, 'rgb(255, 255, 255)'],
+    [dark, 'rgb(17, 17, 17)']
+  ] as const) {
     expect(theme.background).toBe(theme.error);
-    // Size and live-colour glyph and bars stay as they were.
+    expect(theme.layout).toBe('rgb(37, 43, 50)');
+    // The glyph, the five bars, the time and the stop icon.
+    expect(theme.parts).toEqual(Array(8).fill(colour));
+    expect(contrast(colour, theme.background)).toBeGreaterThanOrEqual(4.5);
+    expect(theme.fills).toEqual(Array(3).fill('rgba(0, 0, 0, 0)'));
+    expect(theme.outline).toBe(`1px solid ${colour}`);
+    expect(theme.weight).toBe('600');
     expect(theme.box).toEqual([230, 40]);
-    expect(theme.glyph).toBe(theme.live);
-    expect(theme.bars).toEqual(Array(5).fill(theme.live));
-    // Legible on the red: the text at 4.5:1, and the glyph and the bars at 3:1 on their
-    // chips (the live green alone is 1.1:1 on the light red and 1.6:1 on the dark).
-    expect(contrast(theme.text, theme.background)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(theme.glyph, theme.glyphChip)).toBeGreaterThanOrEqual(3);
-    expect(contrast(theme.glyphChip, theme.background)).toBeGreaterThanOrEqual(
-      3
-    );
-    expect(contrast(theme.barsChip, theme.background)).toBeGreaterThanOrEqual(
-      3
-    );
+    expect(theme.inside).toEqual([230, 40]);
   }
   expect(light.background).not.toBe(dark.background);
 
@@ -387,7 +402,7 @@ test('ACC-CUE-74-CLEAR: in a notebook a click through the panel beside the glyph
   expect(await cursor()).toEqual(before);
 });
 
-test('ACC-CUE-74-CLEAR: in a file editor the panel leaves every row of the line being written clear while dictated text wraps it past the panel place', async ({
+test('ACC-CUE-74-CLEAR: in a file editor the panel leaves every row of the line being written clear while dictated text wraps it past the bottom place', async ({
   page,
   tmpPath,
   dictation
@@ -413,7 +428,8 @@ test('ACC-CUE-74-CLEAR: in a file editor the panel leaves every row of the line 
   await settle(page);
   const place = (await panel.boundingBox())!;
 
-  // A click right of the last line above the panel's place puts the caret at its end.
+  // A click right of the last line above the bottom place puts the caret at its end, in the
+  // lower half of the work area: the panel goes to the top edge (ACC-CUE-93-OPPOSITE).
   const above = await page.evaluate(top => {
     const line = Array.from(
       document.querySelectorAll('.jp-FileEditor .cm-line')
@@ -431,8 +447,10 @@ test('ACC-CUE-74-CLEAR: in a file editor the panel leaves every row of the line 
   const line = page
     .locator('.jp-FileEditor .cm-line')
     .filter({ hasText: new RegExp(`^${above.text}( |$)`) });
+  await settle(page);
+  expect(await panel.boundingBox()).toEqual(await home(page, 'top'));
 
-  // Text arrives until the line reaches under the panel's place; the editor keeps the caret
+  // Text arrives until the line reaches under the bottom place; the editor keeps the caret
   // row in view (DEF-TEXT-6-SCROLL), so the line ends at most at the bottom of the work area.
   const length = () => line.evaluate(node => node.textContent!.length);
   let box = (await line.boundingBox())!;
@@ -610,6 +628,12 @@ test('ACC-CUE-74-CLEAR: when one dictated line reaches every panel place, the pa
     const box = (await panel.boundingBox())!;
     expect(overlap(box, row)).toBe(false);
     expect(overlap(box, (await draft.boundingBox())!)).toBe(false);
+    // Until the line ends in the bottom place the panel stays there, also with the caret in
+    // the lower half (ACC-CUE-93-OPPOSITE): the line is in the top place.
+    const whole = (await line.boundingBox())!;
+    if (whole.y + whole.height <= place.y) {
+      expect(box).toEqual(place);
+    }
   }
   // The line reaches from the top place over the left place into the panel's own place.
   const reached = (await line.boundingBox())!;
@@ -721,83 +745,129 @@ test('ACC-CUE-74-CLEAR: the panel leaves a focused input field in its place and 
   await expect(field).toBeFocused();
 });
 
-test.describe('with the audio extension style', () => {
-  // The audio extension's style without its plugin, whose commands the fixtures stub: the
-  // cookie galata-disabled names the plugin, not the package (jupyter_server_test_config.py).
-  test.use({ autoGoto: false });
+test('ACC-CUE-93-OPPOSITE: in a notebook cell the panel is at the top edge while the caret is in the lower half of the work area and at the bottom edge while it is in the upper half', async ({
+  page,
+  tmpPath,
+  dictation
+}) => {
+  const path = `${tmpPath}/long.ipynb`;
+  await page.contents.uploadContent(NOTEBOOK, 'text', path);
+  await page.evaluate(async notebook => {
+    await (window as any).jupyterapp.commands.execute('docmanager:open', {
+      path: notebook,
+      factory: 'Notebook',
+      kernelPreference: { shouldStart: false }
+    });
+  }, path);
+  await expect(page.locator('.jp-Notebook .cm-line').first()).toBeVisible();
+  const panel = page.locator(PANEL);
 
-  test('ACC-CUE-73-PANEL: while dictation runs the panel glyph and bars take --jp-Audio-live-color in the light and the dark theme, and brand blue without it', async ({
-    page,
-    baseURL,
-    audio,
-    dictation
-  }) => {
-    await page.context().addCookies([
-      {
-        name: 'galata-disabled',
-        value: '@stellarshenson/jupyterlab-audio-extension:plugin',
-        url: baseURL
-      }
-    ]);
-    await page.goto();
-    await audio.install();
-    const panel = page.locator(PANEL);
-    await toggle(page);
-    await expect.poll(() => dictation.received).toEqual([START]);
-    await expect(panel).toBeVisible();
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(panel).toBeVisible();
 
-    // The live colour, the glyph's paint and each bar's, as computed colours.
-    const colours = async () => {
-      await settle(page);
-      return panel.evaluate(node => {
-        const probe = (value: string) => {
-          const span = document.body.appendChild(
-            document.createElement('span')
-          );
-          span.style.color = value;
-          const colour = getComputedStyle(span).color;
-          span.remove();
-          return colour;
-        };
-        return {
-          defined: getComputedStyle(document.documentElement)
-            .getPropertyValue('--jp-Audio-live-color')
-            .trim(),
-          live: probe('var(--jp-Audio-live-color)'),
-          brand: probe('var(--jp-brand-color1)'),
-          glyph: getComputedStyle(
-            node.querySelector(
-              '.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped) path'
-            )!
-          ).fill,
-          bars: Array.from(
-            node.querySelectorAll('.jp-Dictation-panelBars i'),
-            bar => getComputedStyle(bar).backgroundColor
-          )
-        };
-      });
-    };
-
-    await page.theme.setLightTheme();
-    const light = await colours();
-    await page.theme.setDarkTheme();
-    const dark = await colours();
-    for (const theme of [light, dark]) {
-      expect(theme.defined).not.toBe('');
-      expect(theme.glyph).toBe(theme.live);
-      expect(theme.bars).toEqual(Array(5).fill(theme.live));
-    }
-    expect(light.live).not.toBe(dark.live);
-
-    // Without the property, as without the audio extension, the panel is brand blue.
-    await page.evaluate(() =>
-      document.documentElement.style.setProperty(
-        '--jp-Audio-live-color',
-        'initial'
+  // Puts the caret on the first line below a share of the work area's height; 0.3 and 0.7 are
+  // clear of every place of the panel. Gives the middle of the caret row as a share.
+  const caretAt = async (share: number) => {
+    const line = await page.evaluate(wanted => {
+      const work = (
+        window as any
+      ).jupyterapp.shell.currentWidget.content.node.getBoundingClientRect();
+      const node = Array.from(
+        document.querySelectorAll('.jp-Notebook .cm-line')
+      ).find(
+        item =>
+          item.getBoundingClientRect().top > work.top + wanted * work.height
+      )!;
+      const box = node.getBoundingClientRect();
+      return {
+        x: box.left + 5,
+        y: box.top + box.height / 2,
+        text: node.textContent
+      };
+    }, share);
+    await page.mouse.click(line.x, line.y);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const editor = (window as any).jupyterapp.shell.currentWidget.content
+            .activeCell.editor;
+          return editor.hasFocus()
+            ? editor.getLine(editor.getCursorPosition().line)
+            : null;
+        })
       )
+      .toBe(line.text);
+    await settle(page);
+    return page.evaluate(() => {
+      const content = (window as any).jupyterapp.shell.currentWidget.content;
+      const view = content.activeCell.editor.editor;
+      const row = view.coordsAtPos(view.state.selection.main.head, -1);
+      const work = content.node.getBoundingClientRect();
+      return ((row.top + row.bottom) / 2 - work.top) / work.height;
+    });
+  };
+
+  expect(await caretAt(0.7)).toBeGreaterThan(0.5);
+  expect(await panel.boundingBox()).toEqual(await home(page, 'top'));
+  expect(await caretAt(0.3)).toBeLessThan(0.5);
+  expect(await panel.boundingBox()).toEqual(await home(page, 'bottom'));
+  expect(dictation.received).toEqual([START]);
+});
+
+test('ACC-CUE-93-OPPOSITE: in a terminal the panel is at the top edge while the cursor line is in the lower half of the work area and at the bottom edge while it is in the upper half', async ({
+  page,
+  tmpPath,
+  dictation
+}) => {
+  // The command's result, the terminal widget, is not sent back: it is too deep to serialize.
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
+  // Connected, with the shell's prompt shown.
+  await page.waitForFunction(() => {
+    const content = (window as any).jupyterapp.shell.currentWidget?.content;
+    return (
+      content?.session?.connectionStatus === 'connected' &&
+      content._term?.buffer.active.cursorX > 0
     );
-    const absent = await colours();
-    expect(absent.glyph).toBe(absent.brand);
-    expect(absent.bars).toEqual(Array(5).fill(absent.brand));
   });
+  await page.locator('.jp-Terminal').click();
+  const panel = page.locator(PANEL);
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(panel).toBeVisible();
+
+  // Puts the cursor on the row at a share of the terminal's rows with the escape sequence a
+  // full-screen program uses; a key press would stop dictation. 0.3 and 0.7 are clear of
+  // every place of the panel. Gives the middle of the cursor line as a share of the work area.
+  const cursorAt = async (share: number) => {
+    await page.evaluate(async wanted => {
+      const term = (window as any).jupyterapp.shell.currentWidget.content._term;
+      const row = Math.round(term.rows * wanted);
+      await new Promise<void>(resolve =>
+        term.write(`\x1b[${row};1H`, () => resolve())
+      );
+    }, share);
+    await settle(page);
+    return page.evaluate(() => {
+      const content = (window as any).jupyterapp.shell.currentWidget.content;
+      const screen = content.node
+        .querySelector('.xterm-screen')
+        .getBoundingClientRect();
+      const work = content.node.getBoundingClientRect();
+      const { rows, buffer } = content._term;
+      const middle = ((buffer.active.cursorY + 0.5) * screen.height) / rows;
+      return (screen.y + middle - work.y) / work.height;
+    });
+  };
+
+  expect(await cursorAt(0.7)).toBeGreaterThan(0.5);
+  expect(await panel.boundingBox()).toEqual(await home(page, 'top'));
+  expect(await cursorAt(0.3)).toBeLessThan(0.5);
+  expect(await panel.boundingBox()).toEqual(await home(page, 'bottom'));
+  expect(dictation.received).toEqual([START]);
 });

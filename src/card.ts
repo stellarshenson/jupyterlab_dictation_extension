@@ -29,8 +29,9 @@ export interface IModelActions {
 }
 
 /**
- * The model list, each entry with its name, licence and download size, and the language
- * (ACC-STATUS-68). A choice is saved to the dictation settings, which the next start reads;
+ * The model list, each entry with its name, licence and download size, and the languages of
+ * the chosen model (ACC-STATUS-68). A choice is saved to the dictation settings, which the
+ * next start reads;
  * a change of the settings made elsewhere shows in the card. Under each model the card says
  * whether its files are on the server's disk, with a Download button for one that is not
  * (ACC-STATUS-71) and a Reset button for one that is (ACC-STATUS-72); neither changes the
@@ -136,10 +137,6 @@ export class TranscriptionCard extends Widget {
         const select = add(wrapper, 'select', '');
         select.dataset.setting = 'language';
         select.setAttribute('aria-label', 'Language');
-        for (const code of loaded.schema.properties!.language
-          .enum as string[]) {
-          add(select, 'option', '', languageNames.of(code)!).value = code;
-        }
         // HTMLSelect's caret, 2px from the top of the 20px control (style/base.css).
         wrapper.append(
           caretDownEmptyIcon.element({
@@ -153,6 +150,15 @@ export class TranscriptionCard extends Widget {
         const show = () => {
           for (const { radio } of rows) {
             radio.checked = radio.value === loaded.composite.model;
+          }
+          select.replaceChildren();
+          const chosen = list.find(
+            entry => entry.id === loaded.composite.model
+          );
+          for (const code of chosen?.languages ?? []) {
+            // Intl.DisplayNames refuses auto, which is no language code.
+            const name = code === 'auto' ? 'Auto' : languageNames.of(code)!;
+            add(select, 'option', '', name).value = code;
           }
           select.value = loaded.composite.language as string;
         };

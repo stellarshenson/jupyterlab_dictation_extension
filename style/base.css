@@ -182,18 +182,18 @@
   pointer-events: none;
 }
 
-/* The floating panel (ACC-CUE-73-PANEL), an in-panel popup of the design system on the page
-   body, under menus and dialogs (z-index 10000); src/panel.ts places it clear of the text
-   (ACC-CUE-74-CLEAR). Only the click area of its stop button (40 px, below) takes the
-   pointer, so a click elsewhere on it reaches the text under it. The glyph and the bars
-   take the audio extension's live microphone green, brand blue without that extension
-   (ACC-CUE-73-PANEL).
+/* The floating panel (ACC-CUE-73-PANEL) on the page body, under menus and dialogs (z-index
+   10000); src/panel.ts places it. Only the click area of its stop button (40 px, below)
+   takes the pointer, so a click elsewhere on it reaches the text under it
+   (ACC-CUE-74-CLEAR).
 
-   While dictation runs the panel is painted the theme's error red, so the red marks the on
-   state (ACC-CUE-83-REDBG); the stopped panel goes back to the surface colour. The live
-   green is 1.1:1 on the light theme's red and 1.6:1 on the dark theme's, so the glyph and
-   the bars keep it on a surface chip, which is 5.0:1 and 4.4:1 against the red; the time
-   takes var(--jp-layout-color0), 4.98:1 on the light red and 5.13:1 on the dark */
+   While dictation runs it has the look of mock-up V07 on the theme's error red: everything
+   on it takes its text colour, and nothing has a box behind it (ACC-CUE-92-V07LOOK). That
+   colour is V07's white in a light theme and #111 in a dark theme, not a theme colour,
+   because on the red it has at least 4.98:1 contrast in JupyterLab's three themes and the
+   four GalaxaLab themes, while --jp-layout-color0 has only 3.88:1 in Steel Dark and 3.85:1
+   in Titanium Dark. light-dark() follows the theme, because JupyterLab sets color-scheme on
+   the body. The stopped panel has the surface colour and a border */
 .jp-Dictation-panel {
   position: fixed;
   z-index: 9999;
@@ -204,11 +204,10 @@
   width: 230px;
   height: 40px;
   padding: 0 8px 0 12px;
-  border: 1px solid var(--jp-border-color2);
   border-radius: 2px;
   background: var(--jp-error-color1);
   box-shadow: var(--jp-elevation-z6);
-  color: var(--jp-Audio-live-color, var(--jp-brand-color1));
+  color: light-dark(#fff, #111);
   font-family: var(--jp-ui-font-family);
   font-size: var(--jp-ui-font-size1);
   pointer-events: none;
@@ -216,6 +215,7 @@
 }
 
 .jp-Dictation-panel.jp-mod-stopped {
+  border: 1px solid var(--jp-border-color2);
   background: var(--jp-layout-color1);
   color: var(--jp-ui-font-color2);
 }
@@ -225,13 +225,9 @@
   display: none;
 }
 
-.jp-Dictation-panelGlyph {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 2px;
-  background: var(--jp-layout-color1);
+/* The stopped panel's 18px glyph is in a 20px square */
+.jp-Dictation-panelGlyph.jp-Dictation-panelStopped {
+  padding: 1px;
 }
 
 .jp-Dictation-panelGlyph svg {
@@ -246,9 +242,6 @@
   align-items: center;
   gap: 3px;
   height: 22px;
-  padding: 2px;
-  border-radius: 2px;
-  background: var(--jp-layout-color1);
 }
 
 .jp-Dictation-panelBars i {
@@ -258,11 +251,11 @@
 
 .jp-Dictation-panelTime {
   flex: 1;
-  color: var(--jp-layout-color0);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-/* The design system's surface button, 24px with a 14px glyph */
+/* V07's stop button: a 24px outline with a 12px glyph and no fill */
 .jp-Dictation-panelStop {
   position: relative;
   display: grid;
@@ -270,14 +263,10 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid var(--jp-border-color2);
+  border: 1px solid currentcolor;
   border-radius: 2px;
-  background: color-mix(
-    in srgb,
-    var(--jp-ui-font-color0) 6%,
-    var(--jp-layout-color1)
-  );
-  color: var(--jp-ui-font-color1);
+  background: none;
+  color: inherit;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -290,18 +279,22 @@
   content: '';
 }
 
+/* The outline grows to 2px; in JupyterLab's own themes a 15% tint of its colour would take
+   the glyph under 4.5:1 */
 .jp-Dictation-panelStop:hover {
-  background: color-mix(
-    in srgb,
-    var(--jp-ui-font-color0) 11%,
-    var(--jp-layout-color1)
-  );
+  box-shadow: inset 0 0 0 1px currentcolor;
 }
 
 .jp-Dictation-panelStop svg {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   fill: currentcolor;
+}
+
+/* V07 draws the microphone at 12px too; the stopped panel keeps its 18px glyph */
+.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped) svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* It rises 12 px into place once, as it appears */

@@ -34,7 +34,8 @@ const MODELS: IModel[] = [
     licence_url: 'https://example.org/LICENSE-NOTICE.txt',
     size: 243215722,
     initialised: true,
-    downloaded: true
+    downloaded: true,
+    languages: ['en', 'pl']
   },
   {
     id: 'second-model',
@@ -44,7 +45,8 @@ const MODELS: IModel[] = [
     licence_url: 'https://example.org/licence',
     size: 1000000,
     initialised: false,
-    downloaded: false
+    downloaded: false,
+    languages: ['en', 'pl']
   }
 ];
 
@@ -239,7 +241,7 @@ describe('Transcription card', () => {
     expect(chosen(card)).toEqual(['second-model']);
   });
 
-  it("DEF-STATUS-11-LANGUAGE-SELECT: the Language control is JupyterLab's HTMLSelect, a native select right of its label that lists the schema's languages, and a change is saved", async () => {
+  it("DEF-STATUS-11-LANGUAGE-SELECT: the Language control is JupyterLab's HTMLSelect, a native select right of its label that lists the model's languages, and a change is saved", async () => {
     const { registry, settings } = await load();
     const card = await open(settings);
     const select = card.node.querySelector(
@@ -266,6 +268,37 @@ describe('Transcription card', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
     expect((await registry.get(PLUGIN, 'language')).user).toBe('pl');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it("ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG: the Language list holds exactly the chosen model's languages, auto named Auto, and follows a change of the model", async () => {
+    const { registry, settings } = await load(
+      ['bark-3.0-clean', 'hint', 'detect'],
+      ['en', 'pl', 'auto', 'de']
+    );
+    const card = await open(settings, async () => [
+      { ...MODELS[0], languages: ['en'] },
+      { ...MODELS[0], id: 'hint', languages: ['en', 'pl'] },
+      { ...MODELS[0], id: 'detect', languages: ['auto', 'de', 'pl'] }
+    ]);
+    expect(languages(card)).toEqual([['en', 'English']]);
+
+    await registry.set(PLUGIN, 'model', 'hint');
+    expect(languages(card)).toEqual([
+      ['en', 'English'],
+      ['pl', 'Polish']
+    ]);
+    expect(language(card).value).toBe('en');
+
+    radio(card, 'detect').click();
+    await flush();
+    expect(languages(card)).toEqual([
+      ['auto', 'Auto'],
+      ['de', 'German'],
+      ['pl', 'Polish']
+    ]);
+    await registry.set(PLUGIN, 'language', 'auto');
+    expect(language(card).value).toBe('auto');
     expect(Notification.error).not.toHaveBeenCalled();
   });
 

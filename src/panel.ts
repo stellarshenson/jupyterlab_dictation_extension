@@ -1,8 +1,9 @@
 /**
  * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a microphone glyph, level
  * bars that follow the voice, the elapsed time and a stop button; at the stop it reads Stopped
- * for 2 s. It floats over the main work area, away from the line being written, the draft and
- * the focused field (ACC-CUE-74-CLEAR).
+ * for 2 s. It floats over the main work area, at the edge opposite the input marker
+ * (ACC-CUE-93-OPPOSITE), away from the line being written, the draft and the focused field
+ * (ACC-CUE-74-CLEAR).
  */
 
 import { EditorView } from '@codemirror/view';
@@ -37,15 +38,17 @@ const overlaps = (a: IBox, b: IBox) =>
 /**
  * Where a panel of `width` x `height` goes in `work`: 16 px above its bottom edge in the
  * middle; when that box overlaps one of `avoid` or `rest`, 16 px under its top edge in the
- * middle, then 16 px from its left edge halfway down. When every place overlaps, the first
- * place clear of `avoid` alone.
+ * middle, then 16 px from its left edge halfway down. When the middle of `marker` is below
+ * the middle of `work`, the place under the top edge comes first. When every place overlaps,
+ * the first place clear of `avoid` alone.
  */
 export function place(
   work: IBox,
   width: number,
   height: number,
   avoid: IBox[],
-  rest: IBox[] = []
+  rest: IBox[] = [],
+  marker?: IBox
 ): IBox {
   const centre = (work.left + work.right - width) / 2;
   const places = [
@@ -58,6 +61,9 @@ export function place(
     right: left + width,
     bottom: top + height
   }));
+  if (marker && marker.top + marker.bottom > work.top + work.bottom) {
+    [places[0], places[1]] = [places[1], places[0]];
+  }
   const clear = (boxes: IBox[]) =>
     places.find(box => !boxes.some(other => overlaps(box, other)));
   // shortcut: when all three overlap `avoid` it keeps the first; add a place when a user meets it.
@@ -65,17 +71,21 @@ export function place(
 }
 
 /**
- * The boxes the panel must not cover while `active` holds the focus: the row being written in
- * an editor or a terminal, the focused field, and the draft or its label; then the rest of the
- * caret's line in an editor, which it keeps clear when a place allows.
+ * The boxes the panel must not cover while `active` holds the focus: the input marker, which
+ * is the row being written in an editor or a terminal or the focused field, and the draft or
+ * its label; then the rest of the caret's line in an editor, which it keeps clear when a place
+ * allows; then the input marker alone.
  */
-export function avoided(active: Element | null): [IBox[], IBox[]] {
+export function avoided(
+  active: Element | null
+): [IBox[], IBox[], IBox | undefined] {
   // Cached by the browser until the page changes, where querySelectorAll walks the page each frame.
   const boxes: IBox[] = [
     ...Array.from(document.getElementsByClassName('jp-Dictation-draft')),
     ...Array.from(document.getElementsByClassName('jp-Dictation-draftLabel'))
   ].map(node => node.getBoundingClientRect());
   const rest: IBox[] = [];
+  let marker: IBox | undefined;
   const kind = targetKind(active);
   if (kind === 'editor') {
     const editor = active!.closest('.cm-editor') as HTMLElement;
@@ -85,7 +95,7 @@ export function avoided(active: Element | null): [IBox[], IBox[]] {
     // The row of the last word written, then every row the caret's line wraps to.
     const row = view?.coordsAtPos(head, -1);
     if (row) {
-      boxes.push({ left, right, top: row.top, bottom: row.bottom });
+      marker = { left, right, top: row.top, bottom: row.bottom };
     }
     const at = view?.domAtPos(head).node;
     const line = (at instanceof Element ? at : at?.parentElement)?.closest(
@@ -101,11 +111,11 @@ export function avoided(active: Element | null): [IBox[], IBox[]] {
       .closest('.jp-Terminal')!
       .getBoundingClientRect();
     const { top, bottom } = active!.getBoundingClientRect();
-    boxes.push({ left, right, top, bottom });
+    marker = { left, right, top, bottom };
   } else if (kind === 'input') {
-    boxes.push(active!.getBoundingClientRect());
+    marker = active!.getBoundingClientRect();
   }
-  return [boxes, rest];
+  return [marker ? [...boxes, marker] : boxes, rest, marker];
 }
 
 /** Minutes and seconds, 00:00. */

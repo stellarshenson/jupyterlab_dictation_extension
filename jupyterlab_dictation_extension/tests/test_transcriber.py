@@ -1,5 +1,6 @@
 import asyncio
 import difflib
+import itertools
 import random
 import re
 import statistics
@@ -35,6 +36,7 @@ from jupyterlab_dictation_extension.transcriber import (
     LONGEST,
     MARKS,
     MEL_WIN,
+    NEAR,
     QUIET,
     SETTLE,
     STEP,
@@ -142,12 +144,14 @@ def tokens(text):
 
 
 def hears_named(names):
-    """A stand-in for Bark: a run of chunks at level n * 1000 hears the word names[n - 1], from its first chunk."""
+    """A stand-in for Bark: a run of chunks at level n * 1000 hears names[n - 1], a word or a mark the model writes,
+    from its first chunk."""
+    heard = [name if name in MARKS else f"▁{name}" for name in names]
 
     def decode(self, audio):
         level = np.round(audio[::SIZE] * 32768).astype(int)
         return [
-            (f"▁{names[value // 1000 - 1]}", i * SIZE)
+            (heard[value // 1000 - 1], i * SIZE)
             for i, value in enumerate(level)
             if value >= 1000 and (i == 0 or value != level[i - 1])
         ]
@@ -525,6 +529,114 @@ async def test_an_opening_mark_waits_for_the_word_it_opens_acc_text_85_punctword
     assert joined(final(events)) == "(hello"
 
 
+async def test_a_mark_before_a_held_word_is_written_once_def_text_12_repeatmark_acc_text_85_punctwords(monkeypatch):
+    assert 3 * SIZE < NEAR < 4 * SIZE
+    written = []
+    # A spoken new line and a comma the model writes, each 300 ms after the start of "it" and 400 ms or more before
+    # "open", with a pause of 2.5 s in which "open" waits for "bracket"
+    for mark, between in (["new", "line"], [*word(3), *word(4)]), ([","], word(3, 4)):
+        monkeypatch.setattr(Model, "_decode", hears_named(["do", "it", *mark, "open", "bracket", "x"]))
+        n = 3 + len(mark)  # the level of "open"
+        pcm = said(*word(1, 4), *word(2), *between, *word(n, 4), *[0] * 25, *word(n + 1, 4), *word(n + 2, 4), *[0] * 15)
+        written.append(joined(final(await dictate(pcm, Model(MODELS[0])))))
+
+    # The code that sent the mark and kept the word back found "it" near the mark and sent the mark at each decode
+    assert written == ["do it\n(x", "do it, (x"]
+
+
+async def test_a_mark_and_the_word_after_it_are_written_once_at_every_pause_def_text_12_repeatmark_acc_text_85_punctwords(
+    monkeypatch,
+):
+    # "do it" or nothing, a mark, a word and what follows it are written as one conversion of all the words, at pauses
+    # from none to 3 s before and after that word, with words closer than NEAR and further apart. "open" begins a
+    # spoken phrase ("open bracket"), "run" begins none.
+    # The stand-in hears the same words at the same places in every decode. The test cannot show what Bark does: a
+    # word or a mark that changes, moves or is lost between two decodes, and where Bark places its marks.
+    marks = ["new", "line"], ["comma"], [","], ["dash"], ["open", "bracket"]
+    assert 3 * SIZE < NEAR < 5 * SIZE
+    pauses = 0, 20, 30
+    wrong = []
+    count = 0
+    for lead, size, mark, held, after in itertools.product(
+        ([], ["do", "it"]), (3, 5), marks, ("open", "run"), (["bracket", "x"], ["x"], [])
+    ):
+        heard = [*lead, *mark, held, *after]
+        whole = "".join(text for text, _ in pieces([(name if name in MARKS else f"▁{name}", 0) for name in heard]))
+        monkeypatch.setattr(Model, "_decode", hears_named(heard))
+        spoken = [word(n, size) for n in range(1, len(heard) + 1)]
+        place = len(lead) + len(mark)  # of the word after the mark
+        for before, behind in itertools.product(pauses, pauses):
+            levels = [*spoken[:place], [0] * before, spoken[place], [0] * behind, *spoken[place + 1 :]]
+            pcm = said(*sum(levels, []))
+            frames = final(await dictate(pcm, Model(MODELS[0])))
+            count += 1
+            # Until the stop every final text ends at a word or a dash, which counts as one, so no other mark goes out alone
+            ends = all(text[-1].isalnum() or text[-1] == "–" for read, text in frames if read <= len(pcm) // CHUNK)
+            if joined(frames) != whole.strip(" ") or not ends:
+                wrong.append(f"{heard}, {size} chunks a word, pauses {before} and {behind}: {frames}, not {whole!r}")
+    assert count and not wrong, f"{len(wrong)} of {count} dictations differ: " + "; ".join(wrong[:5])
+
+
+async def test_a_held_word_a_decode_loses_is_written_once_with_its_mark_def_text_12_repeatmark_acc_text_85_punctwords(
+    monkeypatch,
+):
+    # After "do it" and a mark, "open" waits in a pause of 3 s; the decodes from 2.5 s after its start do not hear it,
+    # or only those of the next 300 ms do not. They still hear the mark, which starts less than NEAR before "open",
+    # but for the new line.
+    marks = ([], "do it "), ([","], "do it, "), (["comma"], "do it, "), (["dash"], "do it – "), (["new", "line"], "do it\n")
+    for mark, text in marks:
+        heard = hears_named(["do", "it", *mark, "open", "bracket", "x"])
+        n = 3 + len(mark)  # the level of "open"
+        before = [*word(1, 4), *word(2), *(level for k in range(3, n) for level in word(k))]
+        pcm = said(*before, *word(n, 4), *[0] * 30, *word(n + 1, 4), *word(n + 2, 4), *[0] * 6)
+        for end, phrase in (len(pcm), "open bracket x"), (len(before) + 28, "(x"):
+
+            def lost(self, audio, first=len(before) + 25, end=end, heard=heard):
+                late = first <= audio.size // SIZE <= end
+                return [token for token in heard(self, audio) if not (late and token[0] == "▁open")]
+
+            monkeypatch.setattr(Model, "_decode", lost)
+            assert joined(final(await dictate(pcm, Model(MODELS[0])))) == text + phrase
+
+    # A decode each 500 ms, as when one takes that long, and 8 s of words: "a" goes out in the decode that holds "open",
+    # so the next decode cuts the audio, and the place of "open" moves with it. Every decode hears "open".
+    monkeypatch.setattr("jupyterlab_dictation_extension.transcriber.STEP", 5)
+    names = [f"w{n}" for n in range(1, 8)] + ["a", "open", "bracket", "x"]
+    monkeypatch.setattr(Model, "_decode", hears_named(names))
+    levels = [word(n % 7 + 1, 5) for n in range(16)] + [word(8), word(9, 4), [0] * 30, word(10, 4), word(11, 4)]
+    for shift in range(5):  # the decodes fall at each chunk of the words
+        frames = final(await dictate(said(*[0] * shift, *sum(levels, [])), Model(MODELS[0])))
+        assert joined(frames).endswith("w2 a (x"), frames
+
+
+async def test_the_word_after_an_opening_mark_is_not_cut_short_def_text_14_openword_acc_text_85_punctwords(monkeypatch):
+    cases = {
+        "print open bracket wonderful close bracket now": "print (wonderful) now",
+        "say open quote wonderful close quote now": 'say "wonderful" now',
+        "print open bracket close bracket now": "print () now",
+    }
+    wrong = []
+    # 300 to 500 ms a word, with no pause or a pause of 0.5 s or 1.5 s after the opening mark
+    for (text, written), size, pause in itertools.product(cases.items(), (3, 4, 5), (0, 5, 15)):
+        whole = hears_named(text.split())
+
+        def part(self, audio, whole=whole, size=size):
+            # The last word only as far as it has been spoken: its first letter, then the others evenly
+            *found, (token, at) = whole(self, audio)
+            chunks = min(size, (audio.size - at) // SIZE)
+            return [*found, (token[: 2 + (len(token) - 2) * chunks // size], at)]
+
+        levels = [word(n, size) for n in range(1, len(text.split()) + 1)]
+        pcm = said(*sum([*levels[:3], [0] * pause, *levels[3:]], []))
+        for how, decode in ("whole", whole), ("in part", part):
+            monkeypatch.setattr(Model, "_decode", decode)
+            got = joined(final(await dictate(pcm, Model(MODELS[0]))))
+            if got != written:
+                wrong.append(f"heard {how}, {size} chunks a word, pause {pause}: {got!r}, not {written!r}")
+    # The code that joined the word to the opening mark wrote "(close", or only the first letters of "wonderful"
+    assert not wrong, f"{len(wrong)} dictations differ: " + "; ".join(wrong)
+
+
 async def test_a_word_goes_out_once_the_speech_after_it_settles_it_acc_model_67_stream(monkeypatch):
     monkeypatch.setattr(Model, "_decode", hears)
     model = Model(MODELS[0])
@@ -612,6 +724,12 @@ async def test_a_word_under_the_gate_before_a_pause_is_written_def_text_4_quiet_
     assert len(heard) <= (15 + QUIET) // STEP + 1
     # The speech goes on after the pause
     assert joined(final(await dictate(soft + said(*word(2)), Model(MODELS[0])))) == "w10, w1, w2, w20"
+
+    def dash(self, audio):  # the same stand-in, which hears w2 as a spoken dash: a dash counts as a word
+        return [(token.replace("w2", "dash"), at) for token, at in decode(self, audio)]
+
+    monkeypatch.setattr(Model, "_decode", dash)
+    assert joined(final(await dictate(soft, Model(MODELS[0])))) == "w10, w1, –."
 
     def early(self, audio):  # a stand-in that hears each word start one chunk early, in the quiet chunk before it
         return [(token, at - SIZE) for token, at in hears(self, audio)]
@@ -1243,8 +1361,8 @@ def split_marks():
     and, for a mark of MARKS, with the model's own mark after the spoken one and before it. Every token list
     comes in every split into consecutive feeds, and each split again with a pause longer than HOLD before
     each feed that starts with a new word or a mark. A two-word mark comes a second time directly after a
-    spoken opening mark, which pieces() joins to the word after it, so the mark's first word is then no piece
-    of its own; the opening mark's tokens come in the first feed.
+    spoken opening mark, so the mark's first word has no leading space until the whole mark is heard; the
+    opening mark's tokens come in the first feed.
     """
     for phrase, mark in PUNCTUATION.items():
         named = [f"▁{part}" for part in phrase]

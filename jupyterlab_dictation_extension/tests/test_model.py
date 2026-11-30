@@ -13,10 +13,10 @@ from jupyterlab_dictation_extension.transcriber import REFERENCE, Model, Nemotro
 
 ROUTE = ("jupyterlab-dictation-extension", "stream")
 REVISION = "4be3a531cc981843978fbb4ba20bf85de60091f3"
-INIT = json.dumps({"type": "init", "model": "bark-3.0-clean", "language": "en"})
+INIT = json.dumps({"type": "init", "model": "bark-3.0-clean"})
 NEMOTRON = "nemotron-streaming-en-0.6b"
 NEMOTRON_REVISION = "52056fdc070914a48dcd68b31b44d6a6f5b85902"
-NEMOTRON_INIT = json.dumps({"type": "init", "model": NEMOTRON, "language": "en"})
+NEMOTRON_INIT = json.dumps({"type": "init", "model": NEMOTRON})
 
 
 def fetches(monkeypatch):

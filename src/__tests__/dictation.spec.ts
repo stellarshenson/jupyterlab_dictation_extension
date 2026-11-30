@@ -58,6 +58,7 @@ let models: Array<{
   name: string;
   initialised: boolean;
   downloaded?: boolean;
+  languages?: string[];
 }>;
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -106,7 +107,8 @@ beforeEach(() => {
 async function activate(
   toolbar?: { addFactory: jest.Mock },
   // The notebook and terminal trackers; null when the test needs neither.
-  trackers: { notebooks?: object; terminals?: object } = {}
+  trackers: { notebooks?: object; terminals?: object } = {},
+  saved: { model?: string; language?: string } = {}
 ) {
   const commands = new CommandRegistry();
   // The commands of jupyterlab_audio_extension, as its src/index.ts defines them.
@@ -140,7 +142,8 @@ async function activate(
   const composite: Record<string, unknown> = {
     statusButton: true,
     model: 'bark-3.0-clean',
-    language: 'en'
+    language: 'en',
+    ...saved
   };
   const settings = {
     composite,
@@ -413,7 +416,6 @@ describe('dictation state', () => {
     expect(initialise).toHaveBeenCalledTimes(1);
     expect((initialise as jest.Mock).mock.calls[0]).toEqual([
       models[1],
-      'en',
       expect.any(Function),
       null,
       false
@@ -510,9 +512,8 @@ describe('dictation state', () => {
     await commands.execute(TOGGLE_COMMAND);
     await flush();
     expect(initialise).toHaveBeenCalledTimes(1);
-    expect((initialise as jest.Mock).mock.calls[0].slice(0, 2)).toEqual([
-      models[1],
-      'en'
+    expect((initialise as jest.Mock).mock.calls[0].slice(0, 1)).toEqual([
+      models[1]
     ]);
     expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
     expect(audio.calls).toEqual([]);
@@ -706,6 +707,102 @@ describe('dictation state', () => {
     expect(input.value).toBe('one hi two');
     socket.receive({ type: 'status', state: 'stopped' });
     input.remove();
+  });
+});
+
+describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved language', () => {
+  beforeEach(() => {
+    const model = (id: string, languages: string[]) => ({
+      id,
+      name: id,
+      initialised: true,
+      languages
+    });
+    models = [
+      model('one', ['en']),
+      model('hint', ['en', 'pl']),
+      model('detect', ['auto', 'de', 'pl'])
+    ];
+  });
+
+  /**
+   * The start frame of a dictation started now. Its request for the model list is the only
+   * one since the activation.
+   */
+  async function started(commands: CommandRegistry) {
+    expect(ServerConnection.makeRequest).not.toHaveBeenCalled();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    expect(ServerConnection.makeRequest).toHaveBeenCalledTimes(1);
+    const socket = FakeSocket.last!;
+    socket.open();
+    await commands.execute(TOGGLE_COMMAND);
+    socket.receive({ type: 'status', state: 'stopped' });
+    return socket.sent[0];
+  }
+
+  it.each([
+    ['hint', 'pl', 'one', 'en'],
+    ['hint', 'en', 'detect', 'auto'],
+    ['detect', 'auto', 'hint', 'en'],
+    ['hint', 'pl', 'detect', 'pl']
+  ])(
+    'from %s with %s to %s: the language is %s, saved only when it changes, and the next start sends it',
+    async (from, before, to, after) => {
+      const { commands, settings } = await activate(undefined, undefined, {
+        model: from,
+        language: before
+      });
+      const set = jest.spyOn(settings, 'set');
+
+      await settings.set('model', to);
+      expect(set.mock.calls.slice(1)).toEqual(
+        after === before ? [] : [['language', after]]
+      );
+      expect(settings.composite).toMatchObject({ model: to, language: after });
+
+      expect(await started(commands)).toEqual({
+        type: 'start',
+        model: to,
+        language: after
+      });
+    }
+  );
+
+  it('a language that does not fit when the page loads changes too', async () => {
+    const { commands, settings } = await activate(undefined, undefined, {
+      model: 'one',
+      language: 'pl'
+    });
+    expect(settings.composite.language).toBe('en');
+    expect(await started(commands)).toEqual({
+      type: 'start',
+      model: 'one',
+      language: 'en'
+    });
+  });
+
+  it('a save that fails shows its reason, and the next start still sends a language the model has', async () => {
+    const { commands, settings } = await activate(undefined, undefined, {
+      model: 'hint',
+      language: 'pl'
+    });
+    const set = settings.set;
+    jest.spyOn(settings, 'set').mockImplementation(async (key, value) => {
+      if (key === 'language') {
+        throw new Error('The save failed.');
+      }
+      await set(key, value);
+    });
+
+    await settings.set('model', 'one');
+    await flush();
+    expect(Notification.error).toHaveBeenCalledWith('The save failed.');
+    expect(await started(commands)).toEqual({
+      type: 'start',
+      model: 'one',
+      language: 'en'
+    });
   });
 });
 

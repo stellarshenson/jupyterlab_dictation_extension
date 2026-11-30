@@ -44,7 +44,8 @@ const MODEL: IModel = {
   licence_url: 'https://example.org/LICENSE-NOTICE.txt',
   size: 200000000,
   initialised: false,
-  downloaded: false
+  downloaded: false,
+  languages: ['en']
 };
 
 class FakeSocket {
@@ -105,7 +106,7 @@ async function open(accept: boolean, begin?: boolean) {
     sockets.push(new FakeSocket());
     return sockets[0] as unknown as WebSocket;
   });
-  const result = initialise(MODEL, 'en', connect, statusBar as any, begin);
+  const result = initialise(MODEL, connect, statusBar as any, begin);
   await flush();
   const dialog = (Dialog as any).last;
   const node: HTMLElement = dialog?.node;
@@ -150,7 +151,6 @@ describe('initialisation dialog', () => {
 
     const result = await initialise(
       { ...MODEL, licence_notice: notice },
-      'en',
       connect
     );
 
@@ -164,9 +164,7 @@ describe('initialisation dialog', () => {
     const { result, socket, dialog, node, text, start } = await open(true);
     expect(dialog.options.title).toContain(MODEL.name);
     socket.open();
-    expect(socket.sent).toEqual([
-      { type: 'init', model: MODEL.id, language: 'en' }
-    ]);
+    expect(socket.sent).toEqual([{ type: 'init', model: MODEL.id }]);
 
     const bar = node.querySelector('progress')!;
     const steps = () =>
@@ -376,7 +374,7 @@ describe('initialisation dialog', () => {
     choose('Cancel');
     expect(await result).toBe(false);
     expect(socket.sent).toEqual([
-      { type: 'init', model: MODEL.id, language: 'en' },
+      { type: 'init', model: MODEL.id },
       { type: 'cancel' }
     ]);
     expect(socket.closed).toBe(true);
@@ -393,9 +391,7 @@ describe('initialisation dialog', () => {
   it('ACC-STATUS-71-DOWNLOAD: opened without Start dictation, the dialog runs the same steps and ends with Close alone', async () => {
     const { result, socket, text } = await open(true, false);
     socket.open();
-    expect(socket.sent).toEqual([
-      { type: 'init', model: MODEL.id, language: 'en' }
-    ]);
+    expect(socket.sent).toEqual([{ type: 'init', model: MODEL.id }]);
     expect(visible()).toEqual(['Cancel', 'Hide']);
     socket.receive({ type: 'step', step: 'download', state: 'done' });
     expect(visible()).toEqual(['Close']);

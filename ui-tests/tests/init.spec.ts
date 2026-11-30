@@ -5,9 +5,9 @@ import { DictationServer, expect, IFrame, START, test } from './fixtures';
 const PLUGIN = '@stellarshenson/jupyterlab-dictation-extension:plugin';
 const COMMAND = 'dictation:toggle';
 const BARK = 'bark-3.0-clean';
-const INIT = { type: 'init', model: BARK, language: 'en' };
+const INIT = { type: 'init', model: BARK };
 const NEMOTRON = 'nemotron-streaming-en-0.6b';
-const NEMOTRON_INIT = { type: 'init', model: NEMOTRON, language: 'en' };
+const NEMOTRON_INIT = { type: 'init', model: NEMOTRON };
 const NVIDIA =
   'https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/';
 const NOTICE =
@@ -178,7 +178,8 @@ test.describe('lab loaded by the test', () => {
         author: 'Test Author',
         licence: 'MIT',
         licence_url: 'https://example.org/licence',
-        size: 1000000
+        size: 1000000,
+        languages: ['en']
       }
     ];
     dictation.uninitialised.clear();
@@ -263,13 +264,7 @@ test('ACC-MODEL-69-NEMOTRON: the streaming model opens its licence step with the
       { plugin: PLUGIN, model }
     );
   await choose(NEMOTRON);
-  try {
-    // The start reads the chosen model and opens its licence step; the setting goes back at once,
-    // so a page another test loads meanwhile reads the default model, not the stream.
-    await page.keyboard.press(KEY);
-  } finally {
-    await choose(BARK);
-  }
+  await page.keyboard.press(KEY);
   const dialog = page.locator(DIALOG);
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(

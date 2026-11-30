@@ -1,9 +1,12 @@
 /**
  * The floating panel: its states, the level bars, the elapsed time and the stop button
- * (ACC-CUE-73-PANEL), and the place it takes clear of the text (ACC-CUE-74-CLEAR).
+ * (ACC-CUE-73-PANEL), and the place it takes: at the edge opposite the input marker
+ * (ACC-CUE-93-OPPOSITE), clear of the text (ACC-CUE-74-CLEAR).
  */
 
-import { DictationPanel, IBox, place } from '../panel';
+import { EditorView } from '@codemirror/view';
+
+import { avoided, DictationPanel, IBox, place } from '../panel';
 
 const heights = (panel: DictationPanel) =>
   Array.from(panel.node.querySelectorAll('i'), bar => bar.style.height);
@@ -90,7 +93,7 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
   });
 });
 
-describe('ACC-CUE-74-CLEAR: the place of the panel in the work area', () => {
+describe('ACC-CUE-74-CLEAR ACC-CUE-93-OPPOSITE: the place of the panel in the work area', () => {
   const work: IBox = { left: 100, top: 50, right: 1100, bottom: 850 };
   const line = (top: number, bottom: number): IBox => ({
     left: 100,
@@ -134,5 +137,111 @@ describe('ACC-CUE-74-CLEAR: the place of the panel in the work area', () => {
     expect(place(work, 230, 40, [line(420, 437)], [line(400, 834)])).toEqual(
       top
     );
+  });
+
+  // The place with an input marker, which is also a box to keep clear.
+  const opposite = (marker: IBox, avoid: IBox[] = [], rest: IBox[] = []) =>
+    place(work, 230, 40, [...avoid, marker], rest, marker);
+
+  it('under the top edge for a marker in the lower half, above the bottom edge for one in the upper half, at the middle (450 px) and with no marker', () => {
+    expect(opposite(line(700, 717))).toEqual(top);
+    expect(opposite(line(442, 459))).toEqual(top); // its middle is 450.5 px
+    expect(opposite(line(441, 459))).toEqual(bottom); // 450 px
+    expect(opposite(line(441, 458))).toEqual(bottom); // 449.5 px
+    expect(opposite(line(200, 217))).toEqual(bottom);
+    expect(at()).toEqual(bottom);
+  });
+
+  it('at the next clear place when the edge opposite the marker is not clear', () => {
+    // The caret high, a draft label in the bottom place.
+    const label = { left: 600, top: 820, right: 1100, bottom: 850 };
+    expect(opposite(line(200, 217), [label])).toEqual(top);
+    // The caret low, in a line that starts in the top place.
+    expect(opposite(line(700, 717), [], [line(60, 717)])).toEqual(bottom);
+    // That line in an editor right of the left place, its last row in the bottom place.
+    const right = (box: IBox) => ({ ...box, left: 400 });
+    expect(opposite(right(line(800, 817)), [], [right(line(60, 817))])).toEqual(
+      left
+    );
+  });
+});
+
+describe('ACC-CUE-93-OPPOSITE: the input marker', () => {
+  // jsdom lays nothing out: each element gets its box here, and the panel is 0 x 0 px.
+  const boxed = <T extends Element>(
+    node: T,
+    top: number,
+    bottom: number
+  ): T => {
+    node.getBoundingClientRect = () =>
+      ({ left: 100, right: 1100, top, bottom }) as DOMRect;
+    return node;
+  };
+  // The top edge of the panel while `active` holds the focus.
+  const topFor = (active: Element | null) => {
+    const work = boxed(document.createElement('div'), 50, 850);
+    const panel = new DictationPanel(
+      () => undefined,
+      () => active,
+      () => work
+    );
+    panel.update(true);
+    panel.node.remove();
+    return panel.node.style.top;
+  };
+  const UNDER_TOP = '66px';
+  const ABOVE_BOTTOM = '834px';
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('is the focused field', () => {
+    const field = document.createElement('input');
+    expect(topFor(boxed(field, 700, 724))).toBe(UNDER_TOP);
+    expect(topFor(boxed(field, 100, 124))).toBe(ABOVE_BOTTOM);
+  });
+
+  it('is the cursor row of a terminal, not the terminal', () => {
+    const terminal = boxed(document.createElement('div'), 50, 850);
+    terminal.className = 'jp-Terminal';
+    const textarea = document.createElement('textarea');
+    terminal.appendChild(textarea);
+    expect(topFor(boxed(textarea, 700, 717))).toBe(UNDER_TOP);
+    expect(topFor(boxed(textarea, 100, 117))).toBe(ABOVE_BOTTOM);
+  });
+
+  it('is the caret row of an editor, not the whole line', () => {
+    const editor = boxed(document.createElement('div'), 50, 850);
+    editor.className = 'cm-editor';
+    // The line's middle is in the other half than its caret row.
+    const caret = (row: [number, number], whole: [number, number]) => {
+      const line = boxed(document.createElement('div'), ...whole);
+      line.className = 'cm-line';
+      jest.spyOn(EditorView, 'findFromDOM').mockReturnValue({
+        state: { selection: { main: { head: 0 } } },
+        coordsAtPos: () => ({ top: row[0], bottom: row[1] }),
+        domAtPos: () => ({ node: line })
+      } as any);
+      return topFor(editor);
+    };
+    expect(caret([463, 480], [100, 480])).toBe(UNDER_TOP);
+    expect(caret([420, 437], [420, 800])).toBe(ABOVE_BOTTOM);
+  });
+
+  it('is not the draft or its label', () => {
+    for (const name of ['jp-Dictation-draft', 'jp-Dictation-draftLabel']) {
+      const draft = boxed(document.createElement('div'), 700, 724);
+      draft.className = name;
+      document.body.appendChild(draft);
+    }
+    expect(topFor(null)).toBe(ABOVE_BOTTOM);
+    const field = boxed(document.createElement('input'), 100, 124);
+    expect(topFor(field)).toBe(ABOVE_BOTTOM);
+    // The panel keeps all three clear.
+    const [boxes, , marker] = avoided(field);
+    expect(boxes).toHaveLength(3);
+    expect(boxes).toContain(marker);
   });
 });

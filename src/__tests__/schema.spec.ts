@@ -16,8 +16,8 @@ jest.mock('@jupyterlab/notebook', () => ({ INotebookTracker: {} }));
 jest.mock('@jupyterlab/terminal', () => ({ ITerminalTracker: {} }));
 jest.mock('@jupyterlab/services', () => ({}));
 
-// The model list the server reads (models.py), run as Python from the project root, where
-// jest runs, so the schema is checked against it.
+// The model list the server reads (models.py), each entry with its language choices, run as
+// Python from the project root, where jest runs, so the schema is checked against it.
 const MODELS: Array<Record<string, any>> = JSON.parse(
   jest
     .requireActual('child_process')
@@ -25,7 +25,7 @@ const MODELS: Array<Record<string, any>> = JSON.parse(
       'python3',
       [
         '-c',
-        'import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])["MODELS"]))',
+        'import json, runpy, sys; m = runpy.run_path(sys.argv[1]); print(json.dumps([{**e, "choices": m["choices"](e)} for e in m["MODELS"]]))',
         'jupyterlab_dictation_extension/models.py'
       ],
       { encoding: 'utf8' }
@@ -71,11 +71,15 @@ describe('schema/plugin.json', () => {
     }
   });
 
-  it('ACC-MODEL-49-LANGUAGE: the language setting is an enum of en, en by default', () => {
-    expect(schema.properties.language).toMatchObject({
-      enum: ['en'],
-      default: 'en'
-    });
+  it("ACC-MODEL-89-LANGFIT: the language setting is an enum of every model's language choices, en by default, which the default model takes", () => {
+    const { model, language } = schema.properties;
+    expect(language.enum).toEqual([
+      ...new Set(([] as string[]).concat(...MODELS.map(e => e.choices)))
+    ]);
+    expect(language.default).toBe('en');
+    expect(MODELS.find(entry => entry.id === model.default)!.choices).toContain(
+      language.default
+    );
   });
 
   it('ACC-STATUS-68-CARD: the AudioSettings toolbar carries the Transcription card, with no command', () => {

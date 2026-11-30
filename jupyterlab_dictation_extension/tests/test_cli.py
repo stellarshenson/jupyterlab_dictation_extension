@@ -16,7 +16,7 @@ from jupyterlab_dictation_extension import cli, routes
 from jupyterlab_dictation_extension.models import MODELS
 from jupyterlab_dictation_extension.transcriber import REFERENCE, Model, folder
 
-from .test_routes import (  # noqa: F401 - heard and parecs are fixtures
+from .test_routes import (  # noqa: F401 - heard, parecs and standins are fixtures
     ROUTE,
     START,
     files,
@@ -25,6 +25,7 @@ from .test_routes import (  # noqa: F401 - heard and parecs are fixtures
     listed,
     parecs,
     put_on_disk,
+    standins,
     stop_after_speech,
     written,
 )
@@ -84,6 +85,26 @@ def lab(servers, jp_serverapp, http_server, jp_http_port, jp_base_url, monkeypat
     monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", jp_base_url)
     assert cli._server() == (f"http://127.0.0.1:{jp_http_port}{jp_base_url.rstrip('/')}", token)
     return token
+
+
+@pytest.fixture
+def listed_standins(jp_server_config, standins, tmp_path):
+    """The stand-ins of test_routes.py in the lab, and in its settings schema as a release listing them would have."""
+    path = next((tmp_path / "labextensions").rglob("plugin.json"))
+    schema = json.loads(path.read_text())
+    schema["properties"]["model"]["enum"] = [entry["id"] for entry in routes.MODELS]
+    schema["properties"]["language"]["enum"] = ["en", "pl", "auto", "de"]
+    path.write_text(json.dumps(schema))
+
+
+async def save(jp_fetch, **settings):
+    """Saves the dictation settings of the lab."""
+    await jp_fetch(*SETTINGS, method="PUT", body=json.dumps({"raw": json.dumps(settings)}))
+
+
+async def saved(jp_fetch):
+    """The saved dictation settings of the lab."""
+    return json.loads((await jp_fetch(*SETTINGS)).body)["settings"]
 
 
 async def run(capsys, *argv):
@@ -265,6 +286,64 @@ async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_
     assert refused.value.code == 2 and "config takes KEY VALUE, or nothing" in capsys.readouterr().err
 
 
+async def test_config_takes_only_the_languages_of_the_chosen_model_acc_model_89_langfit(
+    lab, capsys, jp_fetch, listed_standins
+):
+    await save(jp_fetch, model="one")
+    code, out, err = await run(capsys, "config", "language", "pl")
+    assert code == 1 and "'pl' is not one of ['en']" in err and "config --help" in err
+    assert await saved(jp_fetch) == {"model": "one"}
+
+    await save(jp_fetch, model="hint")
+    code, out, err = await run(capsys, "config", "language", "pl")
+    assert code == 0, err
+    assert await saved(jp_fetch) == {"model": "hint", "language": "pl"}
+
+
+async def test_config_takes_auto_only_for_a_model_that_detects_the_language_acc_model_90_autolang(
+    lab, capsys, jp_fetch, listed_standins
+):
+    await save(jp_fetch, model="hint")
+    code, out, err = await run(capsys, "config", "language", "auto")
+    assert code == 1 and "'auto' is not one of ['en', 'pl']" in err
+    assert await saved(jp_fetch) == {"model": "hint"}
+
+    await save(jp_fetch, model="detect", language="de")
+    code, out, err = await run(capsys, "config", "language", "auto")
+    assert code == 0, err
+    assert await saved(jp_fetch) == {"model": "detect", "language": "auto"}
+
+
+async def test_config_model_changes_a_language_the_model_does_not_have_acc_model_91_langswitch(
+    lab, capsys, jp_fetch, listed_standins, monkeypatch
+):
+    puts = []
+    call = cli._call
+
+    def record(method, path, body=None, *args, **kwargs):
+        if method == "PUT":
+            puts.append(json.loads(body["raw"]))
+        return call(method, path, body, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "_call", record)
+    for before, model, after, printed in [
+        ({"model": "hint", "language": "pl"}, "one", {"model": "one", "language": "en"}, ["model", "language"]),
+        ({"model": "hint", "language": "en"}, "detect", {"model": "detect", "language": "auto"}, ["model", "language"]),
+        ({"model": "hint", "language": "pl"}, "detect", {"model": "detect", "language": "pl"}, ["model"]),
+        # Nothing saved: the default language, en, is the one that does not fit
+        ({"model": "hint"}, "detect", {"model": "detect", "language": "auto"}, ["model", "language"]),
+    ]:
+        await save(jp_fetch, **before)
+        puts.clear()
+
+        code, out, err = await run(capsys, "config", "model", model)
+
+        assert code == 0, err
+        assert puts == [after] and await saved(jp_fetch) == after  # both in one write
+        assert [line.split(":")[0] for line in out.splitlines()] == printed
+        assert out.count(" saved; open JupyterLab tabs take it after a reload of the page\n") == len(printed)
+
+
 # ---- ACC-CLI-78-RESET ----
 
 
@@ -355,7 +434,7 @@ async def test_a_start_that_stops_before_it_listens_says_why_acc_cli_79_start(la
 
     code, out, err = await started
 
-    assert code == 1 and "dictation did not start: Unsupported language 'de'; dictation takes en" in err
+    assert code == 1 and "dictation did not start: Unsupported language 'de'; Underdog Bark" in err
     ws.close()
 
 

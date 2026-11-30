@@ -21,6 +21,11 @@ export interface IModel {
   initialised: boolean;
   /** Every file of the model is on the server's disk. */
   downloaded: boolean;
+  /**
+   * The values the language setting takes with the model. A switch to a model that does not
+   * take the saved language takes the first one.
+   */
+  languages: string[];
 }
 
 /** A frame the server sends during an init. */
@@ -97,7 +102,6 @@ function licenceBody(model: IModel): Widget {
  */
 export async function initialise(
   model: IModel,
-  language: string,
   connect: () => WebSocket,
   statusBar?: IStatusBar | null,
   start = true
@@ -216,7 +220,7 @@ export async function initialise(
 
   const socket = connect();
   socket.onopen = () =>
-    socket.send(JSON.stringify({ type: 'init', model: model.id, language }));
+    socket.send(JSON.stringify({ type: 'init', model: model.id }));
   socket.onmessage = event => {
     const frame: IInitFrame = JSON.parse(event.data);
     if (frame.type === 'progress') {

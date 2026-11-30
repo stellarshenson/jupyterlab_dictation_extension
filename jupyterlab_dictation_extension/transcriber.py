@@ -37,7 +37,7 @@ STEP = 2  # chunks (200 ms) of new audio between two decodes of the running audi
 # Chunks of speech (1.2 s) after a word's start from which the decode of the running audio no longer changes the
 # word, the marks before it or its capital; a pause does not count, since only the words after it decide them
 SETTLE = 12
-LATEST = 22  # chunks (2.2 s) after a word's start by which it is final anyway
+LATEST = 22  # chunks (2.2 s) after a word's start by which it is final or held anyway
 # Chunks (1.8 s) with no new token after which the streaming model's trailing group of tokens counts as whole,
 # so settled() may cut after it and a word before a pause that begins no spoken phrase is final: the model emits
 # a token about 1 s after its start, so LATEST's 2.2 s would put the word past 3 s from the token's start.
@@ -47,13 +47,17 @@ HOLD = 18
 # Chunks (0.6 s) after a word's start from which the draft shows it; before, the audio ends inside the word and the
 # model hears a part of it ("apost") or another word
 HEARD = 6
-QUIET = 25  # chunks (2.5 s) a pause keeps; longer than LATEST, so every word before a pause is final in it
+QUIET = 25  # chunks (2.5 s) a pause keeps; longer than LATEST, so every word before a pause is final or held in it
 # Chunks (0.2 s) of audio the model hears before the first word of a dictation: with 0.8 s and more of quiet audio
 # before the speech Bark writes the first words in lower case. Bark puts a word's start about 0.4 s before its sound
 LEAD = 2
 CONTEXT = 96000  # samples (6 s) of final speech the model hears before the speech not yet final
 # Samples (12 s) one decode hears at most: CONTEXT, SETTLE, QUIET and LATEST add to 11.9 s, so the cut that keeps a
-# decode short never moves its start while a word after a pause waits for its mark; only noise without words is cut
+# decode short normally does not move its start while a plain word after a pause waits for its mark. Noise without
+# words can last longer, and marks and a held word can wait longer than LATEST.
+# shortcut: after about 12 s of kept audio with no new final word, the cut can reach the last final word and the text
+# that waits, so a word can be written again and text can be lost or changed; worth removing if measured dictation
+# shows this.
 LONGEST = 192000
 # onnxruntime's default, a thread per core, used 21-81 CPU s per 6 s clip here for no lower latency
 THREADS = 4
@@ -126,7 +130,7 @@ def spoken(text):
 
 
 def word_piece(text):
-    """Whether a piece is a word: it holds more than the marks and the spaces around them."""
+    """Whether a piece is a word: it holds more than the marks and the spaces around them; a dash counts as a word."""
     return bool(text.strip(MARKS).strip())
 
 
@@ -134,10 +138,10 @@ def pieces(tokens):
     """The words and marks of decoded tokens, each [text, sample it starts at]; a word's text starts with a space.
 
     Filler words go, each with a comma directly after it. A whole-word, case-insensitive spoken mark
-    (PUNCTUATION) becomes the mark it names: an opening mark joins the word after it, a closing mark the
-    word before it, a dash keeps one space on each side and a newline ends the line, so the word after
-    it starts at column 0. A mark the model wrote next to the same mark of a spoken word collapses
-    with it.
+    (PUNCTUATION) becomes the mark it names, a piece of its own at its own place. A word directly after
+    an opening mark loses its leading space, a closing mark has none, a dash keeps one space on each
+    side and a newline ends the line, so the word after it starts at column 0. A mark the model wrote
+    next to the same mark of a spoken word collapses with it.
     """
     found = []
     for token, at in tokens:
@@ -180,7 +184,7 @@ def pieces(tokens):
                 collapsed[-1] = piece
             continue
         collapsed.append(piece)
-    # The marks join the words: an opening mark the word after it, a newline the word before it
+    # Each mark stays a piece of its own; the word directly after an opening mark or a newline loses its leading space
     result = []
     n = 0
     while n < len(collapsed):
@@ -191,11 +195,10 @@ def pieces(tokens):
         elif phrase[0] in OPENING:
             lead = "" if not result or result[-1][0].endswith("\n") else " "
             if following is not None and following[2] is None and following[0].strip(MARKS):
-                result.append([f"{lead}{text}{following[0].lstrip(' ')}", at])
-                n += 2
-                continue
-            # No word yet to open: the mark waits for it, with the space it gives the word
-            result.append([" " + text, at])
+                result.append([lead + text, at])
+                following[0] = following[0].lstrip(" ")
+            else:  # No word yet to open: the mark waits for it, with a space before the mark
+                result.append([" " + text, at])
         elif text == "\n":
             result.append([text, at])
             if following is not None:
@@ -215,7 +218,7 @@ def settled(tokens, closed):
     trailing group is whole, so b may be len(tokens)) and the group before b is the last piece of
     pieces(tokens[:b]) as a word that begins no spoken phrase. Then no decision of pieces() before b
     reads a token after b: the group is no filler, mark, opening mark or new line, a spoken phrase has
-    at most two words, and an opening mark glued before the word has its word. The only decision after
+    at most two words, and an opening mark directly before the word has its word. The only decision after
     b that reads the word before it is the leading space of an opening mark, which every frame strips.
     0 when there is no such b.
     """
@@ -367,7 +370,8 @@ class Model:
     async def transcribe(self, pcm, language):
         """Decode s16le PCM whole; return its tokens, each with the sample it starts at.
 
-        Every listed model transcribes English only, so language "en" selects nothing in them.
+        language is the spoken language, or None for the model to detect it; every listed model transcribes
+        English only, so it selects nothing in them.
         """
         audio = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
         return await self._run(self._decode, audio)
@@ -643,21 +647,23 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
     Every STEP chunks the model decodes the running audio whole: the speech not written yet after CONTEXT samples of
     the speech written before it, so the speech on both sides of every word decides its marks and capitals. A word
     is final, with the marks before it, once SETTLE chunks of speech or LATEST chunks of audio have followed its
-    start; the marks after the last final word wait for the next, and a word that begins a two-word spoken mark
-    waits for the word after it. Final text is never taken back; what is left is final when the stream ends.
+    start. Until the stream ends, final text ends at a word, and the marks after it wait for the next word. The last
+    word heard is held when it begins a two-word spoken mark: it waits for the word after it, and the marks before it
+    wait with it. A decode that hears no word and no mark of its phrase near its place changes none of them.
+    Final text is never taken back; what is left is final when the stream ends.
     After each decode the draft holds the words not final yet whose start HEARD chunks
     of audio have followed, in place of the draft before it; it is empty when there is none. A word the draft shows
     that no chunk over the gate follows makes its first chunk speech, so the pause that is cut to QUIET chunks begins
-    after it and the word is final before the cut reaches it. Until a word is final, each decode leaves LEAD chunks
-    of audio before the first word it hears or before the first chunk over the gate, the earlier of the two: after a
-    longer quiet lead the model writes the first words of a dictation in lower case.
+    after it and the word is final or held before the cut reaches it. Until a word is final, each decode leaves LEAD
+    chunks of audio before the first word it hears or before the first chunk over the gate, the earlier of the two:
+    after a longer quiet lead the model writes the first words of a dictation in lower case.
     """
     if model.streaming:
         return await listen_stream(stream, model, send, draft, level)
     audio = bytearray()  # the running audio
     loud = []  # whether each of its chunks is speech
-    last = None  # the last final word, [text, sample in audio]
-    held = None  # a final word held back: the word after it may make it the first of a spoken mark
+    last = None  # the word the final text ends at, [text, sample in audio]
+    held = []  # the marks after that word and the held word, which the next word may make the first of a spoken mark
     new = 0  # chunks since the last decode
     rest = b""
 
@@ -670,8 +676,8 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
         cut = max(last[1] - CONTEXT if last else 0, len(audio) // 2 - LONGEST) // (CHUNK // 2)
         if cut > 0:
             del audio[: cut * CHUNK], loud[:cut]
-            if last:
-                last[1] -= cut * (CHUNK // 2)
+            for piece in [last, *held] if last else held:
+                piece[1] -= cut * (CHUNK // 2)
         found = pieces(await model.transcribe(bytes(audio), language))
         if last:  # go on after the last final word: the word nearest to where it was, the same word first
             near = [i for i, (text, at) in enumerate(found) if word_piece(text) and abs(at - last[1]) <= NEAR]
@@ -683,16 +689,14 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
         elif found:  # no word is final yet: the quiet audio before the first word heard goes, but for LEAD chunks
             lead = max(0, min(found[0][1] // (CHUNK // 2), loud.index(True)) - LEAD)
             del audio[: lead * CHUNK], loud[:lead]
-            for piece in found:
+            for piece in found + held:
                 piece[1] -= lead * (CHUNK // 2)
-        if held is not None:  # the word comes back in the phrase, or the decode lost it and it goes as itself
-            if any(abs(at - held[1]) <= NEAR for _, at in found):
-                held = None
-            else:
-                send(held[0].strip(" "))
-                last = held
-                held = None
-                found = [piece for piece in found if piece[1] > last[1]]
+        if held:  # a word or a mark of its phrase near its place counts as the held word; without one, held stays
+            word, place = held[-1]
+            marks = [mark for phrase, mark in PUNCTUATION.items() if phrase[0] == spoken(word)]
+            if not any(abs(at - place) <= NEAR and (word_piece(text) or text.strip(" ") in marks) for text, at in found):
+                found = held + [piece for piece in found if piece[1] > place + NEAR]
+            held = []
         settled = shown = len(found) if final else 0  # the pieces that are final, and those the draft ends with
         if not final:  # both end at a word: the marks after it wait for the next word
             for i, (text, at) in enumerate(found):
@@ -703,11 +707,11 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
                         loud[first] = True
                     if sum(loud[first:]) >= SETTLE or len(loud) - first >= LATEST:
                         settled = i + 1
-            # A word at the end of the final text may begin a spoken mark; it waits for the word after it
-            latest = max((i for i, (text, _) in enumerate(found) if word_piece(text)), default=-1)
-            if settled and settled == latest + 1 and spoken(found[settled - 1][0]) in PREFIXES:
-                settled -= 1
-                held = found[settled]
+            # The last word may begin a spoken mark: it is held, and the marks before it with it
+            ends = [0, *(i + 1 for i, (text, _) in enumerate(found) if word_piece(text))]
+            if settled and settled == ends[-1] and spoken(found[settled - 1][0]) in PREFIXES:
+                settled = ends[-2]
+                held = found[settled : ends[-1]]
         if settled:
             send("".join(text for text, _ in found[:settled]).strip(" "))
             last = found[settled - 1]

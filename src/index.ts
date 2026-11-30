@@ -26,13 +26,15 @@ import { IStatusBar } from '@jupyterlab/statusbar';
 
 import { ITerminalTracker } from '@jupyterlab/terminal';
 
-import { LabIcon } from '@jupyterlab/ui-components';
+import { IFormRendererRegistry, LabIcon } from '@jupyterlab/ui-components';
 
 import { CommandRegistry } from '@lumino/commands';
 
 import { TranscriptionCard } from './card';
 
 import { clearDraft, draftInEditor, draftLabel } from './draft';
+
+import { languageField } from './field';
 
 import { IModel, initialise } from './init';
 
@@ -109,7 +111,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     IEditorTracker,
     ITerminalTracker,
     IStatusBar,
-    IToolbarWidgetRegistry
+    IToolbarWidgetRegistry,
+    IFormRendererRegistry
   ],
   activate: (
     app: JupyterFrontEnd,
@@ -118,7 +121,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     editors: IEditorTracker | null,
     terminals: ITerminalTracker | null,
     statusBar: IStatusBar | null,
-    toolbarRegistry: IToolbarWidgetRegistry | null
+    toolbarRegistry: IToolbarWidgetRegistry | null,
+    formRenderers: IFormRendererRegistry | null
   ) => {
     console.log(
       'JupyterLab extension @stellarshenson/jupyterlab-dictation-extension is activated!'
@@ -128,9 +132,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let statusButton = true;
     // The server part answered the model list at activation (ACC-STATUS-87, ACC-STATUS-88).
     let served = false;
-    // The model and language of the settings, sent with every start and init.
+    // The model and language of the settings, sent with every start.
     let model = '';
     let language = '';
+    // The model list of the check at activation, empty without one.
+    let listed: IModel[] = [];
+    // The languages of the model `id`; undefined when the list lacks it.
+    const languages = (id: unknown) =>
+      listed.find(entry => entry.id === id)?.languages;
+    formRenderers?.addRenderer(
+      `${plugin.id}.language`,
+      languageField(languages)
+    );
     // The initialisation dialog is open, or hidden to the status bar; the toggle command does
     // nothing meanwhile, and a second start opens no second dialog.
     let initialising = false;
@@ -403,7 +416,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
       initialising = true;
       try {
-        return await initialise(entry, language, connect, statusBar, begin);
+        return await initialise(entry, connect, statusBar, begin);
       } finally {
         initialising = false;
       }
@@ -584,13 +597,25 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     const settings = settingRegistry.load(plugin.id);
 
+    // A language the chosen model does not have becomes the first one it has
+    // (ACC-MODEL-91-LANGSWITCH). A start sends it at once, also before it is saved.
+    const fit = (loaded: ISettingRegistry.ISettings) => {
+      const offered = languages(model);
+      if (offered && !offered.includes(language)) {
+        language = offered[0];
+        loaded
+          .set('language', language)
+          .catch((reason: Error) => Notification.error(reason.message));
+      }
+    };
+
     // The check at activation: the card and the status section button are added only once the
     // server part answers the model list. Without it - a 404 from this route when the lab
     // started before this package was installed, or no answer at all - neither is added and
     // the key starts nothing (ACC-STATUS-87, ACC-STATUS-88). Any other answer, a 500 or a 403
     // too, adds both, and the card then shows why its list failed.
     ServerConnection.makeRequest(modelsUrl, {}, server).then(
-      response => {
+      async response => {
         if (response.status === 404) {
           return;
         }
@@ -611,6 +636,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
               changed: app.commands.commandChanged
             })
         );
+        if (response.ok) {
+          listed = await response.json();
+          settings.then(fit, () => undefined);
+        }
       },
       () => undefined
     );
@@ -622,6 +651,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
           model = loaded.composite.model as string;
           language = loaded.composite.language as string;
           update();
+          fit(loaded);
         };
         read();
         loaded.changed.connect(read);
