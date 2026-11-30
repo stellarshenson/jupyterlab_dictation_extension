@@ -163,6 +163,7 @@
 
   /* The list is capped at six 24px rows */
   --listbox-max-height: 6;
+
   min-width: 0;
   border-color: var(--jp-border-color2);
   background: color-mix(in srgb, var(--jp-layout-color1) 96%, black);

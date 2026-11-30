@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 
@@ -30,6 +31,8 @@ def cache(tmp_path, monkeypatch):
 @pytest.fixture
 def bark_cache(request, monkeypatch):
     """Keep the real models in the pytest cache, so the 243 MB download happens on the first run only."""
+    if os.environ.get("CI"):
+        pytest.skip("CI downloads no model weights; the real-model tests run locally")
     cache = request.config.cache.mkdir("models")
     monkeypatch.setattr(transcriber, "CACHE", cache)
     return cache
@@ -41,6 +44,8 @@ def nemotron_cache(request, monkeypatch):
 
     The scout's copy under tmp/ seeds the cache when the cache is new, so the first run needs no network.
     """
+    if os.environ.get("CI"):
+        pytest.skip("CI downloads no model weights; the real-model tests run locally")
     cache = request.config.cache.mkdir("models")
     monkeypatch.setattr(transcriber, "CACHE", cache)
     entry = next(entry for entry in MODELS if entry.get("kind") == "streaming")
