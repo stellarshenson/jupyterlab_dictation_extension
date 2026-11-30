@@ -72,7 +72,7 @@ To install the extension, execute:
 pip install jupyterlab_dictation_extension
 ```
 
-Restart JupyterLab after installing into a running lab. Until the lab server has loaded the dictation server part, the status section button and the Transcription card are absent and Ctrl+Shift+Space starts nothing.
+After installing into a running lab, restart JupyterLab, then reload its browser page. On a page loaded before the restart, the status section button and the Transcription card are absent and Ctrl+Shift+Space starts nothing.
 
 ## Uninstall
 
