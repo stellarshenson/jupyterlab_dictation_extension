@@ -14,7 +14,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 - **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and the mark after the last word comes with the next words or at stop
 - **Grey draft** - words the model has heard but not yet made final show in grey about 1 s after they are spoken: after the caret in a notebook cell or file editor, and in a label at a terminal or a text field; the final text, with its punctuation, replaces them, and a draft is never written into the document, the shell or the field
-- **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows at all times with a three-bar waveform; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
+- **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows with a three-bar waveform whether or not dictation runs, once the dictation server part answers and while its option below is on; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
 - **Transcription card** - the gear at the end of the audio status section opens the audio settings panel, where dictation adds a Transcription card after the audio card: the model list with each model's name, licence and download size, and the language; a choice is saved to the dictation settings below, and the next start of dictation uses it
 - **Download and Reset** - the card says for each model whether its files are on the server's disk; Download opens the initialisation dialog for a model that is not, without changing the chosen model, and Reset deletes the downloaded files and the self-test result of one that is, except the model dictation is running with
 - **Toggle key binding** - press Ctrl+Shift+Space once to start dictation, press it again to stop
@@ -71,6 +71,8 @@ To install the extension, execute:
 ```bash
 pip install jupyterlab_dictation_extension
 ```
+
+Restart JupyterLab after installing into a running lab. Until the lab server has loaded the dictation server part, the status section button and the Transcription card are absent and Ctrl+Shift+Space starts nothing.
 
 ## Uninstall
 
