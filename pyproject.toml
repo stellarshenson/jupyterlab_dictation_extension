@@ -26,7 +26,8 @@ dependencies = [
     "jupyterlab_audio_extension>=1.0.53,<2",
     "onnxruntime>=1.32,<2",
     "brotli>=1.2,<2",
-    "numpy>=2.5,<3"
+    "numpy>=2.5,<3",
+    "av>=19,<20"
 ]
 dynamic = ["version", "description", "authors", "urls", "keywords"]
 

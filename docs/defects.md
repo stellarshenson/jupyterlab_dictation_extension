@@ -219,6 +219,12 @@ The text dictation writes at the caret
   - log: 2026-12-01T12:04:23Z @kj added
   - log: 2026-12-01T12:04:48Z @kj owner: Nemotron does the spoken and inferred combination properly; the doubling is with Bark
   - log: 2026-12-01T14:13:01Z @kj closed
+- [ ] `DEF-TEXT-19-ENDQMARK` **A question that ends the dictation gets a full stop** - MAJOR; with Nemotron, a question that ends the recording is written with a full stop; the model's inference appears mid-sentence but never for the last word, so the extension's end mark is always '.'
+  - overrides: ACC-TEXT-99-ENDMARK
+  - repro: live dictation with Nemotron on 0.8.64: end the recording on a question; the text ends with '.'; a question mid-dictation gets the model's mark
+  - lock: 2026-12-02T21:16:19Z @kj
+  - log: 2026-12-01T21:16:18Z @kj added
+  - log: 2026-12-01T21:19:19Z @kj owner clip /home/lab/workspace/sound.wav (8.02 s, 48 kHz stereo): Bark writes 'Do you see that this is working?'; Nemotron writes '... working.' - the model's internal '.' after 'sentence' is right, the end mark is the full stop. Bark's terminal mark for the same speech is '?'
 
 ## Speech model `MODEL`
 
@@ -246,4 +252,15 @@ The speech models and their settings
   - log: 2026-12-01T13:23:19Z @kj owner: the bug is the last word at the finish standing without punctuation; fix in the extension - write the end mark when the model gives none; criterion ACC-TEXT-99-ENDMARK filed
   - log: 2026-12-01T13:23:33Z @kj owner suggests an empty or end token may need to be fed at the finish to make the model emit the trailing mark; test it before falling back to a written full stop
   - log: 2026-12-01T14:13:01Z @kj closed; reason: the model emits no trailing mark; the extension writes the end mark instead
+
+## Dependencies `DEPS`
+
+Packaging and runtime dependency declarations
+
+- log: 2026-12-01T21:24:07Z @kj category created
+
+- [ ] `DEF-DEPS-20-AV` **The wheel imports PyAV but never declares it** - MAJOR; cli.py imports av at module top; the published 0.8.64 wheel's METADATA has no PyAV requirement, so every jupyterlab-dictation command fails on a clean install, and the CI Build job fails collecting test_cli.py
+  - repro: fresh environment: pip install jupyterlab_dictation_extension==0.8.64; jupyterlab-dictation --help -> ModuleNotFoundError: No module named 'av'
+  - lock: 2026-12-02T21:24:07Z @kj
+  - log: 2026-12-01T21:24:07Z @kj added
 

@@ -167,7 +167,7 @@ jobs:
       - uses: jupyterlab/maintainer-tools/.github/actions/check-links@v1
         with:
           # GitHub answers automated requests for its source-file pages with 503
-          ignore_links: "https://www.npmjs.com/package/.* https://pepy.tech/.* https://static.pepy.tech/.* https://github.com/.*/blob/.*"
+          ignore_links: "https://www.npmjs.com/package/.* https://pepy.tech/.* https://static.pepy.tech/.* https://github.com/.*/blob/.* https://raw.githubusercontent.com/.*"
           # pytest imports the package __init__.py to collect a file inside the package, and this job
           # has no jupyter_server: every link there fails on import, not on the link
           ignore_glob: "jupyterlab_dictation_extension/**/*.md"
