@@ -18,6 +18,7 @@ from .test_model import INIT, frames
 
 ROUTE = ("jupyterlab-dictation-extension", "stream")
 START = json.dumps({"type": "start", "model": "bark-3.0-clean", "language": "en"})
+SCHEMA = Path(__file__).parents[2] / "schema" / "plugin.json"
 
 # Stands in for parec: 1 s of loud s16le PCM, then it creates the file it is given and waits to be stopped.
 SPEAKER = "import sys, time; sys.stdout.buffer.write(b'\\x00\\x40' * 16000); sys.stdout.flush(); open(sys.argv[1], 'w'); time.sleep(60)"
@@ -87,7 +88,7 @@ async def test_start_stop_sends_status_then_text_acc_model_27_transcribe_acc_ini
     assert await frame(ws) == {"type": "status", "state": "listening"}
     await stop_after_speech(ws, tmp_path)
     # The remaining speech, 1 s of 16 kHz PCM, comes before stopped; its text takes the draft away.
-    assert await written(ws) == {"type": "text", "text": "16000 samples"}
+    assert await written(ws) == {"type": "text", "text": "16000 samples."}
     assert await frame(ws) == {"type": "draft", "text": ""}
     assert await frame(ws) == {"type": "status", "state": "stopped"}
     assert len(parecs) == 1 and parecs[0].returncode is not None
@@ -99,7 +100,7 @@ async def test_start_stop_sends_status_then_text_acc_model_27_transcribe_acc_ini
 
 
 async def test_draft_reaches_the_socket_between_text_frames_acc_text_70_draft(jp_ws_fetch, parecs, monkeypatch):
-    async def listen(stream, model, text, draft, language, level):
+    async def listen(stream, model, text, draft, language, level, punctuation):
         draft("hello wor")
         text("Hello,")
         draft("world")
@@ -202,7 +203,7 @@ async def test_start_uses_the_chosen_model_and_language_acc_model_52_choice_acc_
     assert await frame(ws) == {"type": "status", "state": "loading"}
     assert await frame(ws) == {"type": "status", "state": "listening"}
     await stop_after_speech(ws, tmp_path)
-    assert await written(ws) == {"type": "text", "text": "16000 samples"}
+    assert await written(ws) == {"type": "text", "text": "16000 samples."}
     assert await written(ws) == {"type": "status", "state": "stopped"}
     # The named model loaded, and the language reached each transcription of the running audio.
     assert heard[0] == ("other-model", "load") and set(heard[1:]) == {("other-model", "en")}
@@ -456,3 +457,33 @@ async def test_reset_requires_authentication_acc_status_72_reset(jp_fetch):
 
     assert refused.value.code == 403
     assert all(file.exists() for file in files(MODELS[0]))
+
+
+def test_punctuation_setting_is_on_by_default():
+    punctuation = json.loads(SCHEMA.read_text())["properties"]["punctuation"]
+
+    assert punctuation["type"] == "boolean"
+    assert punctuation["default"] is True
+
+
+async def test_punctuation_off_drops_the_inferred_marks(jp_ws_fetch, parecs, monkeypatch, tmp_path):
+    async def transcribe(self, pcm, language):
+        # Hello and world, the model's own '?' after hello, and the word "comma" - a spoken mark.
+        return [("▁hello", 0), ("?", 0), ("▁world", 0), ("▁comma", 0)]
+
+    monkeypatch.setattr(Model, "transcribe", transcribe)
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(
+        json.dumps({"type": "start", "model": "bark-3.0-clean", "language": "en", "punctuation": False})
+    )
+
+    assert await frame(ws) == {"type": "status", "state": "loading"}
+    assert await frame(ws) == {"type": "status", "state": "listening"}
+    await stop_after_speech(ws, tmp_path)
+    # The model's '?' goes; the spoken comma stays. The text comes as soon as the spoken mark is heard,
+    # so more level and draft frames follow it before the stop.
+    assert await written(ws) == {"type": "text", "text": "hello world,"}
+    while (received := await frame(ws))["type"] != "status":
+        pass
+    assert received == {"type": "status", "state": "stopped"}
+    ws.close()

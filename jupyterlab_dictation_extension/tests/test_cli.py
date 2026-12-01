@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from jupyterlab_dictation_extension import cli, routes
+from jupyterlab_dictation_extension import cli, routes, transcriber
 from jupyterlab_dictation_extension.models import MODELS
-from jupyterlab_dictation_extension.transcriber import REFERENCE, Model, folder
+from jupyterlab_dictation_extension.transcriber import REFERENCE, SAMPLE, Model, folder, words
 
 from .test_routes import (  # noqa: F401 - heard, parecs and standins are fixtures
     ROUTE,
@@ -209,7 +209,7 @@ async def test_init_without_the_licence_flag_downloads_nothing_acc_cli_76_init(l
 
     assert code == 1
     assert "Underdog Bark 3.0 Clean (ONNX)" in out and "Conway Research" in out and "CC BY 4.0" in out
-    assert "nothing downloaded" in err and "init --accept-licence" in err
+    assert "nothing downloaded" in err and "init --model bark-3.0-clean --accept-licence" in err
     assert downloads == [] and not folder(MODELS[0]).exists()
     assert (await listed(jp_fetch))["bark-3.0-clean"] == (False, False)
 
@@ -255,11 +255,16 @@ async def test_a_failed_or_ended_init_exits_non_zero_acc_cli_76_init(lab, capsys
 # ---- ACC-CLI-77-CONFIG ----
 
 
-async def test_config_prints_the_three_settings_acc_cli_77_config(lab, capsys):
+async def test_config_prints_the_four_settings_acc_cli_77_config(lab, capsys):
     code, out, err = await run(capsys, "config")
 
     assert code == 0, err
-    assert out.splitlines() == ["statusButton: true", 'model: "bark-3.0-clean"', 'language: "en"']
+    assert out.splitlines() == [
+        "statusButton: true",
+        'model: "bark-3.0-clean"',
+        'language: "en"',
+        "punctuation: true",
+    ]
 
 
 async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_acc_cli_77_config(
@@ -451,7 +456,7 @@ async def test_stop_waits_until_the_remaining_text_is_sent_acc_cli_80_stop(
     told = await event(events)
     assert (told["schema_id"], told["action"]) == (routes.EVENT, "stop")
     await stop_after_speech(ws, tmp_path)  # the tab that runs dictation stops it
-    assert await written(ws) == {"type": "text", "text": "16000 samples"}
+    assert await written(ws) == {"type": "text", "text": "16000 samples."}
     assert await written(ws) == {"type": "status", "state": "stopped"}
     code, out, err = await stopped
     assert code == 0, err
@@ -518,3 +523,147 @@ def test_the_skill_points_at_the_help_and_ships_in_the_wheel_acc_cli_81_skill():
     assert re.search(r"^name: jupyterlab-dictation-extension$", skill, re.MULTILINE)
     assert "`jupyterlab-dictation --help`" in skill and "`jupyterlab-dictation <command> --help`" in skill
     assert len(skill.splitlines()) < 30
+
+
+# ---- ACC-CLI-98-TRANSCRIBE ----
+
+
+def copied_clip(tmp_path):
+    """The shipped self-test clip in the test's own folder, where the default output file lands too."""
+    clip = tmp_path / "librispeech.wav"
+    shutil.copyfile(SAMPLE, clip)
+    return clip
+
+
+@pytest.fixture
+def transcribing(monkeypatch):
+    """The models count as installed; the decode is a stand-in that records (model id, language) and hears two words."""
+    calls = []
+
+    async def transcribe(self, pcm, language):
+        calls.append((self.entry["id"], language))
+        return [("▁Mister", 0), ("▁Quilter", 0)]
+
+    monkeypatch.setattr(transcriber, "downloaded", lambda entry: True)
+    monkeypatch.setattr(transcriber, "initialised", lambda entry: True)
+    monkeypatch.setattr(cli, "downloaded", lambda entry: True, raising=False)
+    monkeypatch.setattr(cli, "initialised", lambda entry: True, raising=False)
+    monkeypatch.setattr(Model, "_load", lambda self: ())
+    monkeypatch.setattr(Model, "transcribe", transcribe)
+    return calls
+
+
+async def test_transcribes_a_file_to_a_text_file(bark_cache, tmp_path, capsys):
+    clip = copied_clip(tmp_path)
+
+    code, out, err = await run(capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 0, err
+    output = tmp_path / "librispeech.txt"
+    assert words(output.read_text()) == words(REFERENCE)
+    assert out.strip() == str(output)
+
+
+async def test_a_missing_input_file_is_refused_acc_cli_98_transcribe(tmp_path, capsys, transcribing):
+    missing = tmp_path / "gone.mp3"
+
+    code, out, err = await run(capsys, "transcribe", str(missing), "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 1
+    assert str(missing) in err
+    assert not (tmp_path / "gone.txt").exists()
+
+
+async def test_an_unknown_model_is_refused_with_the_models_listed_acc_cli_98_transcribe(
+    tmp_path, capsys, transcribing
+):
+    clip = copied_clip(tmp_path)
+
+    code, out, err = await run(capsys, "transcribe", str(clip), "--model", "whisper", "--language", "en")
+
+    assert code == 1
+    assert "whisper" in err
+    assert "bark-3.0-clean" in err and "nemotron-streaming-en-0.6b" in err
+    assert not (tmp_path / "librispeech.txt").exists()
+
+
+async def test_an_existing_output_file_needs_force_acc_cli_98_transcribe(tmp_path, capsys, transcribing):
+    clip = copied_clip(tmp_path)
+    output = tmp_path / "librispeech.txt"
+    output.write_text("kept\n")
+
+    code, out, err = await run(capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 1
+    assert str(output) in err and "--force" in err
+    assert output.read_text() == "kept\n"
+
+    code, out, err = await run(
+        capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en", "--force"
+    )
+
+    assert code == 0, err
+    assert words(output.read_text())[:2] == ["mister", "quilter"] and out.strip() == str(output)
+
+
+async def test_a_model_that_is_not_installed_names_init_acc_cli_98_transcribe(tmp_path, capsys, monkeypatch):
+    clip = copied_clip(tmp_path)
+    decodes = []
+    monkeypatch.setattr(Model, "transcribe", lambda self, pcm, language: decodes.append(language))
+
+    for downloaded, initialised in [(False, False), (True, False)]:
+        monkeypatch.setattr(transcriber, "downloaded", lambda entry, value=downloaded: value)
+        monkeypatch.setattr(transcriber, "initialised", lambda entry, value=initialised: value)
+        monkeypatch.setattr(cli, "downloaded", lambda entry, value=downloaded: value, raising=False)
+        monkeypatch.setattr(cli, "initialised", lambda entry, value=initialised: value, raising=False)
+
+        code, out, err = await run(
+            capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en"
+        )
+
+        assert code == 1, (downloaded, initialised)
+        assert "bark-3.0-clean" in err and "init --model bark-3.0-clean --accept-licence" in err
+        assert not (tmp_path / "librispeech.txt").exists() and decodes == []
+
+
+async def test_with_no_lab_and_no_model_flag_the_installed_models_are_listed_acc_cli_98_transcribe(
+    servers, tmp_path, capsys, transcribing
+):
+    clip = copied_clip(tmp_path)
+    servers()
+
+    code, out, err = await run(capsys, "transcribe", str(clip))
+
+    assert code == 1
+    assert "--model" in err
+    assert "bark-3.0-clean" in err and "nemotron-streaming-en-0.6b" in err
+    assert not (tmp_path / "librispeech.txt").exists()
+
+
+async def test_the_output_path_is_printed_and_defaults_beside_the_input_acc_cli_98_transcribe(
+    tmp_path, capsys, transcribing
+):
+    clip = copied_clip(tmp_path)
+    default = tmp_path / "librispeech.txt"
+
+    code, out, err = await run(capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 0, err
+    assert out.strip() == str(default) and words(default.read_text())[:2] == ["mister", "quilter"]
+
+    chosen = tmp_path / "chosen.txt"
+    code, out, err = await run(
+        capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en", "--output", str(chosen)
+    )
+
+    assert code == 0, err
+    assert out.strip() == str(chosen) and words(chosen.read_text())[:2] == ["mister", "quilter"]
+
+
+async def test_the_language_reaches_the_model_acc_cli_98_transcribe(tmp_path, capsys, transcribing):
+    clip = copied_clip(tmp_path)
+
+    code, out, err = await run(capsys, "transcribe", str(clip), "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 0, err
+    assert transcribing and {language for _, language in transcribing} == {"en"}

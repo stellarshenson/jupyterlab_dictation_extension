@@ -141,8 +141,13 @@ def pieces(tokens):
     (PUNCTUATION) becomes the mark it names, a piece of its own at its own place. A word directly after
     an opening mark loses its leading space, a closing mark has none, a dash keeps one space on each
     side and a newline ends the line, so the word after it starts at column 0. A mark the model wrote
-    next to the same mark of a spoken word collapses with it.
+    next to a spoken mark at the same boundary goes, whatever its kind.
     """
+    return [piece[:2] for piece in _pieces(tokens)]
+
+
+def _pieces(tokens):
+    """pieces() with each piece's spoken phrase and its last word's sample: [text, sample, phrase, last_at], None for a word or a mark the model wrote."""
     found = []
     for token, at in tokens:
         text = token.replace("▁", " ")
@@ -171,44 +176,77 @@ def pieces(tokens):
             None,
         )
         if phrase is None:
-            marked.append([speech[i][0], speech[i][1], None])
+            marked.append([speech[i][0], speech[i][1], None, speech[i][1]])
             i += 1
         else:
-            marked.append([PUNCTUATION[phrase], speech[i][1], phrase])
+            marked.append([PUNCTUATION[phrase], speech[i][1], phrase, speech[i + len(phrase) - 1][1]])
             i += len(phrase)
-    # The same mark from the model next to a spoken word's mark collapses with it; the spoken one stays
+    # A model-written mark beside a spoken mark at the same boundary goes, whatever its kind; the spoken one stays
     collapsed = []
     for piece in marked:
-        if collapsed and collapsed[-1][0] == piece[0] and (collapsed[-1][2] is None) != (piece[2] is None):
-            if piece[2] is not None:
-                collapsed[-1] = piece
+        model_mark = piece[2] is None and not word_piece(piece[0])
+        if model_mark and collapsed and collapsed[-1][2] is not None:
             continue
+        if piece[2] is not None:
+            while collapsed and collapsed[-1][2] is None and not word_piece(collapsed[-1][0]):
+                collapsed.pop()  # the model's marks before the spoken one go with it
         collapsed.append(piece)
     # Each mark stays a piece of its own; the word directly after an opening mark or a newline loses its leading space
     result = []
     n = 0
     while n < len(collapsed):
-        text, at, phrase = collapsed[n]
+        text, at, phrase, last_at = collapsed[n]
         following = collapsed[n + 1] if n + 1 < len(collapsed) else None
         if phrase is None:
-            result.append([text, at])
+            result.append([text, at, phrase, last_at])
         elif phrase[0] in OPENING:
             lead = "" if not result or result[-1][0].endswith("\n") else " "
             if following is not None and following[2] is None and following[0].strip(MARKS):
-                result.append([lead + text, at])
+                result.append([lead + text, at, phrase, last_at])
                 following[0] = following[0].lstrip(" ")
             else:  # No word yet to open: the mark waits for it, with a space before the mark
-                result.append([" " + text, at])
+                result.append([" " + text, at, phrase, last_at])
         elif text == "\n":
-            result.append([text, at])
+            result.append([text, at, phrase, last_at])
             if following is not None:
                 following[0] = following[0].lstrip(" ")
         elif text in DASHES:
-            result.append([f" {text}", at])
+            result.append([f" {text}", at, phrase, last_at])
         else:
-            result.append([text, at])
+            result.append([text, at, phrase, last_at])
         n += 1
     return result
+
+
+def final_mark(piece):
+    """Whether final text may end at a piece: a whole spoken mark that keeps the next word's space.
+
+    A closing quote is left out: the client writes the word after a quote with a space only after a word
+    character, and a quote at the end of final text can follow an opening mark such as an opening bracket.
+    """
+    return piece[2] is not None and piece[2][0] not in OPENING and piece[0].strip(" ") not in ("\n", '"')
+
+
+def end_mark(text, before=""):
+    """text with the full stop the final text ends with when it carries no terminal mark.
+
+    before is the end of the final text sent already, so a closing mark directly after it sees the
+    terminal mark before it. Empty text stays empty, and no full stop is added after a terminal mark,
+    after a closing bracket or quote that directly follows one, or after a new line.
+    """
+    end = before + text
+    if not end or end[-1] in ENDS or end[-1] == "\n" or (len(end) > 1 and end[-1] in ')]"' and end[-2] in ENDS):
+        return text
+    return text + "."
+
+
+def without_leading_marks(tokens):
+    """tokens without the model-written marks at the front, which collapse with a spoken mark before them."""
+    while True:
+        found = _pieces(tokens)
+        if not found or found[0][2] is not None or word_piece(found[0][0]):
+            return tokens
+        tokens = tokens[1:]
 
 
 def settled(tokens, closed):
@@ -230,8 +268,10 @@ def settled(tokens, closed):
     ]
     bounds += [len(tokens)] if closed else []
     for start, b in reversed(list(zip(bounds, bounds[1:]))):
+        done = _pieces(tokens[:b])
+        if done and final_mark(done[-1]):
+            return b
         word = "".join(token for token, _ in tokens[start:b]).replace("▁", " ").strip()
-        done = pieces(tokens[:b])
         if done and done[-1][0].lstrip(" " + MARKS) == word and spoken(word) not in PREFIXES:
             return b
     return 0
@@ -595,7 +635,7 @@ def model_for(entry):
     return NemotronModel(entry) if entry.get("kind", "single") == "streaming" else Model(entry)
 
 
-async def listen_stream(stream, model, send, draft, level):
+async def listen_stream(stream, model, send, draft, level, punctuation=True):
     """Dictate with a cache-aware streaming model: one stream state carries the whole dictation.
 
     Every chunk is fed, silence too: a breath inside a sentence continues the same stream, and the
@@ -604,30 +644,55 @@ async def listen_stream(stream, model, send, draft, level):
     the tokens are cut at settled(): the text of the tokens before the cut is final, the tokens
     after it stay, and their text is the draft, so a word shows as the draft on the feed of its
     token. In order, the frames hold the pieces of all tokens converted in one call. After HOLD
-    chunks with no new token the trailing group counts as whole, so the cut may follow it. The end
-    of the stream feeds NEMOTRON_TAIL seconds of zeros and sends the rest. One empty draft goes
-    first, so a draft a dictation before left is removed.
+    chunks with no new token the trailing group counts as whole, so the cut may follow it, and a
+    whole spoken mark at the end is final at once. The end of the stream feeds NEMOTRON_TAIL
+    seconds of zeros and sends the rest, with a full stop when the final text carries no terminal
+    mark. One empty draft goes first, so a draft a dictation before left is removed. With
+    punctuation off the marks the model wrote are not sent or drafted, and no automatic end mark is
+    written; the spoken ones and the words stay.
     """
     state = model.start()
     tokens = []  # the tokens after the last final text
     quiet = 0  # chunks fed since the last token; from HOLD chunks on the trailing group counts as whole
     draft("")
     rest = b""
+    sent = None  # the last final piece, while it is a spoken mark and no piece has followed it
+    tail = ""  # the last two characters of the final text sent, which the end mark reads
 
     async def decode(chunk=None):
-        nonlocal tokens, quiet
+        nonlocal tokens, quiet, sent, tail
         if chunk is None:
             found = await model._run(state.finish)
         else:
             found = await model._run(state.feed, chunk)
         quiet = 0 if chunk is None or found else quiet + 1
         tokens += found
+        if sent is not None:  # a model mark beside the spoken mark just sent goes, as it would in one conversion
+            tokens = without_leading_marks(tokens)
+            if _pieces(tokens):
+                sent = None
         cut = len(tokens) if chunk is None else settled(tokens, quiet >= HOLD)
-        text = "".join(piece for piece, _ in pieces(tokens[:cut])).strip(" ")
+        final = _pieces(tokens[:cut])
+        if not punctuation:  # the model's marks go; the spoken ones and the words stay
+            final = [piece for piece in final if piece[2] is not None or word_piece(piece[0])]
+        text = "".join(piece[0] for piece in final).strip(" ")
+        if chunk is None and punctuation:  # the final send ends the final text with a terminal mark
+            if text:
+                text = end_mark(text, tail)
+            elif end_mark("", tail):
+                text = "."
         if text:
             send(text)
+            tail = (tail + text)[-2:]
+        if cut:
+            sent = final[-1] if final and final[-1][2] is not None else None
         tokens = tokens[cut:]
-        draft("".join(piece for piece, _ in pieces(tokens)).strip())  # a new line alone is no draft to show
+        if sent is not None:  # a model mark left after the spoken mark just sent goes with it
+            tokens = without_leading_marks(tokens)
+        shown = _pieces(tokens)
+        if not punctuation:
+            shown = [piece for piece in shown if piece[2] is not None or word_piece(piece[0])]
+        draft("".join(piece[0] for piece in shown).strip())  # a new line alone is no draft to show
 
     while data := await stream.read(1 << 16):
         rest += data
@@ -639,7 +704,7 @@ async def listen_stream(stream, model, send, draft, level):
     await decode()
 
 
-async def listen(stream, model, send, draft, language, level=lambda rms: None):
+async def listen(stream, model, send, draft, language, level=lambda rms: None, punctuation=True):
     """Read PCM from stream until it ends; send(text) the final text and draft(text) the words heard after it.
 
     level(rms) gets the RMS level of each chunk as it is read.
@@ -647,28 +712,32 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
     Every STEP chunks the model decodes the running audio whole: the speech not written yet after CONTEXT samples of
     the speech written before it, so the speech on both sides of every word decides its marks and capitals. A word
     is final, with the marks before it, once SETTLE chunks of speech or LATEST chunks of audio have followed its
-    start. Until the stream ends, final text ends at a word, and the marks after it wait for the next word. The last
-    word heard is held when it begins a two-word spoken mark: it waits for the word after it, and the marks before it
-    wait with it. A decode that hears no word and no mark of its phrase near its place changes none of them.
-    Final text is never taken back; what is left is final when the stream ends.
+    start. Until the stream ends, final text ends at a word or at a whole spoken mark, and the marks after a word
+    wait for the next word. The last word heard is held when it begins a two-word spoken mark: it waits for the word
+    after it, and the marks before it wait with it. A decode that hears no word and no mark of its phrase near its
+    place changes none of them. Final text is never taken back; what is left is final when the stream ends.
     After each decode the draft holds the words not final yet whose start HEARD chunks
     of audio have followed, in place of the draft before it; it is empty when there is none. A word the draft shows
     that no chunk over the gate follows makes its first chunk speech, so the pause that is cut to QUIET chunks begins
     after it and the word is final or held before the cut reaches it. Until a word is final, each decode leaves LEAD
     chunks of audio before the first word it hears or before the first chunk over the gate, the earlier of the two:
-    after a longer quiet lead the model writes the first words of a dictation in lower case.
+    after a longer quiet lead the model writes the first words of a dictation in lower case. When the
+    stream ends the final text ends with a full stop unless it carries a terminal mark. With punctuation off
+    the marks the model wrote are not sent or drafted, and no automatic end mark is written; the spoken
+    ones and the words stay.
     """
     if model.streaming:
-        return await listen_stream(stream, model, send, draft, level)
+        return await listen_stream(stream, model, send, draft, level, punctuation)
     audio = bytearray()  # the running audio
     loud = []  # whether each of its chunks is speech
     last = None  # the word the final text ends at, [text, sample in audio]
     held = []  # the marks after that word and the held word, which the next word may make the first of a spoken mark
     new = 0  # chunks since the last decode
     rest = b""
+    tail = ""  # the last two characters of the final text sent, which the end mark reads
 
     async def decode(final):
-        nonlocal last, new, held
+        nonlocal last, new, held, tail
         new = 0
         if not any(loud):  # audio without speech, as before the first word: Bark hears "Okay" or "Yeah" in it
             return
@@ -678,28 +747,38 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
             del audio[: cut * CHUNK], loud[:cut]
             for piece in [last, *held] if last else held:
                 piece[1] -= cut * (CHUNK // 2)
-        found = pieces(await model.transcribe(bytes(audio), language))
-        if last:  # go on after the last final word: the word nearest to where it was, the same word first
-            near = [i for i, (text, at) in enumerate(found) if word_piece(text) and abs(at - last[1]) <= NEAR]
+        found = _pieces(await model.transcribe(bytes(audio), language))
+        if not punctuation:  # the model's marks go; the spoken ones and the words stay
+            found = [piece for piece in found if piece[2] is not None or word_piece(piece[0])]
+        if last:  # go on after the last final piece: the piece nearest to where it was, the same piece first
+            near = [
+                i
+                for i, (text, at, phrase, _) in enumerate(found)
+                if (word_piece(text) if last[2] is None else phrase is not None) and abs(at - last[1]) <= NEAR
+            ]
             if near:
                 start = min(near, key=lambda i: (found[i][0].lower() != last[0].lower(), abs(found[i][1] - last[1])))
                 found = found[start + 1 :]
-            else:  # the decode lost that word: what comes after where it was
+            else:  # the decode lost that piece: what comes after where it was
                 found = [piece for piece in found if piece[1] > last[1]]
+            # A model mark beside the spoken mark just sent goes, as it would in one conversion
+            if last[2] is not None:
+                while found and found[0][2] is None and not word_piece(found[0][0]):
+                    found = found[1:]
         elif found:  # no word is final yet: the quiet audio before the first word heard goes, but for LEAD chunks
             lead = max(0, min(found[0][1] // (CHUNK // 2), loud.index(True)) - LEAD)
             del audio[: lead * CHUNK], loud[:lead]
             for piece in found + held:
                 piece[1] -= lead * (CHUNK // 2)
         if held:  # a word or a mark of its phrase near its place counts as the held word; without one, held stays
-            word, place = held[-1]
+            word, place = held[-1][:2]
             marks = [mark for phrase, mark in PUNCTUATION.items() if phrase[0] == spoken(word)]
-            if not any(abs(at - place) <= NEAR and (word_piece(text) or text.strip(" ") in marks) for text, at in found):
+            if not any(abs(at - place) <= NEAR and (word_piece(text) or text.strip(" ") in marks) for text, at, _, _ in found):
                 found = held + [piece for piece in found if piece[1] > place + NEAR]
             held = []
         settled = shown = len(found) if final else 0  # the pieces that are final, and those the draft ends with
-        if not final:  # both end at a word: the marks after it wait for the next word
-            for i, (text, at) in enumerate(found):
+        if not final:  # both end at a word or a whole spoken mark: the marks after a word wait for the next word
+            for i, (text, at, phrase, _) in enumerate(found):
                 first = max(0, at) // (CHUNK // 2)  # the chunk the word starts in
                 if word_piece(text) and len(loud) - first >= HEARD:
                     shown = i + 1
@@ -708,14 +787,33 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None):
                     if sum(loud[first:]) >= SETTLE or len(loud) - first >= LATEST:
                         settled = i + 1
             # The last word may begin a spoken mark: it is held, and the marks before it with it
-            ends = [0, *(i + 1 for i, (text, _) in enumerate(found) if word_piece(text))]
+            ends = [0, *(i + 1 for i, (text, _, _, _) in enumerate(found) if word_piece(text))]
             if settled and settled == ends[-1] and spoken(found[settled - 1][0]) in PREFIXES:
                 settled = ends[-2]
                 held = found[settled : ends[-1]]
+            # A decode that hears a whole spoken mark sends it once the phrase's first word is stable, as every
+            # word is; the draft drops what became final
+            if not held:
+                end = 0
+                for i, piece in enumerate(found):
+                    if final_mark(piece):
+                        first = max(0, piece[3]) // (CHUNK // 2)  # the chunk the phrase's last word starts in
+                        if sum(loud[first:]) >= SETTLE or len(loud) - first >= LATEST:
+                            end = i + 1
+                if end > settled:
+                    settled = end
+                    shown = max(shown, end)
         if settled:
-            send("".join(text for text, _ in found[:settled]).strip(" "))
+            text = "".join(text for text, _, _, _ in found[:settled]).strip(" ")
+            if final and punctuation:  # the final decode ends the final text with a terminal mark
+                text = end_mark(text, tail)
+            send(text)
+            tail = (tail + text)[-2:]
             last = found[settled - 1]
-        draft("".join(text for text, _ in found[settled:shown]).strip(" "))
+        elif final and punctuation and end_mark("", tail):
+            send(".")
+            tail = (tail + ".")[-2:]
+        draft("".join(text for text, _, _, _ in found[settled:shown]).strip(" "))
 
     while data := await stream.read(1 << 16):  # what has arrived; it waits only while nothing has
         rest += data

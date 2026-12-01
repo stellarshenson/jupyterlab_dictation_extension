@@ -644,7 +644,7 @@ test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the ca
     .toEqual([
       START,
       { type: 'stop' },
-      { type: 'start', model: 'detect', language: 'auto' }
+      { type: 'start', model: 'detect', language: 'auto', punctuation: true }
     ]);
 });
 

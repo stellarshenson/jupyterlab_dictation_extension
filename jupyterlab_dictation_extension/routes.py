@@ -17,8 +17,9 @@ remaining text sent; 409 when none runs, which still reaches a tab whose start h
 server yet, 504 when it has not stopped within WAIT seconds.
 
 The websocket at stream takes four messages from the browser:
-- {"type": "start", "model": id, "language": code} starts dictation with a model of the list and
-  one of its languages, which include auto when the model detects the language
+- {"type": "start", "model": id, "language": code, "punctuation": bool} starts dictation with a model
+  of the list and one of its languages, which include auto when the model detects the language;
+  punctuation false drops the marks the model wrote, not the spoken ones, and is true when absent
 - {"type": "stop"} stops it
 - {"type": "init", "model": id} downloads, loads and self-tests the model;
   the browser sends it only after the user accepted the model's licence
@@ -228,7 +229,8 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
                 self._parec.terminate()
             self._status("listening")
             language = None if language == "auto" else language  # auto gives the model no language
-            await listen(self._parec.stdout, model, self._text, self._draft, language, self._level)
+            punctuation = message.get("punctuation", True)
+            await listen(self._parec.stdout, model, self._text, self._draft, language, self._level, punctuation)
             if await self._parec.wait() and not self._stopping:
                 error = (await self._parec.stderr.read()).decode().strip()
                 raise RuntimeError(error or f"parec ended with code {self._parec.returncode}")

@@ -102,4 +102,13 @@ describe('schema/plugin.json', () => {
       default: true
     });
   });
+
+  it('ACC-TEXT-96-PUNCTSET: the punctuation recognition setting is a boolean, on by default', () => {
+    expect(
+      (schema.properties as Record<string, any>).punctuation
+    ).toMatchObject({
+      type: 'boolean',
+      default: true
+    });
+  });
 });

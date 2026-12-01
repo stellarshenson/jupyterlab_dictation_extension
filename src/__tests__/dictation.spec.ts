@@ -50,7 +50,12 @@ jest.mock('../init', () => ({
   initialise: jest.fn()
 }));
 
-const START = { type: 'start', model: 'bark-3.0-clean', language: 'en' };
+const START = {
+  type: 'start',
+  model: 'bark-3.0-clean',
+  language: 'en',
+  punctuation: true
+};
 
 /** The server's model list (GET models), each entry with its initialisation and whether it is on disk. */
 let models: Array<{
@@ -143,6 +148,7 @@ async function activate(
     statusButton: true,
     model: 'bark-3.0-clean',
     language: 'en',
+    punctuation: true,
     ...saved
   };
   const settings = {
@@ -350,7 +356,39 @@ describe('dictation state', () => {
     await flush();
     FakeSocket.last!.open();
     expect(FakeSocket.last!.sent).toEqual([
-      { type: 'start', model: 'second', language: 'en' }
+      { type: 'start', model: 'second', language: 'en', punctuation: true }
+    ]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+  });
+
+  it('ACC-TEXT-96-PUNCTSET: a start carries the punctuation setting, on by default', async () => {
+    const { commands, settings } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([
+      {
+        type: 'start',
+        model: 'bark-3.0-clean',
+        language: 'en',
+        punctuation: true
+      }
+    ]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+
+    await settings.set('punctuation', false);
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([
+      {
+        type: 'start',
+        model: 'bark-3.0-clean',
+        language: 'en',
+        punctuation: false
+      }
     ]);
     await commands.execute(TOGGLE_COMMAND);
     FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
@@ -377,7 +415,7 @@ describe('dictation state', () => {
     await flush();
     FakeSocket.last!.open();
     expect(FakeSocket.last!.sent).toEqual([
-      { type: 'start', model: 'second', language: 'en' }
+      { type: 'start', model: 'second', language: 'en', punctuation: true }
     ]);
     await commands.execute(TOGGLE_COMMAND);
     FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
@@ -764,7 +802,8 @@ describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved lang
       expect(await started(commands)).toEqual({
         type: 'start',
         model: to,
-        language: after
+        language: after,
+        punctuation: true
       });
     }
   );
@@ -778,7 +817,8 @@ describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved lang
     expect(await started(commands)).toEqual({
       type: 'start',
       model: 'one',
-      language: 'en'
+      language: 'en',
+      punctuation: true
     });
   });
 
@@ -801,7 +841,8 @@ describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved lang
     expect(await started(commands)).toEqual({
       type: 'start',
       model: 'one',
-      language: 'en'
+      language: 'en',
+      punctuation: true
     });
   });
 });

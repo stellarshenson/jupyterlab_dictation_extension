@@ -203,6 +203,22 @@ The text dictation writes at the caret
   - log: 2026-11-30T16:25:01Z @kj added
   - log: 2026-11-30T17:02:12Z @kj pieces() keeps the opening mark as its own piece; independent check accepted 8/8: 80,000 stand-in dictations right 73,065 (released 61,041), Nemotron the same in 306,000 tests, pytest 96 passed; not shown with real Bark
   - log: 2026-11-30T18:57:18Z @kj closed: fixed; review round 4 SHIP
+- [x] `DEF-TEXT-16-QUESTIONMARK` **Dictation prints no full stop or question mark** - MAJOR; in live dictation neither a full stop nor a question mark was printed; saying 'question mark' twice wrote no '?' and only the interruption of dictation made one appear; the model wrote no '?' after a spoken question
+  - evidence: test_a_spoken_mark_is_written_at_once passes on both paths; pytest 111 passed, Jest 108, Galata 73, verifier accepted
+  - related: ACC-TEXT-85-PUNCTWORDS
+  - repro: live dictation on 0.8.63: dictate a statement and a question with 'full stop' and 'question mark' said; no '.' and no '?' appear in the final text; say 'question mark' twice and stop; at most one '?' appears
+  - log: 2026-12-01T11:46:39Z @kj added
+  - log: 2026-12-01T11:49:19Z @kj edited title "Saying a question mark writes no question mark until dictation stops" -> "Dictation prints no full stop or question mark"; text "in live dictation saying 'question mark' wrote no '?'; he said it twice and only the interruption of dictation made one appear; the model also wrote no '?' after a spoken question" -> "in live dictation neither a full stop nor a question mark was printed; saying 'question mark' twice wrote no '?' and only the interruption of dictation made one appear; the model wrote no '?' after a spoken question"; repro "live dictation on 0.8.63: say a question and 'question mark' twice without stopping; no '?' appears; stop dictation and one '?' appears; the model was not stated" -> "live dictation on 0.8.63: dictate a statement and a question with 'full stop' and 'question mark' said; no '.' and no '?' appear in the final text; say 'question mark' twice and stop; at most one '?' appears"
+  - log: 2026-12-01T11:49:19Z @kj owner adds: neither full stop nor question mark was printed; criteria ACC-TEXT-94-ATONCE and ACC-TEXT-95-MARKKEPT filed for the Apple-dictation behaviour
+  - log: 2026-12-01T14:13:01Z @kj closed
+- [x] `DEF-TEXT-18-COMBINE` **Bark pairs a spoken mark with the inferred mark** - MAJOR; with Bark, a spoken punctuation word is written beside the mark the model inferred at the same place, so the marks double instead of the spoken one replacing the inferred one; saying 'comma full stop comma' shows it
+  - evidence: test_a_spoken_mark_replaces_the_inferred_mark passes, model ',.' cases now 'a, b'; pytest 111, Jest 108, Galata 73
+  - related: ACC-TEXT-85-PUNCTWORDS
+  - related: ACC-TEXT-97-INFER
+  - repro: live dictation with Bark on 0.8.63: say a sentence and 'comma full stop comma'; the output carries the inferred marks beside the spoken ones, e.g. ',.'
+  - log: 2026-12-01T12:04:23Z @kj added
+  - log: 2026-12-01T12:04:48Z @kj owner: Nemotron does the spoken and inferred combination properly; the doubling is with Bark
+  - log: 2026-12-01T14:13:01Z @kj closed
 
 ## Speech model `MODEL`
 
@@ -218,4 +234,16 @@ The speech models and their settings
   - root-cause: 2026-11-30T20:24:28Z @kj JupyterLab's wrapper of the field has the class jp-FormGroup-contentItem (margin-left 7px) and the h3 in src/field.tsx has it too, so the margin applies twice
   - log: 2026-11-30T20:24:28Z @kj added
   - log: 2026-11-30T21:17:54Z @kj closed: fixed; review round 5 SHIP
+- [x] `DEF-MODEL-17-NEMOPUNCT` **Nemotron writes no inferred punctuation** - MAJOR; in live dictation with Nemotron the inferred punctuation never arrived: no '.' at the end of a statement and no '?' at the end of a question, in the draft or the final text, even after the dictation finished
+  - evidence: real Nemotron emitted no trailing mark in 25 EOS probe runs; test_a_dictation_ends_with_a_full_stop passes; pytest 111, Galata 73
+  - root-cause: 2026-12-01T13:08:41Z @kj Real Nemotron emits no trailing punctuation token for a sentence that ends the stream, questions and statements alike; 8 s of extra silence changes nothing. It emits '.', ',' and '?' at internal boundaries, and those reach the final text. The vocabulary carries punctuation (961 ',', 962 '.', 977 '?'), so nothing is dropped: the model does not infer a mark at the end of the recording.
+  - related: ACC-TEXT-97-INFER
+  - related: DEF-TEXT-16-QUESTIONMARK
+  - repro: live dictation with Nemotron on 0.8.63: dictate a statement and a question; no inferred '.' or '?' appears, during the speech or after the stop
+  - log: 2026-12-01T12:03:08Z @kj added
+  - log: 2026-12-01T12:05:25Z @kj owner confirms: with Nemotron, the final inferred punctuation is not printed when the recording finishes, and the inferred mark is not recognised; the spoken and inferred combination itself is proper
+  - log: 2026-12-01T13:08:41Z @kj root-cause recorded; reason: measured on the installed real model over 7 local clips
+  - log: 2026-12-01T13:23:19Z @kj owner: the bug is the last word at the finish standing without punctuation; fix in the extension - write the end mark when the model gives none; criterion ACC-TEXT-99-ENDMARK filed
+  - log: 2026-12-01T13:23:33Z @kj owner suggests an empty or end token may need to be fed at the finish to make the model emit the trailing mark; test it before falling back to a written full stop
+  - log: 2026-12-01T14:13:01Z @kj closed; reason: the model emits no trailing mark; the extension writes the end mark instead
 

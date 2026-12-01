@@ -1,8 +1,9 @@
-"""jupyterlab-dictation: initialise, configure, reset, start and stop dictation of the running JupyterLab.
+"""jupyterlab-dictation: initialise, configure, reset, start, stop and transcribe dictation.
 
-Every command talks to the lab's own Jupyter server, chosen by the rule of the jupyterlab-extension skill
-(references/reaching-a-running-lab.md): _server_list, _pick_server, _base_url and _token follow
-jupyterlab_passkey_extension/cli.py. The token goes in the Authorization header only.
+Every command but transcribe talks to the lab's own Jupyter server, chosen by the rule of the
+jupyterlab-extension skill (references/reaching-a-running-lab.md): _server_list, _pick_server, _base_url
+and _token follow jupyterlab_passkey_extension/cli.py. The token goes in the Authorization header only.
+transcribe runs locally: it decodes the file with PyAV and runs the model in this process.
 """
 
 import argparse
@@ -10,17 +11,21 @@ import asyncio
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
+import av
 from tornado.httpclient import HTTPRequest
 from tornado.websocket import websocket_connect
 
 from .models import MODELS, choices
 from .routes import WAIT
+from .transcriber import initialised, listen, model_for
 
 API = "jupyterlab-dictation-extension"
 SETTINGS = "lab/api/settings/@stellarshenson/jupyterlab-dictation-extension:plugin"
@@ -193,7 +198,8 @@ def cmd_init(a):
     if not a.accept_licence:
         raise Fail(
             "nothing downloaded: the model downloads only after the user accepts its licence - show the user the "
-            "licence above, and once they accept it run: jupyterlab-dictation init --accept-licence"
+            "licence above, and once they accept it run: jupyterlab-dictation init "
+            f"--model {entry['id']} --accept-licence"
         )
     asyncio.run(_initialise(entry))
     print(f"initialised: {entry['name']} passed its self-test; jupyterlab-dictation start uses it")
@@ -305,6 +311,110 @@ def cmd_stop(a):
     return 0
 
 
+def _entry(model_id):
+    """The MODELS entry of model_id; Fail lists the ids when there is none."""
+    entry = next((entry for entry in MODELS if entry["id"] == model_id), None)
+    if entry is None:
+        listed = ", ".join(entry["id"] for entry in MODELS)
+        raise Fail(f"there is no model {model_id!r} - --model takes one of: {listed}")
+    return entry
+
+
+def _lab_settings():
+    """The dictation settings of the running lab; None when no lab is reachable."""
+    try:
+        return _settings()[1]
+    except Fail:
+        return None
+
+
+class _Pcm:
+    """The decoded PCM served as listen()'s stream: read(n) returns the next n bytes, then b""."""
+
+    def __init__(self, pcm):
+        self.pcm = pcm
+        self.at = 0
+
+    async def read(self, size):
+        data = self.pcm[self.at : self.at + size]
+        self.at += len(data)
+        return data
+
+
+def _spaced(before, text):
+    """text with one space first when the text before it ends a word and text attaches to nothing.
+
+    The rule of src/text.ts spaced, so the joined deltas read as the browser writes them.
+    """
+    attaches = bool(re.match(r"[\s.,?!:;)\]]", text) or re.match(r'"(?:[\s.,?!:;)\]]|$)', text))
+    joins = bool(before) and (
+        (not before[-1].isspace() and before[-1] not in "([{\"'") or re.search(r'\w"$', before)
+    )
+    return f" {text}" if joins and not attaches else text
+
+
+def _decode(path):
+    """The file's audio as 16 kHz mono s16le PCM; PyAV's wheels bundle FFmpeg, and no ffmpeg binary is needed."""
+    pcm = bytearray()
+    try:
+        with av.open(str(path)) as container:
+            stream = next(iter(container.streams.audio), None)
+            if stream is None:
+                raise Fail(f"{path} holds no audio track - pass a file with sound, such as mp3, mp4, m4a or ogg")
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+            for frame in container.decode(stream):
+                for piece in resampler.resample(frame):
+                    pcm += piece.to_ndarray().tobytes()
+            for piece in resampler.resample(None):
+                pcm += piece.to_ndarray().tobytes()
+    except av.error.FFmpegError as error:
+        raise Fail(
+            f"cannot decode {path}: {error} - pass a file ffmpeg reads, such as mp3, mp4, m4a or ogg"
+        ) from None
+    return bytes(pcm)
+
+
+async def _transcribe_file(source, output, entry, language, punctuation):
+    """Decode source, run the model over the whole audio, and write the joined final text to output."""
+    pcm = _decode(source)
+    model = model_for(entry)
+    await model.load()
+    deltas = []
+    await listen(_Pcm(pcm), model, deltas.append, lambda text: None, language, punctuation=punctuation)
+    text = ""
+    for delta in deltas:
+        text += _spaced(text, delta)
+    output.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+
+
+def cmd_transcribe(a):
+    source = Path(a.file)
+    if not source.is_file():
+        raise Fail(f"{source} is not a file - pass the audio or video file to transcribe")
+    output = Path(a.output) if a.output else source.with_suffix(".txt")
+    if output.exists() and not a.force:
+        raise Fail(f"{output} exists - pass --force to overwrite it")
+    settings = _lab_settings()
+    model_id = a.model or (settings or {}).get("model")
+    if model_id is None:
+        listed = ", ".join(entry["id"] for entry in MODELS)
+        raise Fail(
+            "no --model given and no running JupyterLab to read the chosen model from - "
+            f"--model takes one of: {listed}"
+        )
+    entry = _entry(model_id)
+    if not initialised(entry):
+        raise Fail(
+            f"{entry['name']} ({entry['id']}) has not passed its self-test - run: "
+            f"jupyterlab-dictation init --model {entry['id']} --accept-licence"
+        )
+    language = a.language or (settings or {}).get("language") or entry["languages"][0]
+    punctuation = True if settings is None else bool(settings.get("punctuation", True))
+    asyncio.run(_transcribe_file(source, output, entry, language, punctuation))
+    print(output)
+    return 0
+
+
 def _sub(sub, name, help_, description, epilog):
     return sub.add_parser(
         name, help=help_, description=description, epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -317,7 +427,8 @@ def _parser():
     parser = argparse.ArgumentParser(
         prog="jupyterlab-dictation",
         description="Dictation of the running JupyterLab from the command line: speech to text in the browser tab "
-        "the user works in. Every command talks to the lab's own Jupyter server.",
+        "the user works in. Every command but transcribe talks to the lab's own Jupyter server; transcribe "
+        "decodes a file and runs the model in this process.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=f"""environment:
   JUPYTER_SERVER_URL, JUPYTER_SERVER_ROOT  name the lab; every JupyterLab terminal sets both
@@ -334,7 +445,8 @@ examples:
   jupyterlab-dictation init                  # model, author, licence; downloads nothing
   jupyterlab-dictation init --accept-licence # after the user accepted the licence
   jupyterlab-dictation start
-  jupyterlab-dictation stop""",
+  jupyterlab-dictation stop
+  jupyterlab-dictation transcribe talk.mp3   # writes talk.txt; no lab needed""",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -413,6 +525,26 @@ examples:
         "example:\n  jupyterlab-dictation stop",
     )
     stop.set_defaults(run=cmd_stop)
+
+    transcribe = _sub(
+        sub,
+        "transcribe",
+        "write the transcript of an audio or video file to a text file",
+        "Decodes FILE with the chosen model in this process, no running lab needed, and writes its transcript "
+        "as UTF-8 to a text file: the input path with .txt in place of its suffix, or --output. Any audio or "
+        "video file ffmpeg reads works - mp3, mp4, m4a, ogg and the rest - resampled to the model's 16 kHz "
+        "mono. --model and --language override the dictation settings of a reachable lab; with no lab and no "
+        "--model the command lists the models. The model must have passed its self-test (init), and an "
+        "existing output file is refused without --force. Prints the written path.",
+        "examples:\n  jupyterlab-dictation transcribe talk.mp3\n"
+        f"  jupyterlab-dictation transcribe talk.mp4 --model {ids[1]} --output talk.txt --force",
+    )
+    transcribe.add_argument("file", metavar="FILE", help="the audio or video file to transcribe")
+    transcribe.add_argument("--model", metavar="ID", help="a model id; default: the dictation settings")
+    transcribe.add_argument("--language", metavar="CODE", help="the language spoken; default: the dictation settings")
+    transcribe.add_argument("--output", metavar="PATH", help="the text file to write; default: FILE with .txt")
+    transcribe.add_argument("--force", action="store_true", help="overwrite PATH when it exists")
+    transcribe.set_defaults(run=cmd_transcribe)
     return parser
 
 

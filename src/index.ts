@@ -132,9 +132,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let statusButton = true;
     // The server part answered the model list at activation (ACC-STATUS-87, ACC-STATUS-88).
     let served = false;
-    // The model and language of the settings, sent with every start.
+    // The model and language of the settings, sent with every start; the model's punctuation too.
     let model = '';
     let language = '';
+    let punctuation = true;
     // The model list of the check at activation, empty without one.
     let listed: IModel[] = [];
     // The languages of the model `id`; undefined when the list lacks it.
@@ -473,7 +474,9 @@ const plugin: JupyterFrontEndPlugin<void> = {
       const socket = connect();
       current.socket = socket;
       socket.onopen = () =>
-        socket.send(JSON.stringify({ type: 'start', model, language }));
+        socket.send(
+          JSON.stringify({ type: 'start', model, language, punctuation })
+        );
       socket.onmessage = event => receive(current, JSON.parse(event.data));
       socket.onclose = () => {
         if (session === current) {
@@ -650,6 +653,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
           statusButton = loaded.composite.statusButton as boolean;
           model = loaded.composite.model as string;
           language = loaded.composite.language as string;
+          punctuation = loaded.composite.punctuation as boolean;
           update();
           fit(loaded);
         };

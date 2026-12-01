@@ -1,16 +1,29 @@
 ---
 name: jupyterlab-dictation-extension
-description: Start and stop dictation (speech to text in the user's JupyterLab browser tab), set up its speech model, reset it and change its settings, through the `jupyterlab-dictation` CLI of jupyterlab_dictation_extension. Use when the user asks to start or stop dictation, to dictate into JupyterLab, to download, initialise or reset the dictation model, or to change the dictation settings.
+description: Start and stop dictation (speech to text in the user's JupyterLab browser tab), set up its speech model, reset it, change its settings, and transcribe an audio or video file to text, through the `jupyterlab-dictation` CLI of jupyterlab_dictation_extension. Use when the user asks to start or stop dictation, to dictate into JupyterLab, to download, initialise or reset the dictation model, to change the dictation settings, or to transcribe a recording or a video file.
 ---
 
 # jupyterlab-dictation
 
-Runs beside the JupyterLab server and talks to the lab's own server. The user's browser tab listens and writes the text. Commands, flags, output, errors: `jupyterlab-dictation --help`, `jupyterlab-dictation <command> --help`. Read first.
+Talks to the lab's own Jupyter server. The browser tab listens; the text lands where the user types. Commands, flags, output: `jupyterlab-dictation --help`, `jupyterlab-dictation <command> --help`. Read first.
+
+## Common invocations
+```bash
+jupyterlab-dictation start
+jupyterlab-dictation stop
+jupyterlab-dictation init --model nemotron-streaming-en-0.6b --accept-licence  # only after the user accepts
+jupyterlab-dictation config                     # every setting as KEY: VALUE
+jupyterlab-dictation config punctuation false   # off: no model marks, no end mark
+jupyterlab-dictation reset --model bark-3.0-clean  # deletes the files; ask first
+jupyterlab-dictation transcribe talk.mp3        # writes talk.txt beside it
+jupyterlab-dictation transcribe talk.mp4 --model nemotron-streaming-en-0.6b --output notes.txt --force
+```
 
 ## Rules
 
-- Licence belongs to the user. Show what `init` prints, ask, pass `--accept-licence` only after a yes. Never accept for them
-- `reset` deletes the model. Only `init` brings it back, a new download. Ask first
-- `start` writes where the focus is, in the tab that has it. Tell user to click into the target first. Typed in a JupyterLab terminal, it dictates into that terminal
-- Text never comes back to the CLI. It lands in the tab
-- Microphone stays on until `stop`, a key press in the tab or its stop button. Stop when done
+- Licence belongs to the user: show what `init` prints, ask, pass `--accept-licence` only after a yes. Never accept for them
+- `reset` deletes the model and its self-test; only a fresh `init` restores it. Ask first
+- `start` writes where the focus is, in the tab that has it. Tell the user to click into the target first; typed in a JupyterLab terminal, it dictates into that terminal
+- Text never comes back to the CLI; the microphone stays on until `stop`, a key press or the tab's stop button. Stop when done
+- `transcribe FILE` needs no lab and writes a text file; the model must have passed its self-test, and `--force` overwrites an existing output
+<!-- improved 2026-12-01 | body 242→295w / 17→29L | benchmark n/a (not-requested) | via improve-skill -->

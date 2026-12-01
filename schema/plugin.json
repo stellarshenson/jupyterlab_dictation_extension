@@ -45,6 +45,12 @@
       "description": "The language you speak, one the chosen model supports; both models support English (en) alone.",
       "enum": ["en"],
       "default": "en"
+    },
+    "punctuation": {
+      "type": "boolean",
+      "title": "Punctuation recognition",
+      "description": "Write the punctuation marks the model recognises in the speech, such as a full stop or a question mark. Off also removes the full stop the extension writes at the end of a dictation; spoken punctuation words write their mark either way.",
+      "default": true
     }
   },
   "additionalProperties": false

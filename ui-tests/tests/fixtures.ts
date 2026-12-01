@@ -14,8 +14,16 @@ export interface IFrame {
   [key: string]: unknown;
 }
 
-/** The start frame for the default settings: the pinned Bark model, English. */
-export const START = { type: 'start', model: 'bark-3.0-clean', language: 'en' };
+/**
+ * The start frame for the default settings: the pinned Bark model, English, the punctuation
+ * recognition on.
+ */
+export const START = {
+  type: 'start',
+  model: 'bark-3.0-clean',
+  language: 'en',
+  punctuation: true
+};
 
 /**
  * The dictation server on the page's websocket: records the frames the page sends, answers

@@ -12,7 +12,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 ## Features
 
-- **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and the mark after the last word comes with the next words or at stop
+- **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and a spoken mark is written once its own word is stable, before the next word or the stop
 - **Grey draft** - words the model has heard but not yet made final show in grey about 1 s after they are spoken: after the caret in a notebook cell or file editor, and in a label at a terminal or a text field; the final text, with its punctuation, replaces them, and a draft is never written into the document, the shell or the field
 - **Spoken punctuation** - say comma, full stop or period, question mark, exclamation mark, colon, semicolon, dash, open or close bracket, open or close quote, or new line or line break, and the mark is written instead of the words; in a terminal a spoken new line or line break presses Enter, and nothing else in the dictated text does; that Enter comes with the next words or at stop
 - **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows with a three-bar waveform whether or not dictation runs, once the dictation server part answers and while its option below is on; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
@@ -50,10 +50,11 @@ In Settings → Settings Editor → @stellarshenson/jupyterlab-dictation-extensi
 - **Speech model** (`model`) - the model from the extension's list; a model that has not passed initialisation opens the initialisation dialog on the next start
 - **Language** (`language`) - the language you speak, one the chosen model supports; both models support English (`en`) alone, and choosing a model without the saved language changes the language to one it supports
 - **Dictation button in the audio status section** (`statusButton`) - on by default; off removes the status section button
+- **Punctuation recognition** (`punctuation`) - on by default; off writes no marks the model recognises and no automatic full stop at the end of a dictation, while spoken punctuation words still write their marks
 
 ## Command line
 
-`jupyterlab-dictation` reaches the running lab's own server: `init` prints the model's licence and, with `--accept-licence`, downloads and self-tests the model; `config` prints or sets the settings above; `reset` deletes a model's files; `start` starts dictation in the JupyterLab tab that has the focus, and `stop` stops it. `jupyterlab-dictation --help` and `jupyterlab-dictation <command> --help` describe every flag, output and refusal.
+`jupyterlab-dictation` reaches the running lab's own server: `init` prints the model's licence and, with `--accept-licence`, downloads and self-tests the model; `config` prints or sets the settings above; `reset` deletes a model's files; `start` starts dictation in the JupyterLab tab that has the focus, and `stop` stops it. `transcribe FILE` runs locally, with no lab needed: it decodes any audio or video file ffmpeg reads - mp3, mp4, m4a, ogg and the rest - and writes the transcript to a text file with `.txt` in place of the input suffix, or to `--output`; an existing file is refused without `--force`. `--model` and `--language` override the dictation settings of a reachable lab, and the model must have passed its self-test. `jupyterlab-dictation --help` and `jupyterlab-dictation <command> --help` describe every flag, output and refusal.
 
 ## Agent Skill
 

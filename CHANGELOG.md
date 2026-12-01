@@ -2,6 +2,24 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.64] - 2026-12-01
+
+### Added
+
+- `jupyterlab-dictation transcribe FILE` writes the transcript of any audio or video file PyAV reads - mp3, mp4, m4a, ogg and the rest - with either installed model, to a text file; `--model`, `--language` and `--output`, and an existing output file is refused without `--force`
+
+### Changed
+
+- The JupyterLab settings hold a punctuation recognition switch, on by default; off writes no marks the model recognises and no automatic end mark, and keeps spoken punctuation words
+
+### Fixed
+
+- A spoken punctuation word is written once its own word is stable, before the next word or the stop, and never on a partial word
+- A model-written mark beside a spoken mark at the same boundary is dropped whatever its kind, so the marks do not double
+- A dictation ends with a terminal mark: the model's own, or a full stop when the model gives none
+- The streaming path no longer raises StopIteration on the model's standalone boundary token
+- The init refusal names in its retry the model it was asked about
+
 ## [0.8.63] - 2026-12-01
 
 ### Changed
