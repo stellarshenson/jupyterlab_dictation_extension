@@ -52,7 +52,9 @@ describe('schema/plugin.json', () => {
 
   it("ACC-MODEL-52-CHOICE ACC-MODEL-51-PINNED: the model setting is an enum of the extension's model list, the pinned Bark by default", () => {
     const model = schema.properties.model;
-    expect(model.enum).toEqual(MODELS.map(entry => entry.id));
+    expect(model.oneOf.map(choice => choice.const)).toEqual(
+      MODELS.map(entry => entry.id)
+    );
     expect(model.default).toBe('bark-3.0-clean');
     expect(MODELS.find(entry => entry.id === model.default)?.revision).toBe(
       '4be3a531cc981843978fbb4ba20bf85de60091f3'
@@ -73,7 +75,7 @@ describe('schema/plugin.json', () => {
 
   it("ACC-MODEL-89-LANGFIT: the language setting is an enum of every model's language choices, en by default, which the default model takes", () => {
     const { model, language } = schema.properties;
-    expect(language.enum).toEqual([
+    expect(language.oneOf.map(choice => choice.const)).toEqual([
       ...new Set(([] as string[]).concat(...MODELS.map(e => e.choices)))
     ]);
     expect(language.default).toBe('en');

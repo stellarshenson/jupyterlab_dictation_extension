@@ -34,7 +34,14 @@ export function languageField(
                   schema={{
                     ...props.schema,
                     enum:
-                      languages(settings.composite.model) ?? props.schema.enum
+                      languages(settings.composite.model) ??
+                      props.schema.oneOf
+                        ?.map(choice =>
+                          typeof choice === 'object' ? choice.const : undefined
+                        )
+                        .filter(
+                          (value): value is string => typeof value === 'string'
+                        )
                   }}
                 />
               </div>

@@ -100,7 +100,7 @@ export class DictationServer {
 }
 
 /**
- * A second model in the server's list and in the enum of the settings schema, as a release
+ * A second model in the server's list and in the oneOf of the settings schema, as a release
  * listing two would have; call it before the lab loads. The model counts as initialised.
  */
 export async function listSecondModel(
@@ -123,7 +123,10 @@ export async function listSecondModel(
         if (
           entry.id === '@stellarshenson/jupyterlab-dictation-extension:plugin'
         ) {
-          entry.schema.properties.model.enum.push('second-model');
+          entry.schema.properties.model.oneOf.push({
+            const: 'second-model',
+            title: 'Second Test Model'
+          });
         }
       }
       return new Response(JSON.stringify(body), {
@@ -146,7 +149,7 @@ export async function listSecondModel(
 }
 
 /**
- * The `added` models and languages in the enums of the settings schema, as a release listing
+ * The `added` models and languages in the oneOf of the settings schema, as a release listing
  * them would have; call it before the lab loads. Bark and English stay the defaults.
  */
 async function extendSchema(
@@ -178,8 +181,12 @@ async function extendSchema(
       const entries = Array.isArray(body.settings) ? body.settings : [body];
       for (const entry of entries) {
         if (entry.id === plugin) {
-          entry.schema.properties.model.enum.push(...added.models);
-          entry.schema.properties.language.enum.push(...added.languages);
+          entry.schema.properties.model.oneOf.push(
+            ...added.models.map(id => ({ const: id }))
+          );
+          entry.schema.properties.language.oneOf.push(
+            ...added.languages.map(id => ({ const: id }))
+          );
           if (saved !== undefined) {
             entry.raw = saved;
           }
@@ -194,7 +201,7 @@ async function extendSchema(
 }
 
 /**
- * Polish as a second language of Bark, in the model list and in the enum of the settings
+ * Polish as a second language of Bark, in the model list and in the oneOf of the settings
  * schema, as a release listing two would have; call it before the lab loads. English stays
  * the default.
  */

@@ -26,18 +26,20 @@ import { IStatusBar } from '@jupyterlab/statusbar';
 
 import { ITerminalTracker } from '@jupyterlab/terminal';
 
+import { ITranslator, nullTranslator } from '@jupyterlab/translation';
+
 import { IFormRendererRegistry, LabIcon } from '@jupyterlab/ui-components';
 
 import { CommandRegistry } from '@lumino/commands';
-
-import { TranscriptionCard } from './card';
 
 import { clearDraft, draftInEditor, draftLabel } from './draft';
 
 import { languageField } from './field';
 
-import { IModel, initialise } from './init';
+import type { IModel } from './init';
 
+// The floating panel is created in activate() at once, so this import cannot be deferred.
+// eslint-disable-next-line jupyter/prefer-lazy-imports
 import { DictationPanel } from './panel';
 
 import { spaced, targetKind } from './text';
@@ -112,7 +114,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     ITerminalTracker,
     IStatusBar,
     IToolbarWidgetRegistry,
-    IFormRendererRegistry
+    IFormRendererRegistry,
+    ITranslator
   ],
   activate: (
     app: JupyterFrontEnd,
@@ -122,11 +125,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
     terminals: ITerminalTracker | null,
     statusBar: IStatusBar | null,
     toolbarRegistry: IToolbarWidgetRegistry | null,
-    formRenderers: IFormRendererRegistry | null
+    formRenderers: IFormRendererRegistry | null,
+    translator: ITranslator | null
   ) => {
     console.log(
       'JupyterLab extension @stellarshenson/jupyterlab-dictation-extension is activated!'
     );
+    const trans = (translator ?? nullTranslator).load(plugin.id);
 
     let running = false;
     let statusButton = true;
@@ -289,7 +294,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
         Notification.info(text, {
           autoClose: false,
           actions: [
-            { label: 'Copy', callback: () => Clipboard.copyToSystem(text) }
+            {
+              label: trans.__('Copy'),
+              callback: () => Clipboard.copyToSystem(text)
+            }
           ]
         });
       }
@@ -417,7 +425,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
       initialising = true;
       try {
-        return await initialise(entry, connect, statusBar, begin);
+        const { initialise } = await import('./init');
+        return await initialise(entry, connect, trans, statusBar, begin);
       } finally {
         initialising = false;
       }
@@ -504,8 +513,20 @@ const plugin: JupyterFrontEndPlugin<void> = {
     // AudioStatus in the schema). It shows, and the command runs, once the server part has
     // answered the check at activation below.
     app.commands.addCommand(TOGGLE_COMMAND, {
-      label: 'Toggle Dictation',
-      caption: () => (running ? 'Stop dictation' : 'Start dictation'),
+      label: trans.__('Toggle Dictation'),
+      caption: () =>
+        running ? trans.__('Stop dictation') : trans.__('Start dictation'),
+      describedBy: {
+        args: {
+          type: 'object',
+          properties: {
+            toolbar: {
+              type: 'boolean',
+              description: 'The command ran from the toolbar button'
+            }
+          }
+        }
+      },
       // jp-Audio-mic: the audio extension's microphone rule sets the button's colour, which
       // the waveform takes while dictation runs (style/base.css).
       className: 'jp-Dictation-button jp-Audio-mic',
@@ -628,17 +649,25 @@ const plugin: JupyterFrontEndPlugin<void> = {
         // AudioSettings in the schema); the panel asks for a new card each time it opens. Its
         // Download opens the initialisation dialog without Start dictation, and update() tells
         // it through the command registry when dictation starts or stops.
-        toolbarRegistry?.addFactory(
-          'AudioSettings',
-          'dictation-transcription',
-          () =>
-            new TranscriptionCard(settings, models, {
-              download: entry => init(entry, false),
-              reset,
-              running: () => session?.model,
-              changed: app.commands.commandChanged
-            })
-        );
+        if (toolbarRegistry) {
+          const { TranscriptionCard } = await import('./card');
+          toolbarRegistry.addFactory(
+            'AudioSettings',
+            'dictation-transcription',
+            () =>
+              new TranscriptionCard(
+                settings,
+                models,
+                {
+                  download: entry => init(entry, false),
+                  reset,
+                  running: () => session?.model,
+                  changed: app.commands.commandChanged
+                },
+                trans
+              )
+          );
+        }
         if (response.ok) {
           listed = await response.json();
           settings.then(fit, () => undefined);

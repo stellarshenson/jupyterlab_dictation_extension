@@ -6,6 +6,7 @@
 
 import { Notification } from '@jupyterlab/apputils';
 import { SettingRegistry } from '@jupyterlab/settingregistry';
+import { nullTranslator } from '@jupyterlab/translation';
 import { Signal } from '@lumino/signaling';
 import { Widget } from '@lumino/widgets';
 
@@ -24,6 +25,8 @@ jest.mock('@jupyterlab/ui-components', () => ({
 }));
 
 const PLUGIN = '@stellarshenson/jupyterlab-dictation-extension:plugin';
+
+const trans = nullTranslator.load(PLUGIN);
 
 const MODELS: IModel[] = [
   {
@@ -54,16 +57,16 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /**
  * The dictation settings in a registry whose connector keeps what is saved. The schema is
- * the extension's, with `models` and `languages` as the two enums, as a release listing
- * them would have.
+ * the extension's, with `models` and `languages` as the two choice lists, as a release
+ * listing them would have.
  */
 async function load(
   models = ['bark-3.0-clean', 'second-model'],
   languages = ['en', 'pl']
 ) {
   const copy = JSON.parse(JSON.stringify(schema));
-  copy.properties.model.enum = models;
-  copy.properties.language.enum = languages;
+  copy.properties.model.oneOf = models.map(id => ({ const: id }));
+  copy.properties.language.oneOf = languages.map(id => ({ const: id }));
   const plugin = {
     id: PLUGIN,
     schema: copy,
@@ -121,7 +124,8 @@ async function open(
   const card = new TranscriptionCard(
     Promise.resolve(settings),
     models,
-    actions
+    actions,
+    trans
   );
   Widget.attach(card, document.body);
   await flush();

@@ -451,10 +451,12 @@ describe('dictation state', () => {
     action('second').click();
     // A second click while the dialog is open, or hidden, opens no second dialog.
     action('second').click();
+    await flush();
     expect(initialise).toHaveBeenCalledTimes(1);
     expect((initialise as jest.Mock).mock.calls[0]).toEqual([
       models[1],
       expect.any(Function),
+      expect.anything(),
       null,
       false
     ]);

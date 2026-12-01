@@ -86,6 +86,9 @@ PREEMPHASIS = 0.97
 LOG_FLOOR = 2.0**-24
 # Seconds of zeros fed at the end of a stream, so the model closes the last word it heard
 NEMOTRON_TAIL = 2.0
+# Mel frames of the closing zeros a finish window passes past its real frames: the encoder must not attend over the
+# tail, and 0 measured to keep the model's own terminal mark where the padded window wrote blank.
+NEMOTRON_FINISH = 0
 
 
 def mel_to_hz(mels):
@@ -533,6 +536,7 @@ class NemotronStream:
         self.output = None  # the decoder output; None until the blank runs once
         self.mel = MelStream()
         self.frames = np.zeros((0, MEL_BANDS), np.float32)  # mel frames not yet in a full window
+        self.real = 0  # the real-audio mel frames in self.frames when finish() runs; the closing zeros follow them
         self.frame = 0  # the global encoder frame of the next decode
         self.tokens = []  # (text, sample) emitted and not yet returned
 
@@ -542,6 +546,7 @@ class NemotronStream:
 
     def finish(self):
         """Feed the end-of-stream zeros; return their tokens."""
+        self.real = len(self.frames)
         return self._feed(np.zeros(int(NEMOTRON_TAIL * 16000), np.int16).tobytes(), True)
 
     def _feed(self, pcm, finished):
@@ -549,10 +554,19 @@ class NemotronStream:
         self.frames = np.concatenate((self.frames, self.mel.feed(samples, finished)))
         next = 0
         while next + self.window <= len(self.frames):
+            length = self.window
+            if finished:
+                # A window of the closing zeros alone decides nothing, and one with real frames passes their count:
+                # the encoder must not attend over the zeros after them.
+                real = max(0, min(self.real - next, self.window))
+                if not real:
+                    next += self.shift
+                    continue
+                length = min(self.window, real + NEMOTRON_FINISH)
             block = np.ascontiguousarray(self.frames[next : next + self.window])
             out = self.encoder.run(None, {
                 "audio_signal": np.ascontiguousarray(block.T[None, :, :]),
-                "length": np.array([self.window], np.int64),
+                "length": np.array([length], np.int64),
                 "cache_last_channel": self.caches[0],
                 "cache_last_time": self.caches[1],
                 "cache_last_channel_len": self.caches[2],

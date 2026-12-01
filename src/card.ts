@@ -6,6 +6,8 @@ import { Notification } from '@jupyterlab/apputils';
 
 import type { ISettingRegistry } from '@jupyterlab/settingregistry';
 
+import type { TranslationBundle } from '@jupyterlab/translation';
+
 import { caretDownEmptyIcon } from '@jupyterlab/ui-components';
 
 import type { ISignal } from '@lumino/signaling';
@@ -42,7 +44,8 @@ export class TranscriptionCard extends Widget {
   constructor(
     settings: Promise<ISettingRegistry.ISettings>,
     models: () => Promise<IModel[]>,
-    actions: IModelActions
+    actions: IModelActions,
+    trans: TranslationBundle
   ) {
     super({ node: document.createElement('section') });
     this.addClass('jp-AudioSettings-card');
@@ -66,7 +69,7 @@ export class TranscriptionCard extends Widget {
         label('Model');
         const group = add(this.node, 'div', 'jp-Dictation-models');
         group.setAttribute('role', 'radiogroup');
-        group.setAttribute('aria-label', 'Model');
+        group.setAttribute('aria-label', trans.__('Model'));
         // The latest list from the server: which models are on its disk.
         let listed = list;
         const onDisk = (model: IModel) =>
@@ -112,8 +115,12 @@ export class TranscriptionCard extends Widget {
         const showDisk = () => {
           for (const { model, state, action } of rows) {
             const there = onDisk(model);
-            state.textContent = there ? 'On disk' : 'Not on disk';
-            action.textContent = there ? 'Reset' : 'Download';
+            state.textContent = there
+              ? trans.__('On disk')
+              : trans.__('Not on disk');
+            action.textContent = there
+              ? trans.__('Reset')
+              : trans.__('Download');
             action.setAttribute(
               'aria-label',
               `${action.textContent} ${model.name}`
@@ -136,7 +143,7 @@ export class TranscriptionCard extends Widget {
         );
         const select = add(wrapper, 'select', '');
         select.dataset.setting = 'language';
-        select.setAttribute('aria-label', 'Language');
+        select.setAttribute('aria-label', trans.__('Language'));
         // HTMLSelect's caret, 2px from the top of the 20px control (style/base.css).
         wrapper.append(
           caretDownEmptyIcon.element({

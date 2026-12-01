@@ -2,6 +2,18 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.65] - 2026-12-02
+
+### Changed
+
+- The Settings Editor names each model and language by its display title instead of its id, and the extension's strings go through JupyterLab's translation machinery
+
+### Fixed
+
+- A question that ends a Nemotron dictation ends with the model's own question mark, or a full stop for a statement, because the final chunk now passes its valid length to the encoder instead of the padded window, so the closing mark is not lost
+- `jupyterlab-dictation` declares PyAV, so a clean install runs every command
+- The extension's lint gate reports no problems
+
 ## [0.8.64] - 2026-12-01
 
 ### Added

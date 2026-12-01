@@ -4,6 +4,7 @@
  */
 
 import { Dialog, showDialog } from '@jupyterlab/apputils';
+import { nullTranslator } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
 
 import { IModel, initialise } from '../init';
@@ -47,6 +48,8 @@ const MODEL: IModel = {
   downloaded: false,
   languages: ['en']
 };
+
+const trans = nullTranslator.load('jupyterlab_dictation_extension');
 
 class FakeSocket {
   readyState = 0;
@@ -106,7 +109,7 @@ async function open(accept: boolean, begin?: boolean) {
     sockets.push(new FakeSocket());
     return sockets[0] as unknown as WebSocket;
   });
-  const result = initialise(MODEL, connect, statusBar as any, begin);
+  const result = initialise(MODEL, connect, trans, statusBar as any, begin);
   await flush();
   const dialog = (Dialog as any).last;
   const node: HTMLElement = dialog?.node;
@@ -151,7 +154,8 @@ describe('initialisation dialog', () => {
 
     const result = await initialise(
       { ...MODEL, licence_notice: notice },
-      connect
+      connect,
+      trans
     );
 
     const options = (showDialog as jest.Mock).mock.calls[0][0];

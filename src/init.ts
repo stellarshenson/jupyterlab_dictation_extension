@@ -6,6 +6,8 @@ import { Dialog, showDialog } from '@jupyterlab/apputils';
 
 import type { IStatusBar } from '@jupyterlab/statusbar';
 
+import type { TranslationBundle } from '@jupyterlab/translation';
+
 import { Widget } from '@lumino/widgets';
 
 /** An entry of the server's model list (GET models, from models.py). */
@@ -103,6 +105,7 @@ function licenceBody(model: IModel): Widget {
 export async function initialise(
   model: IModel,
   connect: () => WebSocket,
+  trans: TranslationBundle,
   statusBar?: IStatusBar | null,
   start = true
 ): Promise<boolean> {
@@ -111,8 +114,8 @@ export async function initialise(
     title,
     body: licenceBody(model),
     buttons: [
-      Dialog.cancelButton({ label: 'Close' }),
-      Dialog.okButton({ label: 'Accept licence and download' })
+      Dialog.cancelButton({ label: trans.__('Close') }),
+      Dialog.okButton({ label: trans.__('Accept licence and download') })
     ]
   });
   if (!licence.button.accept) {
@@ -160,10 +163,10 @@ export async function initialise(
     mark(step, 'waiting');
   }
 
-  const cancel = Dialog.cancelButton({ label: 'Cancel' });
-  const close = Dialog.cancelButton({ label: 'Close' });
-  const hide = Dialog.okButton({ label: 'Hide' });
-  const begin = Dialog.okButton({ label: 'Start dictation' });
+  const cancel = Dialog.cancelButton({ label: trans.__('Cancel') });
+  const close = Dialog.cancelButton({ label: trans.__('Close') });
+  const hide = Dialog.okButton({ label: trans.__('Hide') });
+  const begin = Dialog.okButton({ label: trans.__('Start dictation') });
   const buttons = [cancel, close, hide, begin];
   // Cancel and Hide until the download ends; then Close, and Start dictation once Ready.
   let downloading = true;
@@ -235,7 +238,7 @@ export async function initialise(
         downloading = false;
         paint();
       } else if (frame.step === 'selftest' && frame.state === 'done') {
-        result.textContent = 'Ready';
+        result.textContent = trans.__('Ready');
         transcript.textContent = frame.text ?? '';
         ready = true;
         paint();

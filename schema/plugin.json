@@ -36,14 +36,23 @@
       "type": "string",
       "title": "Speech model",
       "description": "The model that turns speech into text. It downloads on the first start after you accept its licence. bark-3.0-clean: Underdog Bark 3.0 Clean (ONNX) by Conway Research, converted to ONNX by codingSalafi; licence CC BY 4.0; download 243.2 MB; https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean/tree/6d34ed8639b2b9a33e764acf06748519bbb950cf. nemotron-streaming-en-0.6b: NVIDIA Nemotron Speech Streaming EN 0.6B (int8 ONNX, 560 ms) by NVIDIA, ONNX export by Fangjun Kuang (sherpa-onnx); licence NVIDIA Open Model License; download 661.9 MB; https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b",
-      "enum": ["bark-3.0-clean", "nemotron-streaming-en-0.6b"],
+      "oneOf": [
+        {
+          "const": "bark-3.0-clean",
+          "title": "Underdog Bark 3.0 Clean"
+        },
+        {
+          "const": "nemotron-streaming-en-0.6b",
+          "title": "NVIDIA Nemotron Speech Streaming EN 0.6B"
+        }
+      ],
       "default": "bark-3.0-clean"
     },
     "language": {
       "type": "string",
       "title": "Language",
       "description": "The language you speak, one the chosen model supports; both models support English (en) alone.",
-      "enum": ["en"],
+      "oneOf": [{ "const": "en", "title": "English" }],
       "default": "en"
     },
     "punctuation": {

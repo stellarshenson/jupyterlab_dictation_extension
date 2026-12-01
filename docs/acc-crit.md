@@ -610,10 +610,18 @@ Where the transcribed text is written
   - log: 2026-12-01T12:03:08Z @kj added
   - log: 2026-12-01T16:33:58Z @kj rejected: rejected as a model rate: Nemotron never emits a trailing mark (25 EOS probe runs); the end mark is ACC-TEXT-99-ENDMARK; reason: the real Nemotron emits no trailing mark; Bark's inference is a model rate, not a guarantee
 - [x] `ACC-TEXT-99-ENDMARK` **A dictation ends with a full stop** - HIGH; when dictation stops, the final text ends with a terminal mark; when the last word carries none, a full stop is written; a terminal mark the model wrote is kept as it is
+  - overridden-by: DEF-TEXT-19-ENDQMARK
   - evidence: test_a_dictation_ends_with_a_full_stop, kept-'?' and setting-off tests pass; pytest 111, Galata 73
   - test: pytest jupyterlab_dictation_extension/tests/test_transcriber.py::test_a_dictation_ends_with_a_full_stop
   - log: 2026-12-01T13:23:19Z @kj added
   - log: 2026-12-01T14:13:02Z @kj closed
+- [x] `ACC-TEXT-100-ENDQMARK` **A question that ends a dictation gets its question mark** - HIGH; when the active model infers a terminal mark for the speech, the dictation ends with that mark; otherwise the end mark is a full stop; the rule never loads a second model
+  - evidence: the model's own '?' on the owner clip and two question clips, '.' on two statements; pytest 125 passed; Galata 73
+  - related: DEF-TEXT-19-ENDQMARK
+  - test: pytest jupyterlab_dictation_extension/tests/test_transcriber.py::test_a_question_that_ends_the_dictation_gets_a_question_mark
+  - log: 2026-12-01T21:17:42Z @kj added
+  - log: 2026-12-01T21:30:56Z @kj edited text "when the active model writes no terminal mark and an installed Bark model's terminal mark for the same speech is '?', the dictation ends with '?'; otherwise the end mark is a full stop" -> "when the active model infers a terminal mark for the speech, the dictation ends with that mark; otherwise the end mark is a full stop; the rule never loads a second model"
+  - log: 2026-12-01T22:27:35Z @kj closed
 
 ## Audio status bar control `STATUS`
 

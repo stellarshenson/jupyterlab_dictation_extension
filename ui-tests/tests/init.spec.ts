@@ -147,7 +147,7 @@ test.describe('lab loaded by the test', () => {
     audio,
     dictation
   }) => {
-    // A second model in the list and in the settings enum, as a release listing two would have.
+    // A second model in the list and in the settings oneOf, as a release listing two would have.
     await page.addInitScript(plugin => {
       const fetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
@@ -162,7 +162,10 @@ test.describe('lab loaded by the test', () => {
         const entries = Array.isArray(body.settings) ? body.settings : [body];
         for (const entry of entries) {
           if (entry.id === plugin) {
-            entry.schema.properties.model.enum.push('second-model');
+            entry.schema.properties.model.oneOf.push({
+              const: 'second-model',
+              title: 'Second Test Model'
+            });
           }
         }
         return new Response(JSON.stringify(body), {

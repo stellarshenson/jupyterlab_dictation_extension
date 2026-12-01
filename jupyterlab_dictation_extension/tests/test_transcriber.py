@@ -1233,6 +1233,130 @@ def test_the_unknown_token_is_not_written_acc_model_69_nemotron():
     assert stream.tokens == []  # the tokens went out with the feed
 
 
+def stand_in_nemotron(ids=()):
+    """Stand-in Nemotron sessions: the encoder records each length it runs with, and the joiner writes ids on a run
+    whose length is below window_size - the valid length a finish window passes once the stream tracks the frames
+    real audio made. A padded finish window matches no valid length and writes nothing, which is the defect."""
+
+    class Meta:
+        custom_metadata_map = {
+            "window_size": "65",
+            "chunk_shift": "56",
+            "vocab_size": "1024",
+            "cache_last_channel_dim1": "1",
+            "cache_last_channel_dim2": "1",
+            "cache_last_channel_dim3": "1",
+            "cache_last_time_dim3": "1",
+            "pred_hidden": "1",
+        }
+
+    record = SimpleNamespace(lengths=[], valid=False, ids=list(ids))
+
+    class Encoder:
+        def get_modelmeta(self):
+            return Meta()
+
+        def run(self, names, inputs):
+            record.lengths.append(int(inputs["length"][0]))
+            record.valid = record.lengths[-1] < 65
+            return [
+                np.zeros((1, 1, 7), np.float32),
+                np.array([7]),
+                inputs["cache_last_channel"],
+                inputs["cache_last_time"],
+                np.array([0], np.int64),
+            ]
+
+    class Decoder:
+        def run(self, names, inputs):
+            zero = np.zeros((2, 1, 1), np.float32)
+            return [np.zeros((1, 1, 1), np.float32), np.array([1]), zero, zero]
+
+    class Joiner:
+        def run(self, names, inputs):
+            logits = np.zeros((1, 1, 1, 1025), np.float32)
+            logits[0, 0, 0, record.ids.pop(0) if record.valid and record.ids else 1024] = 1
+            return [logits]
+
+    vocabulary = ["x"] * 1025
+    vocabulary[0] = "<unk>"
+    vocabulary[1] = "▁hello"
+    vocabulary[977] = "?"
+    vocabulary[1024] = "<blk>"
+    return (Encoder(), Decoder(), Joiner(), vocabulary), record
+
+
+class StandIn:
+    """A streaming model whose start() is a real NemotronStream over stand-in sessions, run inline as Model._run does."""
+
+    streaming = True
+
+    def __init__(self, sessions):
+        self.sessions = sessions
+
+    def start(self):
+        return NemotronStream(self.sessions)
+
+    async def _run(self, function, *args):
+        return function(*args)
+
+
+async def stand_in_dictation(sessions):
+    """The final texts listen_stream sends for 1 s of stand-in speech and its finish."""
+    sent = []
+    await listen_stream(
+        reader(said(*[1000] * 10)),
+        StandIn(sessions),
+        sent.append,
+        lambda text: None,
+        lambda rms: None,
+    )
+    return sent
+
+
+def test_nemotron_finish_windows_pass_the_valid_length_def_text_19_endqmark():
+    sessions, record = stand_in_nemotron()
+    stream = NemotronStream(sessions)
+    stream.feed(said(*[1000] * 10))  # 1 s of speech: one full window completes in the feed
+    pending = len(stream.frames)  # the real mel frames the finish window holds
+    assert record.lengths == [65]  # a feed window that completed keeps the padded window
+
+    stream.finish()
+
+    finish = record.lengths[1:]
+    assert len(finish) == 1, record.lengths  # the windows the zeros alone fill are not run
+    assert pending <= finish[0] <= pending + 13, finish  # pending real frames + N, N in 0..13
+    assert finish[0] < 65, finish  # the valid length, not the padded window
+    assert stream.frame == 14, stream.frame  # the 7 frames of the feed window and the 7 of the finish one
+
+
+def test_a_finish_with_no_real_frames_runs_no_zero_only_encoder_window_def_text_19_endqmark():
+    sessions, record = stand_in_nemotron()
+    stream = NemotronStream(sessions)
+
+    found = stream.finish()
+
+    assert record.lengths == [], record.lengths  # the finish zeros alone make no window worth encoding
+    assert found == []
+
+
+async def test_a_question_that_ends_the_dictation_gets_a_question_mark():
+    # No question clip ships under tests/data, the shipped LibriSpeech sample being a statement, so the stand-in's
+    # joiner writes '?' only on a run at the valid finish length. The real owner-clip run is the workflow's RealRun phase.
+    sessions, record = stand_in_nemotron([1, 977])  # ▁hello, then the model's '?'
+
+    assert await stand_in_dictation(sessions) == ["hello?"]
+    assert record.lengths[-1] < 65  # the finish window ran at the valid length, not the padded one
+
+
+async def test_a_dictation_with_no_model_mark_still_ends_with_a_full_stop_acc_text_100_endqmark():
+    # The stand-in writes the word but no mark even at the valid finish length: the end mark stays the fallback full stop.
+    sessions, record = stand_in_nemotron([1])  # ▁hello only
+
+    assert await stand_in_dictation(sessions) == ["hello."]
+    assert record.lengths[-1] < 65  # the word came from the valid-length finish window
+
+
 async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotron():
     class Scripted:
         """A streaming model that hears the given tokens, one feed each."""

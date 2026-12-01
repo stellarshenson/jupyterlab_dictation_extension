@@ -92,8 +92,8 @@ def listed_standins(jp_server_config, standins, tmp_path):
     """The stand-ins of test_routes.py in the lab, and in its settings schema as a release listing them would have."""
     path = next((tmp_path / "labextensions").rglob("plugin.json"))
     schema = json.loads(path.read_text())
-    schema["properties"]["model"]["enum"] = [entry["id"] for entry in routes.MODELS]
-    schema["properties"]["language"]["enum"] = ["en", "pl", "auto", "de"]
+    schema["properties"]["model"]["oneOf"] = [{"const": entry["id"]} for entry in routes.MODELS]
+    schema["properties"]["language"]["oneOf"] = [{"const": code} for code in ["en", "pl", "auto", "de"]]
     path.write_text(json.dumps(schema))
 
 
@@ -271,7 +271,7 @@ async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_
     lab, capsys, jp_fetch
 ):
     for argv, said in [
-        (("model", "whisper"), "'whisper' is not one of ['bark-3.0-clean', 'nemotron-streaming-en-0.6b']"),
+        (("model", "whisper"), "'whisper' is not valid under any of the given schemas"),
         (("language", "de"), "'de' is not one of ['en']"),
         (("statusButton", "maybe"), "'maybe' is not of type 'boolean'"),
         (("colour", "red"), "Additional properties are not allowed ('colour' was unexpected)"),

@@ -52,12 +52,13 @@ test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the Se
   };
 
   await shows(['en'], 'en');
+  // The model list shows the titles of the schema's oneOf; the language list shows the ids.
   const steps: Array<[string, string, string[], string]> = [
     // English stays saved, so the list follows the model alone.
     ['model', 'hint', ['en', 'pl'], 'en'],
     ['language', 'pl', ['en', 'pl'], 'pl'],
     ['model', 'detect', ['auto', 'de', 'pl'], 'pl'],
-    ['model', 'bark-3.0-clean', ['en'], 'en'],
+    ['model', 'Underdog Bark 3.0 Clean', ['en'], 'en'],
     ['model', 'detect', ['auto', 'de', 'pl'], 'auto'],
     ['model', 'hint', ['en', 'pl'], 'en']
   ];

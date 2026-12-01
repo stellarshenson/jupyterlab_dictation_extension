@@ -219,12 +219,18 @@ The text dictation writes at the caret
   - log: 2026-12-01T12:04:23Z @kj added
   - log: 2026-12-01T12:04:48Z @kj owner: Nemotron does the spoken and inferred combination properly; the doubling is with Bark
   - log: 2026-12-01T14:13:01Z @kj closed
-- [ ] `DEF-TEXT-19-ENDQMARK` **A question that ends the dictation gets a full stop** - MAJOR; with Nemotron, a question that ends the recording is written with a full stop; the model's inference appears mid-sentence but never for the last word, so the extension's end mark is always '.'
+- [x] `DEF-TEXT-19-ENDQMARK` **A question that ends the dictation gets a full stop** - MAJOR; with Nemotron, a question that ends the recording is written with a full stop; the model's inference appears mid-sentence but never for the last word, so the extension's end mark is always '.'
+  - evidence: real Nemotron via listen_stream ends the owner clip 'Do you see that this is working?' with '?' (its own token); pytest 125, Jest 108, lint 0, Galata 73; test_a_question_that_ends_the_dictation_gets_a_question_mark
+  - root-cause: 2026-12-01T23:33:30Z @kj The model is length-aware: finish windows passed length 65, the padded window, so the encoder attended over silence and every finish-frame argmax was blank, the closing mark never scored. Passing the valid length (real mel frames, zero-only windows skipped) lets the last speech frames win and the model emits its own '?' or '.'; end_mark stays the fallback.
+  - root-cause: 2026-12-01T21:42:21Z @kj NemotronStream._feed sends the encoder the padded 65-frame window length on the final, silence-filled window; the encoder attends over the finish zeros, the closing mark loses to blank, and the extension's end mark writes a full stop. Passing the valid length (pending real mel frames + 0..13) on the finish windows, and not running zero-only windows, makes the model itself emit '?' on a question and '.' on a statement.
   - overrides: ACC-TEXT-99-ENDMARK
   - repro: live dictation with Nemotron on 0.8.64: end the recording on a question; the text ends with '.'; a question mid-dictation gets the model's mark
-  - lock: 2026-12-02T21:16:19Z @kj
   - log: 2026-12-01T21:16:18Z @kj added
   - log: 2026-12-01T21:19:19Z @kj owner clip /home/lab/workspace/sound.wav (8.02 s, 48 kHz stereo): Bark writes 'Do you see that this is working?'; Nemotron writes '... working.' - the model's internal '.' after 'sentence' is right, the end mark is the full stop. Bark's terminal mark for the same speech is '?'
+  - log: 2026-12-01T21:42:21Z @kj root-cause recorded; reason: probe and independent check on five real clips, 22:29-22:41
+  - log: 2026-12-01T22:27:35Z @kj closed
+  - log: 2026-12-01T23:33:30Z @kj root-cause overridden; reason: the fix explanation the owner asked to keep with the defect
+  - log: 2026-12-01T23:33:30Z @kj solution recorded: valid final-chunk length in NemotronStream; no second model and no terminator needed
 
 ## Speech model `MODEL`
 
@@ -259,8 +265,10 @@ Packaging and runtime dependency declarations
 
 - log: 2026-12-01T21:24:07Z @kj category created
 
-- [ ] `DEF-DEPS-20-AV` **The wheel imports PyAV but never declares it** - MAJOR; cli.py imports av at module top; the published 0.8.64 wheel's METADATA has no PyAV requirement, so every jupyterlab-dictation command fails on a clean install, and the CI Build job fails collecting test_cli.py
+- [x] `DEF-DEPS-20-AV` **The wheel imports PyAV but never declares it** - MAJOR; cli.py imports av at module top; the published 0.8.64 wheel's METADATA has no PyAV requirement, so every jupyterlab-dictation command fails on a clean install, and the CI Build job fails collecting test_cli.py
+  - evidence: CI Build success on 20e4334 (both jobs); rebuilt wheel METADATA has Requires-Dist: av<20,>=19; test_cli.py 33 passed
   - repro: fresh environment: pip install jupyterlab_dictation_extension==0.8.64; jupyterlab-dictation --help -> ModuleNotFoundError: No module named 'av'
-  - lock: 2026-12-02T21:24:07Z @kj
   - log: 2026-12-01T21:24:07Z @kj added
+  - log: 2026-12-01T21:36:36Z @kj closed
+  - log: 2026-12-01T21:36:36Z @kj the published 0.8.64 wheel still lacks the dependency; the fix ships in the next release
 
