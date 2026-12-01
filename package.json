@@ -1,6 +1,6 @@
 {
     "name": "@stellarshenson/jupyterlab-dictation-extension",
-    "version": "0.8.64",
+    "version": "0.8.65",
     "description": "Dictation for JupyterLab: speech to text from the audio extension's microphone, with a button in its status bar section, a toggle key binding and an on-screen cue",
     "keywords": [
         "jupyter",
