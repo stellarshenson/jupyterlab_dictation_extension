@@ -37,6 +37,8 @@ export class DictationServer {
   closed = 0;
   /** Status states sent on a start; the real server sends loading first when the model is not loaded. */
   startStates = ['listening'];
+  /** Final text a stop answers with before status stopped, as the real server sends; none by default. */
+  stopText = '';
   /**
    * Model ids the model list reports as not initialised and not on disk; every other model
    * has passed and is on disk.
@@ -83,6 +85,9 @@ export class DictationServer {
       if (frame.type === 'start') {
         this.startStates.forEach(state => reply({ type: 'status', state }));
       } else if (frame.type === 'stop') {
+        if (this.stopText) {
+          reply({ type: 'text', text: this.stopText });
+        }
         reply({ type: 'status', state: 'stopped' });
       }
     });

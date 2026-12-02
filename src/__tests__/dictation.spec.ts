@@ -251,31 +251,203 @@ describe('dictation state', () => {
     expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
   });
 
-  it('ACC-KEYS-84-ENTER: Enter stops dictation and is not consumed, so it reaches the editor, terminal or field; every other stopping key stays consumed', async () => {
+  it('ACC-KEYS-84-ENTER: Enter stops dictation, is consumed, and is replayed at the focused target only after the final text is written; a letter stays consumed and a modifier key does not stop', async () => {
     const { commands } = await activate();
-    // A bubble listener after the plugin's capture listener: only a key left unconsumed reaches it.
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    // A bubble listener: only a key left unconsumed reaches it. It records the field's text,
+    // so its one entry proves the replay came after the final text.
     const reached: string[] = [];
-    const listener = (event: Event) =>
-      reached.push((event as KeyboardEvent).key);
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(input.value);
+      }
+    };
     document.addEventListener('keydown', listener);
     await commands.execute(TOGGLE_COMMAND);
     await flush();
-    FakeSocket.last!.open();
-    FakeSocket.last!.receive({ type: 'status', state: 'listening' });
+    let socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
 
-    const enter = press({ key: 'Enter', keyCode: 13 });
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    // Consumed, and not replayed before the stop: nothing reaches the field yet.
+    expect(enter.defaultPrevented).toBe(true);
+    expect(reached).toEqual([]);
     expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
-    expect(enter.defaultPrevented).toBe(false);
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+
+    // The final text is written first; the one replay follows status stopped.
+    socket.receive({ type: 'text', text: 'last words' });
+    expect(input.value).toBe('last words');
+    expect(reached).toEqual([]);
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(reached).toEqual(['last words']);
+    expect(input.value).toBe('last words');
+    document.removeEventListener('keydown', listener);
+
+    // A letter is still consumed, and a modifier alone does not stop dictation.
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    input.focus();
+    press({ keyCode: 16, shiftKey: true });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    const letter = press({ key: 'a', keyCode: 65 });
+    expect(letter.defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    socket.receive({ type: 'status', state: 'stopped' });
+    input.remove();
+  });
+
+  it('ACC-KEYS-84-ENTER: Enter pressed while the start waits for the model list is consumed, stops dictation, and is replayed although no server socket exists', async () => {
+    const { commands } = await activate();
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    // A bubble listener: only a key left unconsumed reaches it, and it records the field's text.
+    const reached: string[] = [];
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(input.value);
+      }
+    };
+    document.addEventListener('keydown', listener);
+
+    // The model list stays open, so start() waits on it with no socket yet.
+    let answer: (response: unknown) => void = () => undefined;
+    (ServerConnection.makeRequest as jest.Mock).mockImplementation(
+      () => new Promise(resolve => (answer = resolve))
+    );
+    void commands.execute(TOGGLE_COMMAND);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(FakeSocket.last).toBeNull();
+
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    // Consumed, stopped, and replayed at once: the stop has no server session to wait for.
+    expect(enter.defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(reached).toEqual(['']);
+
+    // The list answers; the stopped start creates no socket and sends no frame.
+    answer({ ok: true, status: 200, json: async () => models });
+    await flush();
+    expect(FakeSocket.last).toBeNull();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(reached).toEqual(['']);
+    document.removeEventListener('keydown', listener);
+    input.remove();
+  });
+
+  it('ACC-KEYS-84-ENTER: a replay of an earlier stopping Enter does not stop a dictation started before it', async () => {
+    const { commands } = await activate();
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const reached: string[] = [];
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(input.value);
+      }
+    };
+    document.addEventListener('keydown', listener);
+
+    // The first dictation stops on Enter; its status stopped is still pending.
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const first = FakeSocket.last!;
+    first.open();
+    first.receive({ type: 'status', state: 'listening' });
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(first.sent).toEqual([START, { type: 'stop' }]);
+
+    // A second dictation starts before the first one reports stopped.
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const second = FakeSocket.last!;
+    expect(second).not.toBe(first);
+    second.open();
+    second.receive({ type: 'status', state: 'listening' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+    // The first dictation's final text and stopped frame arrive now.
+    first.receive({ type: 'text', text: 'last words' });
+    first.receive({ type: 'status', state: 'stopped' });
+
+    // The first Enter reaches the field, and the second dictation keeps running.
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(reached).toEqual(['last words']);
+
+    // The second dictation's own stop then finishes; nothing else is delivered.
+    second.receive({ type: 'status', state: 'stopped' });
+    expect(input.value).toBe('last words');
+    document.removeEventListener('keydown', listener);
+    input.remove();
+  });
+
+  it('ACC-KEYS-84-ENTER: the replayed Enter keeps the modifiers it was pressed with, so a modified Enter reaches its shortcut', async () => {
+    const { commands } = await activate();
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const reached: KeyboardEvent[] = [];
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(event as KeyboardEvent);
+      }
+    };
+    document.addEventListener('keydown', listener);
 
     await commands.execute(TOGGLE_COMMAND);
     await flush();
-    FakeSocket.last!.open();
-    FakeSocket.last!.receive({ type: 'status', state: 'listening' });
-    const letter = press({ key: 'a', keyCode: 65 });
-    document.removeEventListener('keydown', listener);
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+
+    // Ctrl+Enter stops dictation and is consumed, as Enter is.
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
     expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
-    expect(letter.defaultPrevented).toBe(true);
-    expect(reached).toEqual(['Enter']);
+
+    // The replay reaches the field as the Enter would without dictation: with Ctrl still held.
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(reached.length).toBe(1);
+    expect(reached[0].ctrlKey).toBe(true);
+    document.removeEventListener('keydown', listener);
+    input.remove();
   });
 
   it('ACC-AUDIO-24-ENABLE ACC-AUDIO-25-RESTORE ACC-INIT-44-LOADING: start turns capture on and sends start; loading shows until listening; stop sends stop, and capture goes off after status stopped', async () => {

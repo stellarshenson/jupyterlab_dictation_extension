@@ -272,3 +272,18 @@ Packaging and runtime dependency declarations
   - log: 2026-12-01T21:36:36Z @kj closed
   - log: 2026-12-01T21:36:36Z @kj the published 0.8.64 wheel still lacks the dependency; the fix ships in the next release
 
+## Key bindings `KEYS`
+
+The keys that start, stop and pass through while dictation runs
+
+- log: 2026-12-02T13:18:06Z @kj category created
+
+- [x] `DEF-KEYS-21-ENTER-ORDER` **Enter reaches the target before the final text** - MAJOR; pressing Enter while dictating stops dictation, yet the Enter reaches the program before the final transcription is written, so the newline or the line runs before the last words; expected: the final text first, then the Enter; `src/index.ts`
+  - evidence: jest 111 passed; galata 74/74 with the three ACC-KEYS-84-ENTER cases; can-fail on HEAD: the new tests fail at defaultPrevented and the Enter arrives before the final text
+  - related: ACC-KEYS-84-ENTER
+  - repro: dictate into a notebook cell or terminal, press Enter, and watch the last words arrive after the newline or after the line ran
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-02T13:18:06Z @kj the capture keydown listener in src/index.ts calls stop() on Enter without preventDefault or stopPropagation, so the key reaches the focused target at once while the final text arrives later from the server
+  - log: 2026-12-02T13:18:06Z @kj added
+  - log: 2026-12-02T14:20:17Z @kj closed: fixed: the stopping Enter is consumed and replayed after status stopped, after the final text; a socket-less stop finishes and replays
+

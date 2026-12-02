@@ -88,6 +88,9 @@ interface ISession {
   /** The server reported status listening; the floating panel shows from then. */
   listening: boolean;
   done: boolean;
+  /** The Enter that stopped this dictation, at the target it was pressed in; it runs once the
+   * final text is written (ACC-KEYS-84-ENTER). */
+  replay: (() => void) | null;
 }
 
 /** A frame from the server websocket. */
@@ -155,6 +158,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let initialising = false;
     // The running dictation; a stopped one finishes on its own socket.
     let session: ISession | null = null;
+    // The replay of the Enter that stopped dictation is running; its keydown is no stopping key.
+    let replaying = false;
     // The last two characters written, across dictations: a terminal decides the space before a
     // new dictation's first segment from them, so a closing quote carried over still takes its
     // space.
@@ -216,6 +221,15 @@ const plugin: JupyterFrontEndPlugin<void> = {
       current.socket?.close();
       idle(current);
       release();
+      // The final text has been written; the Enter that stopped this dictation reaches its
+      // target, and its keydown is not taken for a stopping key.
+      replaying = true;
+      try {
+        current.replay?.();
+      } finally {
+        replaying = false;
+      }
+      current.replay = null;
     };
 
     // The focused element.
@@ -301,6 +315,86 @@ const plugin: JupyterFrontEndPlugin<void> = {
           ]
         });
       }
+    };
+
+    // What the Enter that stopped dictation does once the final text is written: the newline,
+    // line submit or field action it would have had, with its modifiers, so Ctrl+Enter and
+    // Shift+Enter reach JupyterLab's own bindings (ACC-KEYS-84-ENTER). A target that left the
+    // page while dictation stopped takes nothing.
+    const enterReplay = (event: KeyboardEvent): (() => void) | null => {
+      const active = focused();
+      const kind = targetKind(active);
+      const modified =
+        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
+      // The original keydown at the element it was pressed on: an untrusted keydown has no
+      // default action; the shortcuts and the target's own listeners act on it instead.
+      const keydown = (target: Element) =>
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: event.key,
+            keyCode: event.keyCode,
+            ctrlKey: event.ctrlKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            metaKey: event.metaKey,
+            bubbles: true,
+            cancelable: true,
+            composed: true
+          })
+        );
+      if (kind === 'editor') {
+        const editor = focusedEditor();
+        if (!editor?.replaceSelection) {
+          return null;
+        }
+        if (modified) {
+          return () => {
+            if (editor.host.isConnected) {
+              keydown(active!);
+            }
+          };
+        }
+        const replace = editor.replaceSelection.bind(editor);
+        return () => {
+          if (editor.host.isConnected) {
+            replace('\n');
+            const view = EditorView.findFromDOM(editor.host);
+            view?.dispatch({
+              effects: EditorView.scrollIntoView(view.state.selection.main, {
+                xMargin: 0,
+                yMargin: 0
+              })
+            });
+          }
+        };
+      }
+      if (kind === 'terminal') {
+        const terminal = focusedTerminal(active);
+        if (!terminal) {
+          return null;
+        }
+        if (modified) {
+          return () => {
+            if (terminal.node.isConnected) {
+              keydown(active!);
+            }
+          };
+        }
+        return () => {
+          if (terminal.node.isConnected) {
+            terminal.content.session.send({ type: 'stdin', content: ['\r'] });
+          }
+        };
+      }
+      if (kind === 'input') {
+        const input = active as HTMLInputElement | HTMLTextAreaElement;
+        return () => {
+          if (input.isConnected) {
+            keydown(input);
+          }
+        };
+      }
+      return null;
     };
 
     // Shows the words that are not final yet where write would put them, in place of the
@@ -439,7 +533,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
         last: lastWritten,
         progress: '',
         listening: false,
-        done: false
+        done: false,
+        replay: null
       };
       session = current;
       setRunning(true);
@@ -504,8 +599,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
       idle(current);
       if (current.socket?.readyState === WebSocket.OPEN) {
         current.socket.send(JSON.stringify({ type: 'stop' }));
-      } else if (current.socket) {
-        finish(current); // not open yet, so nothing runs on the server
+      } else {
+        finish(current); // no socket, or not open: nothing runs on the server
       }
     };
 
@@ -587,14 +682,15 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     // Any key press stops dictation. A modifier alone is the start of a chord, and the
     // dictation key and Enter or Space on the focused button stop it through the command -
-    // stopping here too would start it again. Enter stops dictation and reaches the focused
-    // editor, terminal or field as it would without dictation (ACC-KEYS-84-ENTER); every
-    // other stopping key is consumed.
+    // stopping here too would start it again. Every stopping key is consumed; an Enter is
+    // recorded and replayed at its target once the final text is written (ACC-KEYS-84-ENTER),
+    // and the replay's own keydown is not a stopping key.
     document.addEventListener(
       'keydown',
       event => {
         if (
           !running ||
+          replaying ||
           CommandRegistry.isModifierKeyPressed(event) ||
           ((event.key === 'Enter' || event.key === ' ') &&
             (event.target as Element).closest?.('.jp-Dictation-button'))
@@ -608,10 +704,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
             binding.keys.includes(keystroke)
         );
         if (!ownKey) {
-          if (event.key !== 'Enter') {
-            // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
-            event.preventDefault();
-            event.stopPropagation();
+          // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === 'Enter' && session) {
+            session.replay = enterReplay(event);
           }
           stop();
         }

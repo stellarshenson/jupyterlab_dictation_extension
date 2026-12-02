@@ -2,6 +2,15 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.67] - 2026-12-02
+
+### Fixed
+
+- Pressing Enter while dictation runs consumes the key, writes the final transcription, then delivers the Enter: a notebook cell gains its newline after the final words, and a terminal runs the line with them
+- A stopping Enter with Ctrl, Shift or Alt keeps its modifier and reaches its JupyterLab binding after the final text, such as Shift+Enter running the cell
+- An Enter pressed while dictation is still starting is replayed at its target instead of being lost
+- A replayed Enter from an earlier dictation no longer stops a new dictation
+
 ## [0.8.66] - 2026-12-02
 
 ### Added

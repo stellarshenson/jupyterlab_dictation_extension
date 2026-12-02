@@ -43,21 +43,25 @@ async function start(page: IJupyterLabPageFixture): Promise<void> {
   );
 }
 
-// Opens the notebook and puts the caret in its first cell.
+// Opens the notebook and puts the caret in its first cell; with `shouldStart` its kernel starts.
 async function cell(
   page: IJupyterLabPageFixture,
   tmpPath: string,
-  name: string
+  name: string,
+  shouldStart = false
 ): Promise<void> {
   const path = `${tmpPath}/${name}`;
   await page.contents.uploadContent(NOTEBOOK, 'text', path);
-  await page.evaluate(async notebook => {
-    await (window as any).jupyterapp.commands.execute('docmanager:open', {
-      path: notebook,
-      factory: 'Notebook',
-      kernelPreference: { shouldStart: false }
-    });
-  }, path);
+  await page.evaluate(
+    async options => {
+      await (window as any).jupyterapp.commands.execute('docmanager:open', {
+        path: options.path,
+        factory: 'Notebook',
+        kernelPreference: { shouldStart: options.shouldStart }
+      });
+    },
+    { path, shouldStart }
+  );
   await page.locator('.jp-Notebook .jp-Cell .cm-content').first().click();
   await expect(page.locator('.jp-Notebook .cm-editor.cm-focused')).toHaveCount(
     1
@@ -155,7 +159,7 @@ test('ACC-KEYS-16-ANYKEY: a modifier alone does not stop dictation; a letter sto
   ).toBe('');
 });
 
-test('ACC-KEYS-84-ENTER: Enter stops dictation and puts a newline in the notebook cell', async ({
+test('ACC-KEYS-84-ENTER: Enter stops dictation and puts a newline in the notebook cell after the final text', async ({
   page,
   tmpPath,
   dictation
@@ -165,9 +169,11 @@ test('ACC-KEYS-84-ENTER: Enter stops dictation and puts a newline in the noteboo
   await expect.poll(() => dictation.received).toEqual([START]);
   await expect(page.locator(PANEL)).toBeVisible();
 
+  // The server answers the stop with the final text, then status stopped.
+  dictation.stopText = 'final words';
   await page.keyboard.press('Enter');
-  // Enter stops dictation and still reaches the cell: a newline, nothing consumed.
   expect(await isRunning(page)).toBe(false);
+  // The final text was written first, and the Enter followed it as a newline.
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -176,10 +182,41 @@ test('ACC-KEYS-84-ENTER: Enter stops dictation and puts a newline in the noteboo
         ).jupyterapp.shell.currentWidget.content.activeCell.editor.model.sharedModel.getSource()
       )
     )
-    .toBe('\n');
+    .toBe('final words\n');
 });
 
-test('ACC-KEYS-84-ENTER: Enter stops dictation and submits the line at the terminal', async ({
+test('ACC-KEYS-84-ENTER: a stopping Shift+Enter runs the cell after the final text, as Shift+Enter does without dictation', async ({
+  page,
+  tmpPath,
+  dictation
+}) => {
+  await cell(page, tmpPath, 'dictation-shift-enter.ipynb', true);
+  await page.waitForFunction(
+    () => (window as any).jupyterapp.shell.currentWidget.sessionContext.isReady
+  );
+  // The executed cell, which run-cell-and-select-next leaves for the new cell below it.
+  await page.evaluate(() => {
+    (window as any).dictationCell = (
+      window as any
+    ).jupyterapp.shell.currentWidget.content.activeCell;
+  });
+  await start(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(page.locator(PANEL)).toBeVisible();
+
+  // The server answers the stop with the final text, then status stopped.
+  dictation.stopText = 'final words';
+  await page.keyboard.press('Shift+Enter');
+  expect(await isRunning(page)).toBe(false);
+  // The replayed Shift+Enter reached the notebook's run binding, not the cell text: the cell ran.
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).dictationCell.model.executionCount)
+    )
+    .toBe(1);
+});
+
+test('ACC-KEYS-84-ENTER: Enter stops dictation and submits the terminal line with the final text in it', async ({
   page,
   tmpPath,
   dictation
@@ -195,8 +232,9 @@ test('ACC-KEYS-84-ENTER: Enter stops dictation and submits the line at the termi
         ?.connectionStatus === 'connected'
   );
   await page.locator('.jp-Terminal').click();
-  // Typed before dictation starts: a letter typed while it runs stops it.
-  await page.keyboard.type('echo dictation enter');
+  // Typed before dictation starts: a letter typed while it runs stops it; the final text
+  // completes the line, which the stopping Enter submits only after it is written.
+  await page.keyboard.type('echo ');
   await start(page);
   await expect.poll(() => dictation.received).toEqual([START]);
   await expect(page.locator(PANEL)).toBeVisible();
@@ -210,9 +248,11 @@ test('ACC-KEYS-84-ENTER: Enter stops dictation and submits the line at the termi
         (_, i) => buffer.getLine(i)?.translateToString(true) ?? ''
       );
     });
+  // The server answers the stop with the final text, then status stopped.
+  dictation.stopText = 'dictation enter';
   await page.keyboard.press('Enter');
   expect(await isRunning(page)).toBe(false);
-  // The shell ran the line: its output reads the words without the command echo in front.
+  // The shell ran the line with the final text: the Enter was sent after the text as input.
   await expect
     .poll(async () => (await lines()).includes('dictation enter'))
     .toBe(true);
