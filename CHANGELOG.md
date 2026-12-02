@@ -2,6 +2,21 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.66] - 2026-12-02
+
+### Added
+
+- `jupyterlab-dictation transcribe -` reads the audio or video from standard input and prints the transcript on standard output; `--output` writes it to that file instead, and a recording pipe works: `rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -`
+
+### Changed
+
+- The shipped agent skill shows the recording pipe among its common invocations
+
+### Fixed
+
+- A piped transcription is read only after the output-file, model and self-test checks, so a refusal no longer discards the recording just made
+- A piped input that holds no audio or cannot be decoded is refused with the recording recipe, while a file input keeps the file advice
+
 ## [0.8.65] - 2026-12-02
 
 ### Changed

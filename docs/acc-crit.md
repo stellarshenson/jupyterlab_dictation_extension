@@ -822,4 +822,11 @@ jupyterlab-dictation, the command-line tool that initialises, configures and res
   - test: pytest jupyterlab_dictation_extension/tests/test_cli.py::test_transcribes_a_file_to_a_text_file
   - log: 2026-12-01T12:07:04Z @kj added
   - log: 2026-12-01T14:44:58Z @kj closed
+- [x] `ACC-CLI-101-STDIN` **The CLI transcribes audio from standard input** - MEDIUM; jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the skill shows the pipe rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -
+  - evidence: 3 named tests pass; full pytest 128 passed; lint:check exit 0; real Bark over a sox WAV pipe printed REFERENCE's 17 words, --output wrote the file, an empty pipe was refused; skill 29 lines with the rec recipe on line 18; realrun.json and verify.json
+  - test: pytest jupyterlab_dictation_extension/tests/test_cli.py::test_standard_input_is_transcribed_and_printed_acc_cli_101_stdin, ::test_standard_input_with_output_writes_the_file_acc_cli_101_stdin, ::test_empty_standard_input_is_refused_acc_cli_101_stdin
+  - log: 2026-12-02T11:57:25Z @kj added
+  - log: 2026-12-02T11:59:06Z @kj edited test "pytest test_cli.py: transcribe - prints the transcript to stdout, writes --output, refuses empty stdin" -> "pytest jupyterlab_dictation_extension/tests/test_cli.py::test_standard_input_is_transcribed_and_printed_acc_cli_101_stdin, ::test_standard_input_with_output_writes_the_file_acc_cli_101_stdin, ::test_empty_standard_input_is_refused_acc_cli_101_stdin"
+  - log: 2026-12-02T12:13:26Z @kj edited text "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the agent skill's recipes show the recording pipe rec -q - trim 0 10 | jupyterlab-dictation transcribe -" -> "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the skill shows the pipe rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
+  - log: 2026-12-02T12:13:26Z @kj closed
 

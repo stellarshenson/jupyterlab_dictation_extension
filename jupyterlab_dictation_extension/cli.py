@@ -3,12 +3,13 @@
 Every command but transcribe talks to the lab's own Jupyter server, chosen by the rule of the
 jupyterlab-extension skill (references/reaching-a-running-lab.md): _server_list, _pick_server, _base_url
 and _token follow jupyterlab_passkey_extension/cli.py. The token goes in the Authorization header only.
-transcribe runs locally: it decodes the file with PyAV and runs the model in this process.
+transcribe runs locally: it decodes the file, or standard input, with PyAV and runs the model in this process.
 """
 
 import argparse
 import asyncio
 import functools
+import io
 import json
 import os
 import re
@@ -353,14 +354,18 @@ def _spaced(before, text):
     return f" {text}" if joins and not attaches else text
 
 
-def _decode(path):
-    """The file's audio as 16 kHz mono s16le PCM; PyAV's wheels bundle FFmpeg, and no ffmpeg binary is needed."""
+def _decode(path, data=None):
+    """The file's audio as 16 kHz mono s16le PCM, or data, the bytes of standard input; PyAV's wheels bundle
+    FFmpeg, and no ffmpeg binary is needed."""
+    piped = data is not None
+    name = "standard input" if piped else path
     pcm = bytearray()
     try:
-        with av.open(str(path)) as container:
+        with av.open(io.BytesIO(data) if piped else str(path)) as container:
             stream = next(iter(container.streams.audio), None)
             if stream is None:
-                raise Fail(f"{path} holds no audio track - pass a file with sound, such as mp3, mp4, m4a or ogg")
+                tail = f"pipe the audio in: {RECIPE}" if piped else "pass a file with sound, such as mp3, mp4, m4a or ogg"
+                raise Fail(f"{name} holds no audio track - {tail}")
             resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
             for frame in container.decode(stream):
                 for piece in resampler.resample(frame):
@@ -368,15 +373,15 @@ def _decode(path):
             for piece in resampler.resample(None):
                 pcm += piece.to_ndarray().tobytes()
     except av.error.FFmpegError as error:
-        raise Fail(
-            f"cannot decode {path}: {error} - pass a file ffmpeg reads, such as mp3, mp4, m4a or ogg"
-        ) from None
+        tail = f"pipe the audio in: {RECIPE}" if piped else "pass a file ffmpeg reads, such as mp3, mp4, m4a or ogg"
+        raise Fail(f"cannot decode {name}: {error} - {tail}") from None
     return bytes(pcm)
 
 
-async def _transcribe_file(source, output, entry, language, punctuation):
-    """Decode source, run the model over the whole audio, and write the joined final text to output."""
-    pcm = _decode(source)
+async def _transcribe_file(source, output, entry, language, punctuation, data=None):
+    """Decode source - a file, or the data of standard input - run the model over the whole audio, and write
+    the joined final text to output; with output None it goes to standard output."""
+    pcm = _decode(source, data)
     model = model_for(entry)
     await model.load()
     deltas = []
@@ -384,15 +389,31 @@ async def _transcribe_file(source, output, entry, language, punctuation):
     text = ""
     for delta in deltas:
         text += _spaced(text, delta)
-    output.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+    text = text.rstrip("\n") + "\n"
+    if output is None:
+        sys.stdout.write(text)
+    else:
+        output.write_text(text, encoding="utf-8")
+
+
+# The documented pipe: sox writes a WAV header a pipe can carry only with -t wav, and trim ends rec by itself,
+# which closes the pipe; Ctrl+C would signal the CLI too.
+RECIPE = "rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
 
 
 def cmd_transcribe(a):
-    source = Path(a.file)
-    if not source.is_file():
-        raise Fail(f"{source} is not a file - pass the audio or video file to transcribe")
-    output = Path(a.output) if a.output else source.with_suffix(".txt")
-    if output.exists() and not a.force:
+    data = None
+    if a.file == "-":
+        if sys.stdin.isatty():
+            raise Fail(f"standard input is a terminal - pipe the audio in: {RECIPE}")
+        source = None
+        output = Path(a.output) if a.output else None
+    else:
+        source = Path(a.file)
+        if not source.is_file():
+            raise Fail(f"{source} is not a file - pass the audio or video file to transcribe")
+        output = Path(a.output) if a.output else source.with_suffix(".txt")
+    if output is not None and output.exists() and not a.force:
         raise Fail(f"{output} exists - pass --force to overwrite it")
     settings = _lab_settings()
     model_id = a.model or (settings or {}).get("model")
@@ -410,8 +431,13 @@ def cmd_transcribe(a):
         )
     language = a.language or (settings or {}).get("language") or entry["languages"][0]
     punctuation = True if settings is None else bool(settings.get("punctuation", True))
-    asyncio.run(_transcribe_file(source, output, entry, language, punctuation))
-    print(output)
+    if a.file == "-":
+        data = sys.stdin.buffer.read()
+        if not data:
+            raise Fail(f"standard input is empty - pipe the audio in: {RECIPE}")
+    asyncio.run(_transcribe_file(source, output, entry, language, punctuation, data))
+    if output is not None:
+        print(output)
     return 0
 
 
@@ -428,7 +454,7 @@ def _parser():
         prog="jupyterlab-dictation",
         description="Dictation of the running JupyterLab from the command line: speech to text in the browser tab "
         "the user works in. Every command but transcribe talks to the lab's own Jupyter server; transcribe "
-        "decodes a file and runs the model in this process.",
+        "decodes a file, or standard input, and runs the model in this process.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=f"""environment:
   JUPYTER_SERVER_URL, JUPYTER_SERVER_ROOT  name the lab; every JupyterLab terminal sets both
@@ -446,7 +472,8 @@ examples:
   jupyterlab-dictation init --accept-licence # after the user accepted the licence
   jupyterlab-dictation start
   jupyterlab-dictation stop
-  jupyterlab-dictation transcribe talk.mp3   # writes talk.txt; no lab needed""",
+  jupyterlab-dictation transcribe talk.mp3   # writes talk.txt; no lab needed
+  {RECIPE}   # standard input: prints the transcript""",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -529,20 +556,25 @@ examples:
     transcribe = _sub(
         sub,
         "transcribe",
-        "write the transcript of an audio or video file to a text file",
-        "Decodes FILE with the chosen model in this process, no running lab needed, and writes its transcript "
-        "as UTF-8 to a text file: the input path with .txt in place of its suffix, or --output. Any audio or "
-        "video file ffmpeg reads works - mp3, mp4, m4a, ogg and the rest - resampled to the model's 16 kHz "
-        "mono. --model and --language override the dictation settings of a reachable lab; with no lab and no "
-        "--model the command lists the models. The model must have passed its self-test (init), and an "
-        "existing output file is refused without --force. Prints the written path.",
-        "examples:\n  jupyterlab-dictation transcribe talk.mp3\n"
+        "write the transcript of an audio or video file, or of standard input, to text",
+        "Decodes FILE with the chosen model in this process, no running lab needed. FILE - reads the audio "
+        "or video from standard input: the transcript goes to standard output unless --output names a file. "
+        "Any audio or video file ffmpeg reads works - mp3, mp4, m4a, ogg and the rest - resampled to the "
+        "model's 16 kHz mono. A file writes its transcript as UTF-8 to a text file: the input path with .txt "
+        "in place of its suffix, or --output. --model and --language override the dictation settings of a "
+        "reachable lab; with no lab and no --model the command lists the models. The model must have passed "
+        "its self-test (init), and an existing output file is refused without --force. Prints the written "
+        "path, and nothing but the transcript on standard output for -.",
+        f"examples:\n  jupyterlab-dictation transcribe talk.mp3\n"
+        f"  {RECIPE}   # 10 s of microphone to the transcript on standard output\n"
         f"  jupyterlab-dictation transcribe talk.mp4 --model {ids[1]} --output talk.txt --force",
     )
-    transcribe.add_argument("file", metavar="FILE", help="the audio or video file to transcribe")
+    transcribe.add_argument("file", metavar="FILE", help="the audio or video file to transcribe, or - for standard input")
     transcribe.add_argument("--model", metavar="ID", help="a model id; default: the dictation settings")
     transcribe.add_argument("--language", metavar="CODE", help="the language spoken; default: the dictation settings")
-    transcribe.add_argument("--output", metavar="PATH", help="the text file to write; default: FILE with .txt")
+    transcribe.add_argument(
+        "--output", metavar="PATH", help="the text file to write; default: FILE with .txt, or standard output for -"
+    )
     transcribe.add_argument("--force", action="store_true", help="overwrite PATH when it exists")
     transcribe.set_defaults(run=cmd_transcribe)
     return parser

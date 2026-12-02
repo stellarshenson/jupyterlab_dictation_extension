@@ -3,10 +3,12 @@ pytest-jupyter server. A fake `jupyter` first on PATH lists the servers; each co
 test server answers on the test's own event loop."""
 
 import asyncio
+import io
 import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 
@@ -667,3 +669,111 @@ async def test_the_language_reaches_the_model_acc_cli_98_transcribe(tmp_path, ca
 
     assert code == 0, err
     assert transcribing and {language for _, language in transcribing} == {"en"}
+
+
+# ---- ACC-CLI-101-STDIN ----
+
+
+class Stdin:
+    """Standard input as the command sees it: a pipe carrying bytes, or a terminal it must never read."""
+
+    def __init__(self, data=b"", terminal=False):
+        self.data = data
+        self.terminal = terminal
+
+    @property
+    def buffer(self):
+        if self.terminal:
+            raise AssertionError("standard input was read from a terminal")
+        return io.BytesIO(self.data)
+
+    def isatty(self):
+        return self.terminal
+
+
+async def test_standard_input_is_transcribed_and_printed_acc_cli_101_stdin(
+    bark_cache, servers, tmp_path, capsys, monkeypatch
+):
+    servers()
+    monkeypatch.chdir(tmp_path)  # a text file a path-less input could produce would land here
+    monkeypatch.setattr(sys, "stdin", Stdin(SAMPLE.read_bytes()))
+
+    code, out, err = await run(capsys, "transcribe", "-", "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 0, err
+    assert words(out) == words(REFERENCE)
+    assert not list(tmp_path.glob("*.txt"))  # no transcript file beside the pipe
+
+
+async def test_standard_input_with_output_writes_the_file_acc_cli_101_stdin(
+    transcribing, servers, tmp_path, capsys, monkeypatch
+):
+    servers()
+    output = tmp_path / "notes.txt"
+    monkeypatch.setattr(sys, "stdin", Stdin(SAMPLE.read_bytes()))
+
+    code, out, err = await run(
+        capsys, "transcribe", "-", "--model", "bark-3.0-clean", "--language", "en", "--output", str(output)
+    )
+
+    assert code == 0, err
+    assert words(output.read_text()) == ["mister", "quilter"]
+    assert out.strip() == str(output)
+
+
+async def test_empty_standard_input_is_refused_acc_cli_101_stdin(transcribing, servers, capsys, monkeypatch):
+    servers()
+    recipe = "rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
+
+    for standin in (Stdin(), Stdin(terminal=True)):
+        monkeypatch.setattr(sys, "stdin", standin)
+
+        code, out, err = await run(capsys, "transcribe", "-", "--model", "bark-3.0-clean", "--language", "en")
+
+        assert code == 1
+        assert "standard input" in err and recipe in err, err
+
+
+async def test_non_audio_standard_input_is_refused_with_the_recipe_acc_cli_101_stdin(
+    transcribing, servers, capsys, monkeypatch
+):
+    servers()
+    recipe = "rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
+    monkeypatch.setattr(sys, "stdin", Stdin(b"not audio\n"))
+
+    code, out, err = await run(capsys, "transcribe", "-", "--model", "bark-3.0-clean", "--language", "en")
+
+    assert code == 1
+    assert "standard input" in err and recipe in err, err
+
+
+class UnreadStdin:
+    """Standard input that fails the test when read: its buffer raises."""
+
+    def __init__(self):
+        self.reads = 0
+
+    @property
+    def buffer(self):
+        self.reads += 1
+        raise AssertionError("standard input was read")
+
+    def isatty(self):
+        return False
+
+
+async def test_an_existing_output_is_refused_before_standard_input_is_read_acc_cli_101_stdin(
+    transcribing, servers, tmp_path, capsys, monkeypatch
+):
+    servers()
+    output = tmp_path / "notes.txt"
+    output.write_text("kept\n")
+    pipe = UnreadStdin()
+    monkeypatch.setattr(sys, "stdin", pipe)
+
+    code, out, err = await run(
+        capsys, "transcribe", "-", "--output", str(output), "--model", "bark-3.0-clean", "--language", "en"
+    )
+
+    assert code == 1
+    assert "exists" in err and pipe.reads == 0, err
