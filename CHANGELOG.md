@@ -2,6 +2,13 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.68] - 2026-12-04
+
+### Fixed
+
+- The Settings Editor lists the extension as Dictation with its waveform icon, instead of the npm package id with the default gear
+- The README names the Settings Editor entry Dictation, the name the editor shows
+
 ## [0.8.67] - 2026-12-02
 
 ### Fixed

@@ -287,3 +287,18 @@ The keys that start, stop and pass through while dictation runs
   - log: 2026-12-02T13:18:06Z @kj added
   - log: 2026-12-02T14:20:17Z @kj closed: fixed: the stopping Enter is consumed and replayed after status stopped, after the final text; a socket-less stop finishes and replays
 
+## Settings entry `ENTRY`
+
+The extension's entry in the Settings Editor list
+
+- log: 2026-12-03T20:15:22Z @kj category created
+
+- [x] `DEF-ENTRY-22-NAME-ICON` **Settings Editor entry shows the npm id and a gear icon** - MEDIUM; the Settings Editor shows "@stellarshenson/jupyterlab-dictation-extension" with the default gear icon where the audio extension shows "Audio Capture" and its microphone; cause: schema/plugin.json sets title and description to the package id and sets no jupyter.lab.setting-icon; fix: title "Dictation", description "Settings for the dictation extension." and the dictation:waveform icon; schema/plugin.json
+  - evidence: full Galata 77/77 at 4 workers, the 5-test settings spec green: the entry reads Dictation with the waveform icon; on HEAD's schema NAME-ICON and FIND failed on the npm-id label
+  - related: ACC-ENTRY-102-SHOWN
+  - repro: open Settings -> Settings Editor; the dictation entry reads "@stellarshenson/jupyterlab-dictation-extension" and shows a gear icon
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-03T20:15:22Z @kj schema/plugin.json sets title to the package id and sets no jupyter.lab.setting-icon; the Settings Editor shows the plugin id and its default settingsIcon when either is absent
+  - log: 2026-12-03T20:15:22Z @kj added
+  - log: 2026-12-03T21:07:05Z @kj closed
+

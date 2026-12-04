@@ -835,3 +835,19 @@ jupyterlab-dictation, the command-line tool that initialises, configures and res
   - log: 2026-12-02T12:13:26Z @kj edited text "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the agent skill's recipes show the recording pipe rec -q - trim 0 10 | jupyterlab-dictation transcribe -" -> "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the skill shows the pipe rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
   - log: 2026-12-02T12:13:26Z @kj closed
 
+## Settings entry `ENTRY`
+
+The extension's entry in the Settings Editor list
+
+- log: 2026-12-03T20:19:15Z @kj category created
+
+- [x] `ACC-ENTRY-102-SHOWN` **Settings Editor entry shows the extension's name and icon** - LOW; the Settings Editor lists the extension as "Dictation" with the waveform icon dictation:waveform, not under its npm id with the default gear
+  - evidence: full Galata 77/77 at 4 workers; DEF-ENTRY-22-NAME-ICON, FIND and OPEN pass: the entry reads Dictation with the waveform icon, search finds it, opening it reaches Speech model and saves punctuation
+  - related: DEF-ENTRY-22-NAME-ICON
+  - test: open Settings -> Settings Editor; searching Dictation lists the entry named Dictation with the waveform path; opening it shows Speech model and Language and saves punctuation
+  - test-tags: FUNCTIONAL
+  - mechanism: 2026-12-03T20:19:15Z @kj schema/plugin.json sets title and jupyter.lab.setting-icon; the icon is the LabIcon dictation:waveform registered by waveformIcon in src/index.ts
+  - log: 2026-12-03T20:19:15Z @kj added
+  - log: 2026-12-03T21:07:04Z @kj edited test "open the Settings Editor; the entry reads Dictation and its svg path is M7 9v6M12 5v14M17 9v6" -> "open Settings -> Settings Editor; searching Dictation lists the entry named Dictation with the waveform path; opening it shows Speech model and Language and saves punctuation"
+  - log: 2026-12-03T21:07:05Z @kj closed
+

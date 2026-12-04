@@ -92,3 +92,80 @@ test('DEF-MODEL-15-INDENT: in the Settings Editor the label and the list of Lang
     await edges('Speech model', 'model')
   );
 });
+
+test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictation with the waveform icon', async ({
+  page
+}) => {
+  await page.goto();
+  await page.evaluate(() =>
+    (window as any).jupyterapp.commands.execute('settingeditor:open')
+  );
+  const entry = page.locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`);
+  await expect(entry.locator('.jp-PluginList-entry-label-text')).toHaveText(
+    'Dictation'
+  );
+  // The path of waveformIcon, the LabIcon "dictation:waveform" in src/index.ts.
+  await expect(entry.locator('svg path')).toHaveAttribute(
+    'd',
+    'M7 9v6M12 5v14M17 9v6'
+  );
+});
+
+test('DEF-ENTRY-22-FIND: a search for Dictation in the Settings Editor lists the extension under that name with the waveform icon', async ({
+  page
+}) => {
+  await page.goto();
+  await page.evaluate(() =>
+    (window as any).jupyterapp.commands.execute('settingeditor:open')
+  );
+  await page
+    .locator('.jp-PluginList input[placeholder="Search settings…"]')
+    .fill('Dictation');
+  const entry = page.locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`);
+  await expect(entry).toBeVisible();
+  await expect(entry.locator('.jp-PluginList-entry-label-text')).toHaveText(
+    'Dictation'
+  );
+  await expect(entry.locator('svg path')).toHaveAttribute(
+    'd',
+    'M7 9v6M12 5v14M17 9v6'
+  );
+});
+
+test("DEF-ENTRY-22-OPEN: the Dictation entry in the Settings Editor opens the extension's real settings, and changing punctuation saves", async ({
+  page
+}) => {
+  await page.goto();
+  await page.evaluate(() =>
+    (window as any).jupyterapp.commands.execute('settingeditor:open')
+  );
+  await page
+    .locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`)
+    .click({ timeout: 30000 });
+  await expect(
+    page.getByRole('heading', { name: 'Speech model', exact: true })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Language', exact: true })
+  ).toBeVisible();
+  const field = (key: string) =>
+    page.locator(`[id="jp-SettingsEditor-${PLUGIN}_${key}"]`);
+  await expect(field('model')).toBeVisible();
+  await expect(field('language')).toBeVisible();
+  /** The composite of punctuation once the form's change reaches the registry and the server. */
+  const saved = (value: boolean) =>
+    expect
+      .poll(() =>
+        page.evaluate(async plugin => {
+          const registry = await (window as any).galata.getPlugin(
+            '@jupyterlab/apputils-extension:settings'
+          );
+          return (await registry.get(plugin, 'punctuation')).composite;
+        }, PLUGIN)
+      )
+      .toBe(value);
+  await field('punctuation').uncheck();
+  await saved(false);
+  await field('punctuation').check();
+  await saved(true);
+});
