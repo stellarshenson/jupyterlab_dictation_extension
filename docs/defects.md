@@ -301,4 +301,12 @@ The extension's entry in the Settings Editor list
   - root-cause: 2026-12-03T20:15:22Z @kj schema/plugin.json sets title to the package id and sets no jupyter.lab.setting-icon; the Settings Editor shows the plugin id and its default settingsIcon when either is absent
   - log: 2026-12-03T20:15:22Z @kj added
   - log: 2026-12-03T21:07:05Z @kj closed
+- [x] `DEF-ENTRY-23-NAME-TEXT` **Settings Editor entry reads Dictation, must read Dictation Extension** - MINOR; the entry reads "Dictation"; the owner requires "Dictation Extension", which names the extension; fix: title and jupyter.lab.setting-icon-label "Dictation Extension"
+  - evidence: full Galata 77/77 at 4 workers with the entry named Dictation Extension; settings spec 5 passed; on HEAD schema 2 of the 5 failed: expected Dictation Extension, received Dictation
+  - related: ACC-ENTRY-102-SHOWN
+  - repro: open Settings -> Settings Editor; the dictation entry reads Dictation
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-04T02:13:15Z @kj schema/plugin.json sets title and jupyter.lab.setting-icon-label to "Dictation"
+  - log: 2026-12-04T02:13:15Z @kj added
+  - log: 2026-12-04T02:53:29Z @kj closed
 

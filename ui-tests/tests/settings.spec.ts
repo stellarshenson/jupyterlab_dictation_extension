@@ -93,7 +93,7 @@ test('DEF-MODEL-15-INDENT: in the Settings Editor the label and the list of Lang
   );
 });
 
-test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictation with the waveform icon', async ({
+test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictation Extension with the waveform icon', async ({
   page
 }) => {
   await page.goto();
@@ -102,7 +102,7 @@ test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictati
   );
   const entry = page.locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`);
   await expect(entry.locator('.jp-PluginList-entry-label-text')).toHaveText(
-    'Dictation'
+    'Dictation Extension'
   );
   // The path of waveformIcon, the LabIcon "dictation:waveform" in src/index.ts.
   await expect(entry.locator('svg path')).toHaveAttribute(
@@ -111,7 +111,7 @@ test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictati
   );
 });
 
-test('DEF-ENTRY-22-FIND: a search for Dictation in the Settings Editor lists the extension under that name with the waveform icon', async ({
+test('DEF-ENTRY-22-FIND: a search for Dictation in the Settings Editor lists the extension under the name Dictation Extension with the waveform icon', async ({
   page
 }) => {
   await page.goto();
@@ -124,7 +124,7 @@ test('DEF-ENTRY-22-FIND: a search for Dictation in the Settings Editor lists the
   const entry = page.locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`);
   await expect(entry).toBeVisible();
   await expect(entry.locator('.jp-PluginList-entry-label-text')).toHaveText(
-    'Dictation'
+    'Dictation Extension'
   );
   await expect(entry.locator('svg path')).toHaveAttribute(
     'd',
@@ -132,7 +132,7 @@ test('DEF-ENTRY-22-FIND: a search for Dictation in the Settings Editor lists the
   );
 });
 
-test("DEF-ENTRY-22-OPEN: the Dictation entry in the Settings Editor opens the extension's real settings, and changing punctuation saves", async ({
+test("DEF-ENTRY-22-OPEN: the Dictation Extension entry in the Settings Editor opens the extension's real settings, and changing punctuation saves", async ({
   page
 }) => {
   await page.goto();

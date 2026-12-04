@@ -841,13 +841,17 @@ The extension's entry in the Settings Editor list
 
 - log: 2026-12-03T20:19:15Z @kj category created
 
-- [x] `ACC-ENTRY-102-SHOWN` **Settings Editor entry shows the extension's name and icon** - LOW; the Settings Editor lists the extension as "Dictation" with the waveform icon dictation:waveform, not under its npm id with the default gear
-  - evidence: full Galata 77/77 at 4 workers; DEF-ENTRY-22-NAME-ICON, FIND and OPEN pass: the entry reads Dictation with the waveform icon, search finds it, opening it reaches Speech model and saves punctuation
+- [x] `ACC-ENTRY-102-SHOWN` **Settings Editor entry shows the extension's name and icon** - LOW; the Settings Editor lists the extension as "Dictation Extension" with the waveform icon dictation:waveform, not under its npm id with the default gear
+  - evidence: full Galata 77/77 at 4 workers; DEF-ENTRY-22 NAME-ICON, FIND and OPEN pass with the entry reading Dictation Extension and its waveform icon, found by a search for Dictation, opening to Speech model and a saved punctuation
   - related: DEF-ENTRY-22-NAME-ICON
-  - test: open Settings -> Settings Editor; searching Dictation lists the entry named Dictation with the waveform path; opening it shows Speech model and Language and saves punctuation
+  - related: DEF-ENTRY-23-NAME-TEXT
+  - test: open Settings -> Settings Editor; the entry reads Dictation Extension with the waveform path; searching Dictation lists it; opening it shows Speech model and Language and saves punctuation
   - test-tags: FUNCTIONAL
   - mechanism: 2026-12-03T20:19:15Z @kj schema/plugin.json sets title and jupyter.lab.setting-icon; the icon is the LabIcon dictation:waveform registered by waveformIcon in src/index.ts
   - log: 2026-12-03T20:19:15Z @kj added
   - log: 2026-12-03T21:07:04Z @kj edited test "open the Settings Editor; the entry reads Dictation and its svg path is M7 9v6M12 5v14M17 9v6" -> "open Settings -> Settings Editor; searching Dictation lists the entry named Dictation with the waveform path; opening it shows Speech model and Language and saves punctuation"
   - log: 2026-12-03T21:07:05Z @kj closed
+  - log: 2026-12-04T02:13:15Z @kj reopened: reopened; evidence retired: full Galata 77/77 at 4 workers; DEF-ENTRY-22-NAME-ICON, FIND and OPEN pass: the entry reads Dictation with the waveform icon, search finds it, opening it reaches Speech model and saves punctuation; reason: the owner requires the entry named Dictation Extension
+  - log: 2026-12-04T02:13:15Z @kj edited text "the Settings Editor lists the extension as "Dictation" with the waveform icon dictation:waveform, not under its npm id with the default gear" -> "the Settings Editor lists the extension as "Dictation Extension" with the waveform icon dictation:waveform, not under its npm id with the default gear"; test "open Settings -> Settings Editor; searching Dictation lists the entry named Dictation with the waveform path; opening it shows Speech model and Language and saves punctuation" -> "open Settings -> Settings Editor; the entry reads Dictation Extension with the waveform path; searching Dictation lists it; opening it shows Speech model and Language and saves punctuation"
+  - log: 2026-12-04T02:53:29Z @kj closed
 

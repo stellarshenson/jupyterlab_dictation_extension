@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.70] - 2026-12-04
+
+### Changed
+
+- The Settings Editor lists the extension as Dictation Extension instead of Dictation
+
 ## [0.8.69] - 2026-12-04
 
 ### Changed

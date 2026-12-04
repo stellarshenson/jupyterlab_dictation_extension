@@ -45,7 +45,7 @@ The second model is [NVIDIA Nemotron Speech Streaming EN 0.6B](https://huggingfa
 
 ## Settings
 
-In Settings → Settings Editor → Dictation:
+In Settings → Settings Editor → Dictation Extension:
 
 - **Speech model** (`model`) - the model from the extension's list; a model that has not passed initialisation opens the initialisation dialog on the next start
 - **Language** (`language`) - the language you speak, one the chosen model supports; both models support English (`en`) alone, and choosing a model without the saved language changes the language to one it supports

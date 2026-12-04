@@ -1,6 +1,6 @@
 {
   "jupyter.lab.setting-icon": "dictation:waveform",
-  "jupyter.lab.setting-icon-label": "Dictation",
+  "jupyter.lab.setting-icon-label": "Dictation Extension",
   "jupyter.lab.shortcuts": [
     {
       "command": "dictation:toggle",
@@ -24,7 +24,7 @@
       }
     ]
   },
-  "title": "Dictation",
+  "title": "Dictation Extension",
   "description": "Settings for the dictation extension.",
   "type": "object",
   "properties": {
