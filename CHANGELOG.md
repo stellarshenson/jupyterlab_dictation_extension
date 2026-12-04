@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [0.8.71] - 2026-12-04
+
+### Changed
+
+- No change since 0.8.70 except the version number
+
 ## [0.8.70] - 2026-12-04
 
 ### Changed
