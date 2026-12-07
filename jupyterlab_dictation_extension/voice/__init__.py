@@ -31,7 +31,8 @@ def data_dir():
 # The server user's cache: each model's files at their revision, shared with the transcription models.
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jupyterlab_dictation_extension"
 
-# The six presets the picker lists first, in the form name - gender - description; the model has 27.
+# The 27 voices of presets.npz at the pinned revision: the six described ones first, in the form
+# name - gender - description, then the other 21 by name alone.
 PRESETS = [
     {"name": "anna", "gender": "female", "description": "the voice tried first"},
     {"name": "alba", "gender": "female", "description": "default preset"},
@@ -39,7 +40,10 @@ PRESETS = [
     {"name": "caro_davy", "gender": "female", "description": "warm narrator"},
     {"name": "peter_yearsley", "gender": "male", "description": "measured narrator"},
     {"name": "stuart_bell", "gender": "male", "description": "gravelly narrator"},
-]
+] + [{"name": name} for name in (
+    "azelma", "charles", "cosette", "daan", "eponine", "estelle", "eve", "fantine", "george", "giovanni", "jane",
+    "javert", "jean", "juergen", "lola", "marius", "mary", "michael", "paul", "rafael", "vera",
+)]
 DEFAULT_PRESET = "anna"
 
 # The published package: its code and its weights come under different licences. files maps each

@@ -430,14 +430,22 @@
   min-width: 0;
 }
 
+/* The clip's path is cut at its start, so its file name stays (ACC-VOICE-168); the marks keep
+   the slashes and dots at the path's ends in place. */
 .jp-Dictation-voiceClipName {
-  display: inline-block;
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
-  color: var(--jp-ui-font-color2);
+  color: var(--jp-ui-font-color0);
+  font-weight: 400;
+  text-align: left;
   text-overflow: ellipsis;
-  vertical-align: bottom;
   white-space: nowrap;
+  direction: rtl;
+}
+
+.jp-Dictation-voiceClipName::before,
+.jp-Dictation-voiceClipName::after {
+  content: '\200e';
 }
 
 .jp-Dictation-voiceFile {
@@ -465,7 +473,8 @@
 }
 
 /* Speed: a number field with its steppers off (ACC-VOICE-108). */
-.jp-Dictation-voiceSpeedInput {
+.jp-Dictation-voiceSpeedInput,
+.jp-Dictation-voicePitchInput {
   width: 64px;
   padding: 2px 6px;
   border: 1px solid var(--jp-border-color2);
@@ -480,15 +489,18 @@
 }
 
 .jp-Dictation-voiceSpeedInput::-webkit-inner-spin-button,
-.jp-Dictation-voiceSpeedInput::-webkit-outer-spin-button {
+.jp-Dictation-voiceSpeedInput::-webkit-outer-spin-button,
+.jp-Dictation-voicePitchInput::-webkit-inner-spin-button,
+.jp-Dictation-voicePitchInput::-webkit-outer-spin-button {
   margin: 0;
   appearance: none;
 }
 
 /* The invalid edit: the control that blocks Save carries the error outline. */
 .jp-Dictation-voiceSpeedInput[aria-invalid='true'],
+.jp-Dictation-voicePitchInput[aria-invalid='true'],
 .jp-Dictation-voiceTextarea[aria-invalid='true'],
-.jp-Dictation-profileSourceField[data-invalid='true'] {
+.jp-Dictation-profileAction[aria-invalid='true'] {
   border-color: var(--jp-error-color1);
   outline: 1px solid var(--jp-error-color1);
   outline-offset: -1px;
@@ -501,7 +513,20 @@
 /* Play directly under the textarea, right-aligned (ACC-VOICE-112). */
 .jp-Dictation-voicePlayRow {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The Selected profile line fills the left of the Play row; a long name ends in an
+   ellipsis (ACC-VOICE-146). */
+.jp-Dictation-voiceSelected {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--jp-ui-font-size0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .jp-Dictation-voicePlay,
@@ -516,13 +541,6 @@
   font-size: var(--jp-ui-font-size1);
   font-weight: 600;
   cursor: pointer;
-}
-
-/* Play names its profile (ACC-VOICE-139); a long name ends in an ellipsis inside the card. */
-.jp-Dictation-voicePlayRow .jp-Dictation-voicePlay {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .jp-Dictation-voicePlay[aria-disabled='true'],
@@ -609,7 +627,8 @@
   box-sizing: border-box;
   width: 220px;
   max-width: 100%;
-  padding: 4px 8px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--jp-border-color2);
   border-radius: 2px;
   background: var(--jp-layout-color0);
@@ -637,6 +656,16 @@
     in srgb,
     var(--jp-brand-color1) 14%,
     var(--jp-profile-row-surface)
+  );
+}
+
+/* Keyboard focus on a row shows as its hover background (ACC-VOICE-160). */
+.jp-Dictation-profileRow:hover,
+.jp-Dictation-profileRow:has(.jp-Dictation-profileSelect:focus-visible) {
+  --jp-profile-row-surface: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 8%,
+    var(--jp-layout-color1)
   );
 }
 
@@ -680,6 +709,24 @@
   font-size: var(--jp-ui-font-size0);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The design system's state tag: outline in the state colour, uppercase text in font colour 1. */
+.jp-Dictation-profileStatus {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--jp-success-color1);
+  border-radius: 2px;
+  color: var(--jp-ui-font-color1);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: normal;
+  text-transform: uppercase;
+}
+
+.jp-Dictation-profileStatus[data-status='unconfigured'] {
+  border-color: var(--jp-warn-color1);
 }
 
 .jp-Dictation-profileActions {
@@ -821,6 +868,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
+  min-width: 0;
 }
 
 .jp-Dictation-profileSourceField .jp-Dictation-voiceNote {
@@ -835,15 +883,22 @@
   align-items: stretch;
 }
 
+/* The clip block's form row (ACC-VOICE-169): Clip and its path on a line of their own, then
+   Reference, Candidate and Upload clip on one centre line, every control the card's 24px and
+   font size, the hint under the Clip label. */
 .jp-Dictation-profileClipLine {
+  flex-basis: 100%;
   min-width: 0;
-  color: var(--jp-ui-font-color2);
-  font-size: var(--jp-ui-font-size0);
 }
 
-.jp-Dictation-profileClipLine b {
-  color: var(--jp-ui-font-color0);
-  font-weight: 600;
+.jp-Dictation-profileSourceField .jp-Dictation-profileAction {
+  font-size: var(--jp-ui-font-size1);
+}
+
+/* The select's focus outline is off in this card (ACC-VOICE-162), so its wrapper needs no room
+   for it, and Reference sits as far from its select as Candidate from its squares. */
+.jp-Dictation-voiceCard .jp-HTMLSelect.jp-DefaultStyle {
+  padding: 0;
 }
 
 /* The clip's reference candidates as numbered squares (ACC-VOICE-137) */
@@ -994,7 +1049,58 @@
   outline-offset: 1px;
 }
 
-.jp-Dictation-profileSelect:focus-visible {
-  outline: 2px solid var(--jp-brand-color1);
-  outline-offset: -2px;
+/* No ring around a profile row in any state (ACC-VOICE-160); the card class outranks
+   JupyterLab's .jp-ThemedContainer button:focus-visible, and the row background shows focus. */
+.jp-Dictation-voiceCard .jp-Dictation-profileSelect,
+.jp-Dictation-voiceCard .jp-Dictation-profileSelect:focus-visible {
+  border: none;
+  outline: none;
+}
+
+/* No frame around the card's selects, closed or open (ACC-VOICE-162). Chrome matches
+   :focus-visible on a select after a mouse click, so JupyterLab's focus outline framed it;
+   focus shows as its hover background. base-select draws the open list in the page, where its
+   border can go; elsewhere the browser's own list stays. The linters predate base-select. */
+/* stylelint-disable csstree/validator, selector-pseudo-element-no-unknown */
+.jp-Dictation-voiceCard .jp-HTMLSelect.jp-DefaultStyle select {
+  display: flex;
+  align-items: center;
+  appearance: base-select;
+}
+
+.jp-Dictation-voiceCard .jp-HTMLSelect.jp-DefaultStyle select:focus-visible {
+  outline: none;
+  background-color: var(--jp-layout-color2);
+}
+
+/* JupyterLab's caret span is the select's icon already. */
+.jp-Dictation-voiceCard .jp-HTMLSelect.jp-DefaultStyle select::picker-icon {
+  display: none;
+}
+
+.jp-Dictation-voiceCard .jp-HTMLSelect.jp-DefaultStyle select::picker(select) {
+  appearance: base-select;
+  border: none;
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color0);
+}
+/* stylelint-enable csstree/validator, selector-pseudo-element-no-unknown */
+
+/* The open list marks the option under the pointer or the keyboard, as the browser's list did. */
+.jp-Dictation-voiceCard
+  .jp-HTMLSelect.jp-DefaultStyle
+  select
+  > option:is(:hover, :focus-visible) {
+  outline: none;
+  background-color: var(--jp-layout-color3);
+}
+
+/* The clip block's Reference select takes the frame of Upload clip beside it, so it reads as a
+   control (ACC-VOICE-172); the preset picker stays frameless (ACC-VOICE-162). */
+.jp-Dictation-voiceCard
+  [data-source-field='clone']
+  .jp-HTMLSelect.jp-DefaultStyle
+  select {
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
 }

@@ -2,6 +2,30 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.21] - 2026-12-07
+
+### Added
+
+- Per-profile pitch factor beside the speed, 1.0 by default; at 1.0 no pitch processing runs
+- `--pitch` on `voice profile add`, `voice profile set` and `voice speak`
+- All 27 preset voices are selectable, shown by name, such as Caro Davy
+- Each profile row shows a status chip, ready or unconfigured; speech with an unconfigured profile is refused with what it lacks
+- The whole profile flow from the command line: `voice profile add`, `set` and `default`, clip upload with its candidates, and `--full-ref`
+- The clip block shows the server path of the clip file
+- There is always a default profile
+
+### Changed
+
+- The voice model groups download at the same time; each row shows its own progress and its own failure
+- The Play button reads Play, and the card shows the selected profile by name
+- The clip block follows one form layout, and its Reference dropdown has the same frame as Upload clip
+- The preset picker has no frame
+
+### Fixed
+
+- A selected profile row no longer shows a focus ring after Edit or Save
+- Switching a profile to Cloned clip with no clip no longer draws a red frame and a Candidate square
+
 ## [1.1.20] - 2026-12-07
 
 ### Added

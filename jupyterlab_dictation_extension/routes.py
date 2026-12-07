@@ -48,22 +48,26 @@ GET voice/status answers {"voice": runtime.status(), "transcription": [...]}, th
 entries as the models route reports them. POST voice/configure {"model": "core" | "enhancer" |
 "refenhancer", "accept_licence": bool} accepts the group's weights licence only for an explicit
 true, answers 400 and starts no download while that licence is not accepted and the request does
-not state it, 409 while another job runs, and 202 with the status once the download starts. The
-refenhancer's licence is accepted apart from the VelvetVoice licence of core and enhancer. DELETE
+not state it, 409 while that group's download runs, and 202 with the status once the download
+starts; the groups download at the same time. The refenhancer's licence is accepted apart from the
+VelvetVoice licence of core and enhancer. DELETE
 voice/models/<group> deletes the downloaded files of core, enhancer or refenhancer, keeps that
 group's licence acceptance and answers 204; another group gets 400, and 409 while a download or a
 speech runs. POST
 voice/speak {"text": ...} with optional profile, preset, clip, candidate, full, describe, speed,
-enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's player;
-without that player it answers 503, and 409 while a group the request needs is not ready. GET and
-PUT voice/defaults read and save the default voice and the default profile; GET and POST
-voice/profiles list and save named profiles and DELETE voice/profiles/<name> deletes one; POST
+pitch, enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's player;
+without that player it answers 503, and 409 while a group the request needs is not ready or the
+profile it uses is unconfigured. GET and PUT voice/defaults read and save the default voice and the
+default profile; while any profile exists one is the default, so PUT answers 400 for a null
+default_profile then, and 409 for an unconfigured one. GET and POST voice/profiles list and save named
+profiles, each with "status": "ready" when its voice is complete, else "unconfigured", computed on
+read; DELETE voice/profiles/<name> deletes one, and a deleted default passes to the next profile; POST
 voice/clips with the audio file as the body, and an optional name argument whose plain extension the
-kept file takes, returns the numbered silence-bounded candidates; GET voice/clips/<clip_id> answers
-the same clip_id, duration and candidates for a stored clip, candidates without start and end for a
-clip uploaded before the server kept them, 400 for an id that is not 32 lowercase hex digits and 404
-for a clip it does not hold. Every voice answer of a model group carries that group's files, state
-and usable flag.
+kept file takes, returns the numbered silence-bounded candidates and the kept file's absolute path; GET
+voice/clips/<clip_id> answers the same clip_id, duration, candidates and path for a stored clip, candidates
+without start and end for a clip uploaded before the server kept them, 400 for an id that is not 32
+lowercase hex digits and 404 for a clip it does not hold. Every voice answer of a model group carries that group's files, state
+and usable flag, and its download's done bytes and error.
 """
 
 import asyncio
@@ -250,6 +254,8 @@ class VoiceDefaultsHandler(APIHandler):
             raise tornado.web.HTTPError(400, str(error.args[0])) from None
         except ValueError as error:
             raise tornado.web.HTTPError(400, str(error)) from None
+        except RuntimeError as error:  # an unconfigured profile named as the default
+            raise tornado.web.HTTPError(409, str(error)) from None
         self.finish(json.dumps(config))
 
 
@@ -261,7 +267,8 @@ class VoiceProfilesHandler(APIHandler):
 
     @tornado.web.authenticated
     def get(self):
-        self.finish(json.dumps(self._manager.profiles()))
+        listed = {name: self._manager.listed(config) for name, config in self._manager.profiles().items()}
+        self.finish(json.dumps(listed))
 
     @tornado.web.authenticated
     def post(self):
@@ -271,7 +278,7 @@ class VoiceProfilesHandler(APIHandler):
             config = self._manager.save_profile(name, body)
         except ValueError as error:
             raise tornado.web.HTTPError(400, str(error)) from None
-        self.finish(json.dumps({"name": name, **config}))
+        self.finish(json.dumps({"name": name, **self._manager.listed(config)}))
 
 
 class VoiceProfileHandler(APIHandler):
@@ -310,7 +317,7 @@ class VoiceClipsHandler(APIHandler):
 
 
 class VoiceClipHandler(APIHandler):
-    """One stored clip, named by its id: its duration and its candidates."""
+    """One stored clip, named by its id: its duration, its candidates and its path."""
 
     def initialize(self, manager):
         self._manager = manager

@@ -55,12 +55,16 @@ def ready(data):
     return data
 
 
-def test_the_six_presets_and_the_published_models_acc_voice_104_presets():
+def test_the_27_presets_and_the_published_models_acc_voice_104_presets():
+    # The voices of presets.npz at the pinned revision: the six described ones first, the other 21 by name.
     assert [preset["name"] for preset in PRESETS] == [
         "anna", "alba", "bill_boerst", "caro_davy", "peter_yearsley", "stuart_bell",
+        "azelma", "charles", "cosette", "daan", "eponine", "estelle", "eve", "fantine", "george", "giovanni", "jane",
+        "javert", "jean", "juergen", "lola", "marius", "mary", "michael", "paul", "rafael", "vera",
     ]
     assert PRESETS[0] == {"name": "anna", "gender": "female", "description": "the voice tried first"}
-    assert PRESETS[-1] == {"name": "stuart_bell", "gender": "male", "description": "gravelly narrator"}
+    assert PRESETS[5] == {"name": "stuart_bell", "gender": "male", "description": "gravelly narrator"}
+    assert PRESETS[6:] == [{"name": preset["name"]} for preset in PRESETS[6:]]
     assert DEFAULT_PRESET == "anna"
     assert (CORE["id"], CORE["name"]) == ("velvet-voice-small-onnx", "VelvetVoice small")
     assert (CORE["code_licence"], CORE["weights_licence"]) == ("Apache-2.0", "CC-BY-4.0")
@@ -134,10 +138,10 @@ def test_status_reports_each_model_group_acc_voice_115_status(data):
 def test_defaults_round_trip_acc_voice_113_defaults(data):
     manager = VoiceManager(data)
     assert manager.defaults() == {
-        "source": "predefined", "preset": "anna", "speed": 1.0, "enhance": True, "normalise": True,
+        "source": "predefined", "preset": "anna", "speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True,
     }
     saved = {
-        "source": "predefined", "preset": "alba", "speed": 1.25, "enhance": False, "normalise": False,
+        "source": "predefined", "preset": "alba", "speed": 1.25, "pitch": 1.0, "enhance": False, "normalise": False,
     }
     assert manager.save_defaults(saved) == saved
     assert manager.defaults() == saved
@@ -148,8 +152,8 @@ def test_profiles_round_trip_acc_voice_114_profiles(data):
     manager = VoiceManager(data)
     assert manager.profiles() == {}
     profile = {"source": "predefined", "preset": "stuart_bell", "speed": 0.9, "normalise": False}
-    assert manager.save_profile("war", profile) == {**profile, "enhance": True}
-    assert manager.profiles() == {"war": {**profile, "enhance": True}}
+    assert manager.save_profile("war", profile) == {**profile, "pitch": 1.0, "enhance": True}
+    assert manager.profiles() == {"war": {**profile, "pitch": 1.0, "enhance": True}}
     manager.delete_profile("war")
     assert manager.profiles() == {}
     with pytest.raises(KeyError):
@@ -161,26 +165,30 @@ def test_profiles_round_trip_acc_voice_114_profiles(data):
 def test_inline_over_profile_over_default_acc_voice_114_profiles(data):
     manager = VoiceManager(data)
     manager.save_defaults({"source": "predefined", "preset": "alba", "speed": 1.2, "default_profile": None})
+    assert manager.resolve({"text": "hello"}) == {
+        "voice": {"type": "preset", "name": "alba"}, "speed": 1.2, "pitch": 1.0, "enhance": True, "normalise": True,
+    }
     manager.save_profile(
         "war", {"source": "predefined", "preset": "stuart_bell", "speed": 0.9, "enhance": False, "normalise": False}
     )
 
-    assert manager.resolve({"text": "hello"}) == {
-        "voice": {"type": "preset", "name": "alba"}, "speed": 1.2, "enhance": True, "normalise": True,
-    }
     assert manager.resolve({"text": "hello", "profile": "war"}) == {
-        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "enhance": False, "normalise": False,
+        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "pitch": 1.0, "enhance": False,
+        "normalise": False,
     }
     assert manager.resolve({"text": "hello", "profile": "war", "preset": "caro_davy", "speed": 1.5, "normalise": True}) == {
-        "voice": {"type": "preset", "name": "caro_davy"}, "speed": 1.5, "enhance": False, "normalise": True,
+        "voice": {"type": "preset", "name": "caro_davy"}, "speed": 1.5, "pitch": 1.0, "enhance": False,
+        "normalise": True,
     }
     assert manager.resolve({"text": "hello", "profile": "war", "enhance": True})["enhance"] is True
+    # A stored null default reads the first profile once one exists (ACC-VOICE-166).
     assert manager.defaults() == {
-        "source": "predefined", "preset": "alba", "speed": 1.2, "enhance": True, "normalise": True,
-        "default_profile": None,
+        "source": "predefined", "preset": "alba", "speed": 1.2, "pitch": 1.0, "enhance": True, "normalise": True,
+        "default_profile": "war",
     }
     assert manager.profiles()["war"] == {
-        "source": "predefined", "preset": "stuart_bell", "speed": 0.9, "enhance": False, "normalise": False,
+        "source": "predefined", "preset": "stuart_bell", "speed": 0.9, "pitch": 1.0, "enhance": False,
+        "normalise": False,
     }
     with pytest.raises(KeyError):
         manager.resolve({"text": "hello", "profile": "missing"})
@@ -195,27 +203,59 @@ def test_the_default_profile_applies_when_no_profile_is_named_acc_voice_125_defa
     # The first saved profile starts as the default profile.
     assert manager.defaults()["default_profile"] == "setrakian"
     assert manager.resolve({"text": "hello"}) == {
-        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "enhance": True, "normalise": True,
+        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "pitch": 1.0, "enhance": True, "normalise": True,
     }
-    # An explicit null default profile falls back to the saved defaults.
-    manager.save_defaults({**manager.defaults(), "default_profile": None})
-    assert manager.defaults()["default_profile"] is None
-    assert manager.resolve({"text": "hello"})["voice"] == {"type": "preset", "name": "alba"}
-    manager.save_defaults({**manager.defaults(), "default_profile": "setrakian"})
+    # While profiles exist the default profile cannot be cleared (ACC-VOICE-166).
+    with pytest.raises(ValueError):
+        manager.save_defaults({**manager.defaults(), "default_profile": None})
+    assert manager.defaults()["default_profile"] == "setrakian"
 
     # An explicit profile beats the default profile, and inline fields beat both.
     assert manager.resolve({"text": "hello", "profile": "dijkstra"})["voice"] == {
         "type": "preset", "name": "caro_davy",
     }
     assert manager.resolve({"text": "hello", "preset": "anna", "speed": 1.5}) == {
-        "voice": {"type": "preset", "name": "anna"}, "speed": 1.5, "enhance": True, "normalise": True,
+        "voice": {"type": "preset", "name": "anna"}, "speed": 1.5, "pitch": 1.0, "enhance": True, "normalise": True,
     }
 
     with pytest.raises(KeyError):
         manager.save_defaults({**manager.defaults(), "default_profile": "missing"})
+    # A deleted default passes to the next profile; the last one deleted leaves none (ACC-VOICE-166).
     manager.delete_profile("setrakian")
+    assert manager.defaults()["default_profile"] == "dijkstra"
+    manager.delete_profile("dijkstra")
     assert "default_profile" not in manager.defaults()
     assert manager.resolve({"text": "hello"})["voice"] == {"type": "preset", "name": "alba"}
+
+
+def test_a_profile_saved_without_pitch_reads_1_and_a_pitch_that_is_not_positive_is_refused_acc_voice_170_pitch(data):
+    manager = VoiceManager(data)
+    # A profile and saved defaults written before pitch existed; no file is migrated.
+    stored = {"war": {"source": "predefined", "preset": "stuart_bell", "speed": 0.9, "enhance": True, "normalise": True}}
+    (data / "profiles.json").write_text(json.dumps(stored), "utf-8")
+    (data / "defaults.json").write_text(json.dumps({
+        "source": "predefined", "preset": "alba", "speed": 1.0, "enhance": True, "normalise": True,
+        "default_profile": "war",
+    }), "utf-8")
+
+    assert manager.resolve({"text": "hello"})["pitch"] == 1.0
+    assert manager.listed(manager.profiles()["war"])["pitch"] == 1.0
+    assert json.loads((data / "profiles.json").read_text("utf-8")) == stored
+
+    # A new profile takes 1.0; the stored pitch beats it, the inline pitch beats both for that request only.
+    assert manager.save_profile("dijkstra", {"source": "predefined", "preset": "caro_davy"})["pitch"] == 1.0
+    assert manager.save_profile("war", {**stored["war"], "pitch": 0.85})["pitch"] == 0.85
+    assert manager.resolve({"text": "hello", "profile": "war"})["pitch"] == 0.85
+    assert manager.resolve({"text": "hello", "profile": "war", "pitch": 0.9})["pitch"] == 0.9
+    assert manager.profiles()["war"]["pitch"] == 0.85
+    assert manager.save_defaults({"source": "predefined", "preset": "alba", "pitch": 1.1})["pitch"] == 1.1
+
+    for value in (0, -1, "x", None, float("nan")):
+        with pytest.raises(ValueError, match="pitch must be"):
+            manager.save_profile("war", {**stored["war"], "pitch": value})
+        with pytest.raises(ValueError, match="pitch must be"):
+            manager.resolve({"text": "hello", "profile": "war", "pitch": value})
+    assert manager.profiles()["war"]["pitch"] == 0.85
 
 
 def test_a_bare_candidate_or_full_uses_the_saved_clip_acc_voice_106_refmode(data):

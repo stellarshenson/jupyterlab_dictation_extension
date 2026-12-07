@@ -2,10 +2,12 @@
 
 The manager owns the one long-lived worker of the voice runtime. A speak request resolves its
 voice inline, then from the named profile, then from the default profile, then from the saved
-default; an inline voice never changes any saved state. A clip folder stays while a profile or the
-saved defaults name its clip; once a write drops the last reference, and at server start for uploads
-never saved and unchanged for SWEEP_AGE seconds, the folder goes to the trash or is deleted, by the
-server's delete_to_trash setting.
+default; an inline voice never changes any saved state. A profile with no voice, or a clip with no
+part, is unconfigured: it speaks only with an inline voice and cannot be made the default. While any
+profile exists one is the default. A clip folder stays while a profile or the saved defaults name its
+clip; once a write drops the last reference, and at server start for uploads never saved and
+unchanged for SWEEP_AGE seconds, the folder goes to the trash or is deleted, by the server's
+delete_to_trash setting.
 """
 
 import io
@@ -38,7 +40,7 @@ log = logging.getLogger(__name__)
 SOURCES = ("predefined", "clone", "describe")
 PRESET_NAMES = {preset["name"] for preset in PRESETS}
 DEFAULT_VOICE = {
-    "source": "predefined", "preset": DEFAULT_PRESET, "speed": 1.0, "enhance": True, "normalise": True,
+    "source": "predefined", "preset": DEFAULT_PRESET, "speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True,
 }
 
 
@@ -71,19 +73,31 @@ class VoiceManager:
 
     def defaults(self):
         """The saved default voice, flags and default profile name; until a client saves one, anna at 1.0 with the
-        enhancer and normalisation on."""
+        enhancer and normalisation on. While any profile exists one is the default: the saved one, else the first
+        (ACC-VOICE-166)."""
         path = self.data / DEFAULTS
-        return json.loads(path.read_text("utf-8")) if path.is_file() else dict(DEFAULT_VOICE)
+        saved = json.loads(path.read_text("utf-8")) if path.is_file() else dict(DEFAULT_VOICE)
+        names = list(self.profiles())
+        if names and saved.get("default_profile") not in names:
+            saved["default_profile"] = names[0]
+        return saved
 
     def save_defaults(self, payload):
-        """Save the default voice; the payload may name a saved profile as the default, or null for none."""
+        """Save the default voice; the payload may name a ready saved profile as the default, and null only while
+        no profile exists."""
         config = self._config(payload)
         before = self._referenced()
+        profiles = self.profiles()
         previous = self.defaults().get("default_profile")
         if "default_profile" in payload:
             name = payload["default_profile"]
-            if name is not None and name not in self.profiles():
-                raise KeyError(f"unknown voice profile {name!r}")
+            if name is None and profiles:
+                raise ValueError("while profiles exist one of them is the default; name the profile to make the default")
+            if name is not None:
+                if name not in profiles:
+                    raise KeyError(f"unknown voice profile {name!r}")
+                if lacks := self.lacks(profiles[name]):
+                    raise RuntimeError(f"voice profile {name!r} is unconfigured: it has no {lacks}")
             config["default_profile"] = name
         elif previous is not None:
             config["default_profile"] = previous  # a save of the voice fields alone keeps the default profile
@@ -95,33 +109,51 @@ class VoiceManager:
         path = self.data / PROFILES
         return json.loads(path.read_text("utf-8")) if path.is_file() else {}
 
+    @staticmethod
+    def lacks(config):
+        """What a profile's voice lacks, or None when it is complete: a preset, a description, or a clip with a
+        candidate or the full reference (ACC-VOICE-150)."""
+        if "source" not in config:
+            return "voice (a preset, a description or a clip)"
+        if config["source"] == "clone" and not config.get("full") and "candidate" not in config:
+            return "candidate or full reference of its clip"
+        return None
+
+    def listed(self, config):
+        """A profile as the API lists it: its fields, pitch 1.0 for one saved before pitch existed, and its status,
+        computed on read, never stored."""
+        return {**config, "pitch": config.get("pitch", 1.0), "status": "unconfigured" if self.lacks(config) else "ready"}
+
     def save_profile(self, name, payload):
+        """Save a profile; one with no voice, or a clip with no part, is kept and lists as unconfigured."""
         if not isinstance(name, str) or not name.strip():
             raise ValueError("a profile needs a name")
-        config = self._config(payload)
+        config = self._config(payload, partial=True)
         before = self._referenced()
         profiles = self.profiles()
-        first = not profiles
         profiles[name] = config
         self._write(self.data / PROFILES, profiles)
-        if first:
-            saved = self.defaults()
-            if "default_profile" not in saved:
-                saved["default_profile"] = name  # the first saved profile starts as the default
-                self._write(self.data / DEFAULTS, saved)
         self._remove_clips(before - self._referenced())
         return config
 
     def delete_profile(self, name):
+        """Delete a profile; a deleted default passes to the next profile in the list, or the previous one when it
+        was last (ACC-VOICE-166)."""
         before = self._referenced()
         profiles = self.profiles()
         if name not in profiles:
             raise KeyError(f"unknown voice profile {name!r}")
+        saved = self.defaults()
+        names = list(profiles)
         del profiles[name]
         self._write(self.data / PROFILES, profiles)
-        saved = self.defaults()
-        if saved.pop("default_profile", None) == name:
-            self._write(self.data / DEFAULTS, saved)  # a deleted profile cannot stay the default
+        if saved.get("default_profile") == name:
+            index = names.index(name)
+            if len(names) > 1:
+                saved["default_profile"] = names[index + 1] if index + 1 < len(names) else names[index - 1]
+            else:
+                del saved["default_profile"]
+            self._write(self.data / DEFAULTS, saved)
         self._remove_clips(before - self._referenced())
 
     def sweep(self):
@@ -154,7 +186,7 @@ class VoiceManager:
     def save_clip(self, body, name=None):
         """Decode an uploaded clip and keep the bytes as received beside its decoded copy and its silence-bounded
         candidates. The received file is named received, with the extension of the client's file name only when
-        that extension is 1 to 5 ASCII letters or digits."""
+        that extension is 1 to 5 ASCII letters or digits; the answer's path is its absolute path."""
         pcm = decode(io.BytesIO(body))
         clip_id = uuid.uuid4().hex
         folder = self.clips_dir / clip_id
@@ -162,17 +194,21 @@ class VoiceManager:
         suffix = Path(name or "").suffix
         if not re.fullmatch(r"\.[A-Za-z0-9]{1,5}", suffix):
             suffix = ""  # the client's name gives at most a plain extension, never a path
-        (folder / (RECEIVED + suffix)).write_bytes(body)
+        received = folder / (RECEIVED + suffix)
+        received.write_bytes(body)
         write(folder / "full.wav", pcm)
         candidates = segment(pcm)
         for candidate in candidates:
             write(folder / f"candidate-{candidate['index']}.wav", cut(pcm, candidate))
         (folder / CANDIDATES).write_text(json.dumps(candidates), "utf-8")
-        return {"clip_id": clip_id, "duration": round(len(pcm) / 2 / RATE, 3), "candidates": candidates}
+        return {
+            "clip_id": clip_id, "duration": round(len(pcm) / 2 / RATE, 3), "candidates": candidates,
+            "path": str(received.absolute()),
+        }
 
     def clip(self, clip_id):
-        """A stored clip's duration and candidates, as its upload answered them. A folder uploaded before the
-        candidates were kept lists its candidate files, without times."""
+        """A stored clip's duration, candidates and path, as its upload answered them. A folder uploaded before
+        the candidates were kept lists its candidate files, without times."""
         folder = self.clips_dir / clip_id
         if not folder.is_dir():
             raise KeyError(f"unknown voice clip {clip_id!r}")
@@ -183,7 +219,9 @@ class VoiceManager:
         else:
             found = (re.fullmatch(r"candidate-(\d+)\.wav", path.name) for path in folder.iterdir())
             candidates = [{"index": index} for index in sorted(int(match[1]) for match in found if match)]
-        return {"clip_id": clip_id, "duration": duration, "candidates": candidates}
+        # A folder with no received file, from before it was kept, shows its decoded copy.
+        received = next(folder.glob(RECEIVED + "*"), folder / "full.wav")
+        return {"clip_id": clip_id, "duration": duration, "candidates": candidates, "path": str(received.absolute())}
 
     def resolve(self, payload):
         """The worker voice, speed and flags: inline, then the named profile, the default profile and the saved default."""
@@ -195,6 +233,9 @@ class VoiceManager:
             if name not in profiles:
                 raise KeyError(f"unknown voice profile {name!r}")
             profile = profiles[name]
+            # An unconfigured profile never falls back to the saved voice; only a voice in the request completes it
+            if (lacks := self.lacks(profile)) and not self._inline(payload).get("source"):
+                raise RuntimeError(f"voice profile {name!r} is unconfigured: it has no {lacks}")
         merged = {**DEFAULT_VOICE}
         for layer in (saved, profile, self._inline(payload)):
             if layer.get("clip") is not None and layer["clip"] != merged.get("clip"):
@@ -205,8 +246,9 @@ class VoiceManager:
             elif "candidate" in layer:
                 merged.pop("full", None)
             merged.update(layer)
-        if "speed" in payload:
-            merged["speed"] = payload["speed"]
+        for factor in ("speed", "pitch"):
+            if factor in payload:
+                merged[factor] = payload[factor]
         config = self._config(merged)
         if config["source"] == "predefined":
             voice = {"type": "preset", "name": config["preset"]}
@@ -216,17 +258,21 @@ class VoiceManager:
             voice = {"type": "reference", "path": str(path), "ref_enhance": config["ref_enhance"]}
         else:
             voice = {"type": "describe", "description": config["description"]}
-        return {"voice": voice, "speed": config["speed"], "enhance": config["enhance"], "normalise": config["normalise"]}
+        return {
+            "voice": voice, "speed": config["speed"], "pitch": config["pitch"], "enhance": config["enhance"],
+            "normalise": config["normalise"],
+        }
 
     def speak(self, payload, player):
         """Generate the text in the resolved voice and hand the WAV to the audio extension's player."""
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("the text to speak is empty")
+        resolved = self.resolve(payload)  # an unconfigured profile is refused whatever the model's state
         state = runtime.status()
         if not state["usable"]:
             raise RuntimeError("the voice model is not ready; configure it first")
-        request = {"id": uuid.uuid4().hex, "action": "speak", "text": text, **self.resolve(payload)}
+        request = {"id": uuid.uuid4().hex, "action": "speak", "text": text, **resolved}
         if request["enhance"] and not state["enhancer"]["usable"]:
             raise RuntimeError("the voice enhancer is not ready; configure it first")
         if request["voice"].get("ref_enhance") and not (
@@ -262,18 +308,19 @@ class VoiceManager:
         part.replace(path)
 
     @staticmethod
-    def _speed(value):
+    def _speed(value, name="speed"):
         try:
             speed = float(value)
         except (TypeError, ValueError):
-            raise ValueError("speed must be a number")
+            raise ValueError(f"{name} must be a number")
         if not math.isfinite(speed) or speed <= 0:
-            raise ValueError("speed must be a positive number")
+            raise ValueError(f"{name} must be a positive number")
         return speed
 
-    def _config(self, payload):
-        """A stored voice config: the source, that source's fields, a positive speed and the enhancer and
-        normalisation flags."""
+    def _config(self, payload, partial=False):
+        """A stored voice config: the source, that source's fields, a positive speed and pitch, 1.0 when missing,
+        and the enhancer and normalisation flags. partial, for a profile, keeps a config with no voice or a clip
+        with no part."""
         if not isinstance(payload, dict):
             raise ValueError("a voice config must be an object")
         enhance = payload.get("enhance", True)
@@ -287,16 +334,24 @@ class VoiceManager:
             raise ValueError("ref_enhance must be true or false")
         source = payload.get("source")
         if source is None:
-            source = "describe" if payload.get("description") else "clone" if payload.get("clip") else "predefined"
-        if source not in SOURCES:
+            source = (
+                "describe" if payload.get("description")
+                else "clone" if payload.get("clip")
+                else None if partial and not payload.get("preset")
+                else "predefined"
+            )
+        if source is not None and source not in SOURCES:
             raise ValueError(f"unknown voice source {source!r}")
         config = {
             "source": source,
             "speed": self._speed(payload.get("speed", 1.0)),
+            "pitch": self._speed(payload.get("pitch", 1.0), "pitch"),
             "enhance": enhance,
             "normalise": normalise,
         }
-        if source == "predefined":
+        if source is None:
+            del config["source"]  # no voice yet: the profile lists as unconfigured
+        elif source == "predefined":
             preset = payload.get("preset") or DEFAULT_PRESET
             if preset not in PRESET_NAMES:
                 raise ValueError(f"unknown preset {preset!r}")
@@ -309,7 +364,7 @@ class VoiceManager:
             config["ref_enhance"] = ref_enhance
             if payload.get("full"):
                 config["full"] = True
-            else:
+            elif "candidate" in payload or not partial:
                 try:
                     candidate = int(payload.get("candidate", 1))
                 except (TypeError, ValueError):
@@ -317,7 +372,8 @@ class VoiceManager:
                 if candidate < 1:
                     raise ValueError("a candidate number starts at 1")
                 config["candidate"] = candidate
-            wav = "full.wav" if config.get("full") else f"candidate-{config['candidate']}.wav"
+            # a clip with no part yet must exist all the same
+            wav = f"candidate-{config['candidate']}.wav" if "candidate" in config else "full.wav"
             if not (self.clips_dir / clip / wav).is_file():
                 raise ValueError(f"the clip file {wav} is missing; upload the clip again or use the Full clip (--full)")
         else:

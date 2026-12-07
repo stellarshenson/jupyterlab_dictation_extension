@@ -24,17 +24,52 @@ const GROUPS: VoiceGroup[] = ['core', 'enhancer', 'refenhancer'];
 /** Where the spoken voice comes from. */
 export type VoiceSource = 'predefined' | 'clone' | 'describe';
 
-/** The six presets the picker lists first, in the form name - gender - description. */
-const PRESETS = [
-  { name: 'anna', gender: 'female', description: 'the voice tried first' },
-  { name: 'alba', gender: 'female', description: 'default preset' },
-  { name: 'bill_boerst', gender: 'male', description: 'deep narrator' },
-  { name: 'caro_davy', gender: 'female', description: 'warm narrator' },
-  { name: 'peter_yearsley', gender: 'male', description: 'measured narrator' },
-  { name: 'stuart_bell', gender: 'male', description: 'gravelly narrator' }
-];
+/** The 27 presets of the model: six described ones first, then the rest by name alone. */
+const PRESETS: Array<{ name: string; gender?: string; description?: string }> =
+  [
+    { name: 'anna', gender: 'female', description: 'the voice tried first' },
+    { name: 'alba', gender: 'female', description: 'default preset' },
+    { name: 'bill_boerst', gender: 'male', description: 'deep narrator' },
+    { name: 'caro_davy', gender: 'female', description: 'warm narrator' },
+    {
+      name: 'peter_yearsley',
+      gender: 'male',
+      description: 'measured narrator'
+    },
+    { name: 'stuart_bell', gender: 'male', description: 'gravelly narrator' },
+    ...[
+      'azelma',
+      'charles',
+      'cosette',
+      'daan',
+      'eponine',
+      'estelle',
+      'eve',
+      'fantine',
+      'george',
+      'giovanni',
+      'jane',
+      'javert',
+      'jean',
+      'juergen',
+      'lola',
+      'marius',
+      'mary',
+      'michael',
+      'paul',
+      'rafael',
+      'vera'
+    ].map(name => ({ name }))
+  ];
 
 const PRESET_NAMES = new Set(PRESETS.map(entry => entry.name));
+
+/** A preset id as the card shows it: caro_davy reads Caro Davy (ACC-VOICE-163). */
+const displayName = (id: string) =>
+  id
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 
 const DEFAULT_PRESET = 'anna';
 
@@ -76,7 +111,7 @@ const MODELS: Record<
   }
 };
 
-/** One model group of GET voice/status: its files, state and reported size. */
+/** One model group of GET voice/status: its files, state, reported size and own download. */
 export interface IVoiceGroupStatus {
   files: number;
   count: number;
@@ -84,16 +119,14 @@ export interface IVoiceGroupStatus {
   total: number;
   state: 'running' | 'failed' | 'ready' | 'partial' | 'absent';
   usable: boolean;
+  /** The bytes this group's download has on disk. */
+  done: number;
+  /** Why this group's download failed. */
+  error: string | null;
 }
 
 /** The voice status GET voice/status answers under "voice". */
 export interface IVoiceStatus {
-  state: 'idle' | 'running' | 'failed';
-  model: VoiceGroup | null;
-  step: string;
-  done: number;
-  total: number;
-  error: string | null;
   core: IVoiceGroupStatus;
   enhancer: IVoiceGroupStatus;
   refenhancer: IVoiceGroupStatus;
@@ -110,18 +143,23 @@ export interface IVoiceStatus {
 
 /** A saved voice: a named profile, or the saved default voice with its default profile. */
 export interface IVoiceConfig {
-  source: VoiceSource;
+  /** Absent on a profile saved with no voice yet. */
+  source?: VoiceSource;
   preset?: string;
   clip?: string;
   candidate?: number;
   full?: boolean;
   description?: string;
   speed: number;
+  /** The frequency ratio of the voice; absent on a profile saved before it existed, which reads 1.0. */
+  pitch?: number;
   enhance: boolean;
   normalise?: boolean;
   /** Clean a cloned clip's reference with VoiceFixer before cloning. */
   ref_enhance?: boolean;
   default_profile?: string | null;
+  /** A listed profile's status, computed by the server (ACC-VOICE-150); the card's own saves are complete. */
+  status?: 'ready' | 'unconfigured';
 }
 
 /** One silence-bounded reference candidate of an uploaded clip. */
@@ -137,6 +175,8 @@ export interface IClipAnswer {
   clip_id: string;
   duration: number;
   candidates: IClipCandidate[];
+  /** The server path of the clip file as uploaded (ACC-VOICE-168). */
+  path: string;
 }
 
 /** The server calls the card makes; a test stands in its own implementation. */
@@ -250,8 +290,9 @@ const message = (reason: unknown) =>
  * reported size, state and Download, or Reset once downloaded (ACC-VOICE-103, ACC-VOICE-110,
  * ACC-VOICE-122, ACC-VOICE-140); the saved
  * profiles as rows above one editor bound to the selected row (ACC-VOICE-124, ACC-VOICE-126),
- * each profile carrying its source, speed, enhancer, normalisation and reference enhancement
- * (ACC-VOICE-127, ACC-VOICE-128), saved only by Save (ACC-VOICE-129); a prompt before a row
+ * each row with its ready or unconfigured status chip (ACC-VOICE-152),
+ * each profile carrying its source, speed, pitch (ACC-VOICE-170), enhancer, normalisation and
+ * reference enhancement (ACC-VOICE-127, ACC-VOICE-128), saved only by Save (ACC-VOICE-129); a prompt before a row
  * switch drops unsaved edits (ACC-VOICE-131); a live editor on the saved defaults while no
  * profile exists (ACC-VOICE-132); the default profile radio (ACC-VOICE-125); playback through the
  * audio extension's player (ACC-VOICE-111) and the text to speak (ACC-VOICE-112). No weights
@@ -449,14 +490,16 @@ export class VoiceCard extends Widget {
         );
         const preset = picker(presetLabel, 'Preset');
         for (const entry of PRESETS) {
+          const label = displayName(entry.name);
           add(
             preset,
             'option',
             '',
-            `${entry.name} - ${entry.gender} - ${entry.description}`
+            entry.description
+              ? `${label} - ${entry.gender} - ${entry.description}`
+              : label
           ).value = entry.name;
         }
-        add(preset, 'option', '', trans.__('21 more presets')).disabled = true;
 
         const clipField = add(
           sourceGroup,
@@ -464,11 +507,12 @@ export class VoiceCard extends Widget {
           'jp-Dictation-profileSourceField'
         );
         clipField.dataset.sourceField = 'clone';
+        // One label style for Clip, Reference and Candidate (ACC-VOICE-169).
         const clipLine = add(
           clipField,
           'span',
-          'jp-Dictation-profileClipLine',
-          trans.__('Clip ')
+          'jp-Dictation-profileField jp-Dictation-profileClipLine',
+          trans.__('Clip')
         );
         const clipName = add(clipLine, 'b', 'jp-Dictation-voiceClipName');
         const referenceLabel = add(
@@ -568,6 +612,20 @@ export class VoiceCard extends Widget {
         speed.inputMode = 'decimal';
         speed.setAttribute('aria-label', trans.__('Speed'));
         add(speedLabel, 'span', 'jp-Dictation-voiceMuted', 'x');
+        const pitchLabel = add(
+          soundGroup,
+          'label',
+          'jp-Dictation-profileField',
+          trans.__('Pitch')
+        );
+        const pitch = add(pitchLabel, 'input', 'jp-Dictation-voicePitchInput');
+        pitch.type = 'number';
+        pitch.step = '0.01';
+        pitch.min = '0.5';
+        pitch.max = '2.0';
+        pitch.inputMode = 'decimal';
+        pitch.setAttribute('aria-label', trans.__('Pitch'));
+        add(pitchLabel, 'span', 'jp-Dictation-voiceMuted', 'x');
         const enhanceLabel = add(
           soundGroup,
           'label',
@@ -641,8 +699,14 @@ export class VoiceCard extends Widget {
         text.rows = 2;
         text.value = SAMPLE;
         text.setAttribute('aria-label', trans.__('Text to speak'));
-        // The Play row is the textarea's next sibling, directly under it, right-aligned.
+        // The Play row is the textarea's next sibling, directly under it, right-aligned; the
+        // line on its left names the profile Play speaks (ACC-VOICE-146).
         const playRow = add(textField, 'div', 'jp-Dictation-voicePlayRow');
+        const selectedLine = add(
+          playRow,
+          'span',
+          'jp-Dictation-voiceSelected jp-Dictation-voiceMuted'
+        );
         const play = add(
           playRow,
           'button',
@@ -720,20 +784,22 @@ export class VoiceCard extends Widget {
         const profiles = { ...savedProfiles };
         let selected: string | null = null;
         let busy = false;
-        let lastJob = first.state;
         let clipId: string | null = null;
         let full = false;
         let candidate = 1;
         let knownCandidates: IClipCandidate[] = [];
+        let clipPath = '';
         let saving: Promise<void> = Promise.resolve();
 
         const summaryOf = (config: IVoiceConfig) => {
           const label =
             config.source === 'predefined'
-              ? `${trans.__('preset')} ${config.preset ?? DEFAULT_PRESET}`
+              ? `${trans.__('preset')} ${displayName(config.preset ?? DEFAULT_PRESET)}`
               : config.source === 'clone'
                 ? trans.__('cloned clip')
-                : trans.__('described voice');
+                : config.source === 'describe'
+                  ? trans.__('described voice')
+                  : trans.__('no voice');
           const rate = Number(config.speed ?? 1);
           let summary = `${label} - ${rate.toFixed(1)}x - ${trans.__(
             'enhancer'
@@ -751,6 +817,14 @@ export class VoiceCard extends Widget {
           (sources.find(input => input.checked)?.value ??
             'predefined') as VoiceSource;
 
+        // The clip's server path, its title the whole path (ACC-VOICE-168).
+        const showClip = () => {
+          clipName.textContent =
+            clipPath ||
+            (clipId ? trans.__('Saved clip') : trans.__('No clip chosen'));
+          clipName.title = clipPath;
+        };
+
         const showField = (source: string) => {
           for (const field of fields) {
             field.hidden = field.dataset.sourceField !== source;
@@ -759,8 +833,13 @@ export class VoiceCard extends Widget {
         };
 
         // One square per candidate (ACC-VOICE-137); Full clip disables them and marks none.
+        // Only a processed clip's listed candidates show, with their label (ACC-VOICE-165).
         const renderCandidates = () => {
           candidateGroup.replaceChildren();
+          candidateField.hidden = knownCandidates.length === 0;
+          if (candidateField.hidden) {
+            return;
+          }
           const last = Math.max(
             candidate,
             ...knownCandidates.map(entry => entry.index),
@@ -802,12 +881,19 @@ export class VoiceCard extends Widget {
         // The editor as the server would store it; null while incomplete.
         const editorConfig = (): IVoiceConfig | null => {
           const value = Number(speed.value);
-          if (!Number.isFinite(value) || value <= 0) {
+          const ratio = Number(pitch.value);
+          if (
+            !Number.isFinite(value) ||
+            value <= 0 ||
+            !Number.isFinite(ratio) ||
+            ratio <= 0
+          ) {
             return null;
           }
           const config: IVoiceConfig = {
             source: sourceValue(),
             speed: value,
+            pitch: ratio,
             enhance: enhance.checked,
             normalise: normalise.checked
           };
@@ -840,25 +926,31 @@ export class VoiceCard extends Widget {
           (left.clip ?? '') === (right.clip ?? '') &&
           (left.description ?? '') === (right.description ?? '') &&
           Number(left.speed) === Number(right.speed) &&
+          Number(left.pitch ?? 1) === Number(right.pitch ?? 1) &&
           left.enhance === right.enhance &&
           (left.normalise !== false) === (right.normalise !== false) &&
           (left.ref_enhance === true) === (right.ref_enhance === true) &&
           (left.full === true) === (right.full === true) &&
-          (left.candidate ?? 1) === (right.candidate ?? 1);
+          // A clip saved with no part differs from the editor's marked square (ACC-VOICE-150).
+          left.candidate === right.candidate;
 
+        // A missing clip marks Upload clip, never the whole clip block (ACC-VOICE-164).
         const markInvalid = (on: boolean) => {
           if (!on) {
             speed.removeAttribute('aria-invalid');
+            pitch.removeAttribute('aria-invalid');
             description.removeAttribute('aria-invalid');
-            delete clipField.dataset.invalid;
+            uploadButton.removeAttribute('aria-invalid');
             return;
           }
           const source = sourceValue();
-          const rate = Number(speed.value);
-          if (!Number.isFinite(rate) || rate <= 0) {
-            speed.setAttribute('aria-invalid', 'true');
-          } else {
-            speed.removeAttribute('aria-invalid');
+          for (const field of [speed, pitch]) {
+            const factor = Number(field.value);
+            if (!Number.isFinite(factor) || factor <= 0) {
+              field.setAttribute('aria-invalid', 'true');
+            } else {
+              field.removeAttribute('aria-invalid');
+            }
           }
           if (source === 'describe' && !description.value.trim()) {
             description.setAttribute('aria-invalid', 'true');
@@ -866,9 +958,9 @@ export class VoiceCard extends Widget {
             description.removeAttribute('aria-invalid');
           }
           if (source === 'clone' && !clipId) {
-            clipField.dataset.invalid = 'true';
+            uploadButton.setAttribute('aria-invalid', 'true');
           } else {
-            delete clipField.dataset.invalid;
+            uploadButton.removeAttribute('aria-invalid');
           }
         };
 
@@ -890,34 +982,36 @@ export class VoiceCard extends Widget {
         };
 
         const writeEditor = (saved: IVoiceConfig) => {
+          // A profile with no voice yet opens on the preset field.
+          const source = saved.source ?? 'predefined';
           for (const input of sources) {
-            input.checked = input.value === saved.source;
+            input.checked = input.value === source;
           }
           preset.value =
             saved.preset && PRESET_NAMES.has(saved.preset)
               ? saved.preset
               : DEFAULT_PRESET;
-          // The clip just saved keeps the squares its upload reported.
+          // The clip just saved keeps the squares and the path its upload reported.
           if ((saved.clip ?? null) !== clipId) {
             knownCandidates = [];
+            clipPath = '';
           }
           clipId = saved.clip ?? null;
           full = saved.full === true;
           candidate = saved.candidate ?? 1;
-          clipName.textContent = clipId
-            ? trans.__('Saved clip')
-            : trans.__('No clip chosen');
+          showClip();
           reference.value = full ? 'full' : 'part';
           renderCandidates();
-          // A stored clip's squares come from the server; a failed read keeps the squares up to
-          // the saved candidate, without time ranges.
+          // A stored clip's squares and path come from the server; a failed read shows none.
           const stored = clipId;
-          if (stored && knownCandidates.length === 0) {
+          if (stored && (knownCandidates.length === 0 || !clipPath)) {
             void api.storedClip(stored).then(
               answer => {
                 if (!this.isDisposed && clipId === stored) {
                   knownCandidates = answer.candidates;
+                  clipPath = answer.path;
                   renderCandidates();
+                  showClip();
                 }
               },
               () => undefined
@@ -926,10 +1020,14 @@ export class VoiceCard extends Widget {
           description.value = saved.description ?? '';
           const rate = Number(saved.speed ?? 1);
           speed.value = Number.isInteger(rate) ? rate.toFixed(1) : String(rate);
+          const ratio = Number(saved.pitch ?? 1);
+          pitch.value = Number.isInteger(ratio)
+            ? ratio.toFixed(1)
+            : String(ratio);
           enhance.checked = saved.enhance !== false;
           normalise.checked = saved.normalise !== false;
           refEnhance.checked = saved.ref_enhance === true;
-          showField(saved.source);
+          showField(source);
           syncDirty();
         };
 
@@ -951,8 +1049,11 @@ export class VoiceCard extends Widget {
             ? next.refenhancer_licence_accepted
             : next.licence_accepted;
 
+        // An unconfigured profile cannot speak (ACC-VOICE-151).
         const blocked = () =>
-          busy || required().some(group => status[group].state === 'running');
+          busy ||
+          (selected !== null && profiles[selected].status === 'unconfigured') ||
+          required().some(group => status[group].state === 'running');
         // aria-disabled, not disabled: a disabled button drops keyboard focus (ACC-VOICE-142).
         const refreshPlay = () => {
           play.setAttribute('aria-disabled', String(blocked()));
@@ -1006,11 +1107,12 @@ export class VoiceCard extends Widget {
           disarm();
           markSelection();
           captionName.textContent = selected ?? trans.__('no profile');
-          // Play names the profile it speaks; CSS truncates a long name, the title keeps it.
-          play.textContent = selected
-            ? `${trans.__('Play')} ${selected}`
-            : trans.__('Play');
-          play.title = play.textContent;
+          // CSS truncates a long name; the title keeps it whole.
+          selectedLine.textContent = trans.__(
+            'Selected profile: %1',
+            selected ?? trans.__('none')
+          );
+          selectedLine.title = selectedLine.textContent;
           writeEditor(selected ? profiles[selected] : savedDefaults);
           refreshPlay();
         };
@@ -1059,6 +1161,15 @@ export class VoiceCard extends Widget {
           choose.type = 'button';
           choose.setAttribute('aria-pressed', 'false');
           add(choose, 'span', 'jp-Dictation-profileName', name);
+          // The design system's state tag; the word carries the state, not the colour (ACC-VOICE-152).
+          const unconfigured = profiles[name].status === 'unconfigured';
+          const chip = add(
+            choose,
+            'span',
+            'jp-Dictation-profileStatus',
+            unconfigured ? trans.__('unconfigured') : trans.__('ready')
+          );
+          chip.dataset.status = unconfigured ? 'unconfigured' : 'ready';
           add(
             choose,
             'span',
@@ -1145,7 +1256,7 @@ export class VoiceCard extends Widget {
               ? trans.__('Choose a clip first.')
               : source === 'describe'
                 ? trans.__('Describe the voice first.')
-                : trans.__('The speed must be a positive number.')
+                : trans.__('The speed and the pitch must be positive numbers.')
           );
         };
 
@@ -1237,13 +1348,16 @@ export class VoiceCard extends Widget {
             Notification.error(message(reason));
             return;
           }
+          try {
+            // A deleted default passes to the next profile on the server (ACC-VOICE-166).
+            savedDefaults = await api.defaults();
+          } catch {
+            // The profile is deleted; a failed defaults refresh only skips the radio mark.
+          }
           if (this.isDisposed) {
             return;
           }
           delete profiles[name];
-          if (savedDefaults.default_profile === name) {
-            delete savedDefaults.default_profile;
-          }
           if (selected === name) {
             const preferred = savedDefaults.default_profile;
             const next =
@@ -1298,12 +1412,16 @@ export class VoiceCard extends Widget {
         const upload = async (chosen: File) => {
           const owner = selected;
           clipName.textContent = chosen.name;
+          clipName.title = '';
+          // No squares while the upload runs, nor after it fails (ACC-VOICE-165).
+          showCandidates([]);
           try {
             const answer = await api.clip(chosen);
             if (this.isDisposed || selected !== owner) {
               return;
             }
             clipId = answer.clip_id;
+            clipPath = answer.path;
             if (answer.candidates.length === 0) {
               // full.wav always exists when no silence-bounded part was found.
               full = true;
@@ -1315,35 +1433,34 @@ export class VoiceCard extends Widget {
               reference.value = 'part';
               candidate = 1;
             }
-            clipName.textContent = `${chosen.name} - ${answer.duration.toFixed(
-              1
-            )} s`;
+            showClip();
             showCandidates(answer.candidates);
             syncDirty();
           } catch (reason) {
             Notification.error(message(reason));
-            clipName.textContent = clipId
-              ? trans.__('Saved clip')
-              : trans.__('No clip chosen');
+            showClip();
           }
         };
 
         const downloading = (next: IVoiceStatus) =>
-          next.state === 'running' ||
           GROUPS.some(group => next[group].state === 'running');
 
+        // Each group downloads on its own; its row shows its own bytes and its own failure
+        // (ACC-VOICE-148, ACC-VOICE-149).
         const apply = (next: IVoiceStatus) => {
+          const previous = status;
           status = next;
           for (const group of GROUPS) {
             const row = rows[group];
             const entry = next[group];
             row.facts.textContent = `${LICENCE} - ${megabytes(entry.total)}`;
             const running = entry.state === 'running';
-            if (running && next.model === group) {
-              const total = next.total || entry.total;
-              const percent = total ? Math.floor((100 * next.done) / total) : 0;
-              row.state.textContent = `${megabytes(next.done)} / ${megabytes(
-                total
+            if (running) {
+              const percent = entry.total
+                ? Math.floor((100 * entry.done) / entry.total)
+                : 0;
+              row.state.textContent = `${megabytes(entry.done)} / ${megabytes(
+                entry.total
               )} - ${percent}%`;
               row.track.hidden = false;
               row.fill.style.width = `${percent}%`;
@@ -1362,12 +1479,23 @@ export class VoiceCard extends Widget {
               `${row.action.textContent} ${MODELS[group].name}`
             );
             row.action.classList.toggle('jp-mod-danger', there);
-            row.action.disabled = downloading(next);
+            // Download waits only for its own group (ACC-VOICE-147); Reset for every download,
+            // as the server does (ACC-VOICE-140).
+            row.action.disabled = there ? downloading(next) : running;
+            if (
+              entry.state === 'failed' &&
+              entry.error &&
+              previous[group].state !== 'failed'
+            ) {
+              Notification.error(
+                trans.__(
+                  'The %1 download failed: %2',
+                  MODELS[group].name,
+                  entry.error
+                )
+              );
+            }
           }
-          if (next.state === 'failed' && next.error && lastJob !== 'failed') {
-            Notification.error(next.error);
-          }
-          lastJob = next.state;
           refreshPlay();
         };
 
@@ -1553,6 +1681,7 @@ export class VoiceCard extends Widget {
         };
         description.oninput = () => syncDirty();
         speed.oninput = () => syncDirty();
+        pitch.oninput = () => syncDirty();
         enhance.onchange = () => syncDirty();
         normalise.onchange = () => syncDirty();
         refEnhance.onchange = () => syncDirty();

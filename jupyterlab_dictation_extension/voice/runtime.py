@@ -1,6 +1,7 @@
 """The voice runtime: the published ONNX package's files in the user's cache.
 
-A download runs in a background thread, so the API answers at once and the card polls status().
+Each group downloads in its own background thread with its own job record, so the groups download
+at the same time; the API answers at once and the card polls status().
 No download starts before the user accepts the licence, and the acceptance is stored with the
 time it was given. Each file downloads to a .part file and is size-checked before it is renamed.
 """
@@ -21,11 +22,11 @@ class LicenceNotAccepted(Exception):
 
 
 class AlreadyRunning(Exception):
-    """A configure job runs already."""
+    """The group's download, or a download a reset must wait for, runs already."""
 
 
 _lock = threading.RLock()
-_job = {"state": "idle", "model": None, "step": "", "done": 0, "total": 0, "error": None}
+_jobs = {name: {"state": "idle", "done": 0, "error": None} for name in GROUPS}
 
 
 def _state_path():
@@ -76,16 +77,14 @@ def _bytes(model):
 
 
 def _group_status(name, model):
-    """One model's files, bytes and state; only a complete set is usable."""
+    """One model's files, bytes, state and download job; only a complete set is usable."""
     folder = _folder(model)
     ready = sum(1 for file in model["files"] if (folder / file).is_file())
     count = len(model["files"])
     with _lock:
-        job_state = _job["state"] if _job["model"] == name else "idle"
-    if job_state == "running":
-        state = "running"
-    elif job_state == "failed":
-        state = "failed"
+        job = dict(_jobs[name])
+    if job["state"] in ("running", "failed"):
+        state = job["state"]
     elif ready == count:
         state = "ready"
     elif ready:
@@ -99,6 +98,8 @@ def _group_status(name, model):
         "total": model["size"],
         "state": state,
         "usable": ready == count,
+        "done": job["done"],
+        "error": job["error"],
     }
 
 
@@ -111,13 +112,10 @@ def _flag_default(name):
 
 
 def status():
-    """The download job and the model groups, with the runtime and each licensor's acceptance reported separately."""
+    """The model groups with their download jobs, the runtime and each licensor's acceptance reported separately."""
     state = _state()
-    with _lock:
-        job = dict(_job)
     groups = {name: _group_status(name, model) for name, model in GROUPS.items()}
     return {
-        **job,
         **groups,
         "onnxruntime": onnxruntime.__version__,
         "licence_accepted": bool(state.get("licence_accepted")),
@@ -130,18 +128,18 @@ def status():
     }
 
 
-def _update(**fields):
+def _update(model, **fields):
     with _lock:
-        _job.update(fields)
+        _jobs[model].update(fields)
 
 
 def configure(model, accept=False):
-    """Download one model group after the caller states acceptance.
+    """Download one model group after the caller states acceptance, alongside any other group's download.
 
     Accepting is explicit: accept must be exactly True, never a truthy value, while an
     acceptance stored by an earlier call stands. The refenhancer's acceptance is its own: it never
     accepts the VelvetVoice licence, nor the reverse. Raises LicenceNotAccepted before acceptance,
-    ValueError for an unknown model, and AlreadyRunning while a job runs.
+    ValueError for an unknown model, and AlreadyRunning while that group's download runs.
     """
     with _lock:
         if model not in GROUPS:
@@ -151,18 +149,11 @@ def configure(model, accept=False):
             accept_licence(model)
         if not _state().get(_keys(model)[0]):
             raise LicenceNotAccepted(f"accept the {entry['weights_licence']} weights licence of {entry['name']} first")
-        if _job["state"] == "running":
-            raise AlreadyRunning("a voice configure job runs already")
+        if _jobs[model]["state"] == "running":
+            raise AlreadyRunning(f"the {entry['name']} download runs already")
         if _group_status(model, entry)["usable"]:
             return status()
-        _job.update(
-            state="running",
-            model=model,
-            step=model,
-            done=_bytes(entry),
-            total=entry["size"],
-            error=None,
-        )
+        _jobs[model].update(state="running", done=_bytes(entry), error=None)
     threading.Thread(target=_install, args=(model,), daemon=True).start()
     return status()
 
@@ -175,20 +166,19 @@ def reset(model):
     with _lock:
         if model not in GROUPS:
             raise ValueError(f"unknown voice model {model!r}")
-        if _job["state"] == "running":
+        if any(job["state"] == "running" for job in _jobs.values()):
             raise AlreadyRunning("a voice download runs; reset the model after it ends")
         shutil.rmtree(_folder(GROUPS[model]), ignore_errors=True)
 
 
 def _install(model):
-    """The thread: download one group's files; any error fails the job."""
+    """The thread: download one group's files; any error fails that group's job alone."""
     entry = GROUPS[model]
     try:
-        _update(step=model, done=_bytes(entry), total=entry["size"])
-        _download(entry, lambda done: _update(done=done, total=entry["size"]))
-        _update(state="idle", model=None, step="", done=entry["size"], total=entry["size"], error=None)
+        _download(entry, lambda done: _update(model, done=done))
+        _update(model, state="idle", done=entry["size"], error=None)
     except Exception as error:  # the thread has no caller to raise to; status reports the error
-        _update(state="failed", error=str(error))
+        _update(model, state="failed", error=str(error))
 
 
 def _download(model, progress):

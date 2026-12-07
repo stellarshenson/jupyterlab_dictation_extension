@@ -17,7 +17,7 @@ import pytest
 from jupyterlab_dictation_extension import cli, routes, transcriber
 from jupyterlab_dictation_extension.models import MODELS
 from jupyterlab_dictation_extension.transcriber import REFERENCE, SAMPLE, Model, folder, words
-from jupyterlab_dictation_extension.voice import GROUPS, runtime
+from jupyterlab_dictation_extension.voice import GROUPS, PRESETS, runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
 
 from .test_routes import (  # noqa: F401 - heard, parecs and standins are fixtures
@@ -796,9 +796,7 @@ def voice_data(tmp_path, monkeypatch):
     """A temporary voice data directory and model cache; it must run before the test server starts."""
     monkeypatch.setenv("JUPYTERLAB_DICTATION_VOICE_DIR", str(tmp_path / "voice"))
     monkeypatch.setattr(runtime, "CACHE", tmp_path / "cache")
-    monkeypatch.setattr(
-        runtime, "_job", {"state": "idle", "model": None, "step": "", "done": 0, "total": 0, "error": None}
-    )
+    monkeypatch.setattr(runtime, "_jobs", {name: {"state": "idle", "done": 0, "error": None} for name in GROUPS})
     return tmp_path
 
 
@@ -951,6 +949,28 @@ async def test_voice_speak_uses_the_profile_and_the_flag_overrides_acc_voice_117
     assert json.loads(out)["chat-42"]["preset"] == "alba"
 
 
+async def test_the_cli_accepts_every_preset_of_the_model_and_its_help_lists_them_acc_voice_161_all_presets(
+    voice_ready, voice_runner, voice_player, lab, capsys
+):
+    names = [preset["name"] for preset in PRESETS]
+    assert len(names) == 27
+    for name in names:
+        code, out, err = await run(capsys, "voice", "speak", "--text", "Hello", "--voice", name)
+        assert code == 0, err
+    assert [request["voice"]["name"] for request in voice_runner] == names
+
+    code, out, err = await run(capsys, "voice", "profile", "add", "chat-7", "--voice", "vera")
+    assert code == 0 and '"preset": "vera"' in out, err
+    code, out, err = await run(capsys, "voice", "profile", "set", "chat-7", "--voice", "caro_davy")
+    assert code == 0 and '"preset": "caro_davy"' in out, err
+
+    for argv in (["voice", "speak", "--help"], ["voice", "profile", "add", "--help"], ["voice", "profile", "set", "--help"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+        text = capsys.readouterr().out
+        assert all(name in text for name in names), argv
+
+
 async def test_voice_profile_voices_are_a_preset_a_description_or_a_clip_acc_voice_114_profiles(
     capsys, monkeypatch, tmp_path
 ):
@@ -959,10 +979,10 @@ async def test_voice_profile_voices_are_a_preset_a_description_or_a_clip_acc_voi
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         calls.append((method, path, body, raw))
         if path == f"{cli.API}/voice/clips?name=voice.wav":
-            return 200, {"clip_id": "uploaded-1", "duration": 3.0, "candidates": []}
+            return 200, {"clip_id": "uploaded-1", "duration": 3.0, "candidates": [{"index": 1}, {"index": 2}]}
         if path == f"{cli.API}/voice/speak":
             return 200, {"path": "voice.wav", "seconds": 1.0}
-        return 200, dict(body)
+        return 200, {**body, "status": "ready"}
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1004,7 +1024,7 @@ async def test_voice_normalise_flags_are_sent_on_speak_and_profile_add_acc_voice
 
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         calls.append((method, path, body))
-        return 200, {"path": "voice.wav", "seconds": 1.0}
+        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a speak and a profile answer
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1027,7 +1047,7 @@ async def test_voice_ref_enhance_flags_are_sent_on_speak_and_profile_add_acc_voi
 
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         calls.append((method, path, body))
-        return 200, {"path": "voice.wav", "seconds": 1.0}
+        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a speak and a profile answer
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1073,10 +1093,8 @@ async def test_voice_profile_list_and_delete_acc_voice_117_cli(voice_data, lab, 
 
     await run(capsys, "voice", "profile", "add", "chat-7")
     code, out, err = await run(capsys, "voice", "profile", "list")
-    assert code == 0 and out.startswith("chat-7: ")
-    assert json.loads(out.split(": ", 1)[1]) == {
-        "source": "predefined", "preset": "anna", "speed": 1.0, "enhance": True, "normalise": True,
-    }
+    assert code == 0 and out.startswith("chat-7: unconfigured, default - ")
+    assert json.loads(out.split(" - ", 1)[1]) == {"speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True}
 
     code, out, err = await run(capsys, "voice", "profile", "delete", "chat-7")
     assert code == 0 and out == "voice profile chat-7 deleted\n"
@@ -1094,6 +1112,257 @@ async def test_a_cli_clip_upload_keeps_the_received_file_acc_voice_135_seed_keep
     assert code == 0, err
     clip_id = json.loads((voice_data / "voice" / "profiles.json").read_text())["chat-1"]["clip"]
     assert (voice_data / "voice" / "clips" / clip_id / "received.wav").read_bytes() == clip.read_bytes()
+
+
+# ---- ACC-VOICE-150 to ACC-VOICE-159: the profile status and the profile and clip commands ----
+
+
+def two_part_wav(folder):
+    """A WAV of two 5 s tones between pauses: a clip with candidates 1 and 2."""
+    path = folder / "two.wav"
+    path.write_bytes(wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5), tone(5.0), quiet(0.5))))
+    return path
+
+
+async def upload(capsys, path):
+    code, out, err = await run(capsys, "voice", "clip", "upload", str(path), "--json")
+    assert code == 0, err
+    return json.loads(out)
+
+
+async def profile_list(capsys):
+    code, out, err = await run(capsys, "voice", "profile", "list", "--json")
+    assert code == 0, err
+    return json.loads(out)
+
+
+async def test_voice_profile_list_prints_each_status_acc_voice_150_profile_status(voice_data, lab, capsys):
+    await run(capsys, "voice", "profile", "add", "narrator", "--voice", "anna")
+    await run(capsys, "voice", "profile", "add", "bare")
+
+    code, out, err = await run(capsys, "voice", "profile", "list")
+
+    assert code == 0, err
+    lines = [line.split(" - ", 1) for line in out.splitlines()]
+    assert [head for head, _ in lines] == ["narrator: ready, default", "bare: unconfigured"]
+    assert json.loads(lines[1][1]) == {"speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True}
+    profiles = await profile_list(capsys)
+    assert {name: profile["status"] for name, profile in profiles.items()} == {
+        "narrator": "ready", "bare": "unconfigured",
+    }
+
+
+async def test_speak_refuses_an_unconfigured_profile_acc_voice_151_unconfigured_refused(
+    voice_ready, voice_runner, voice_player, lab, capsys
+):
+    await run(capsys, "voice", "profile", "add", "narrator", "--voice", "anna")
+    await run(capsys, "voice", "profile", "add", "bare")
+
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "bare", "--text", "Hello")
+
+    assert code == 1
+    assert "voice profile 'bare' is unconfigured: it has no voice" in err
+    assert voice_runner == [] and voice_player.played == []
+
+
+async def test_profile_add_creates_a_profile_in_one_step_acc_voice_153_cli_add(voice_data, lab, capsys):
+    code, out, err = await run(capsys, "voice", "profile", "add", "bare")
+    assert code == 0, err
+    assert out.startswith("voice profile bare: unconfigured - ")
+
+    code, out, err = await run(capsys, "voice", "profile", "add", "narrator", "--voice", "anna")
+    assert code == 0, err
+    assert out.startswith("voice profile narrator: ready - ")
+
+    profiles = await profile_list(capsys)
+    assert (profiles["bare"]["status"], profiles["narrator"]["status"]) == ("unconfigured", "ready")
+    assert "source" not in profiles["bare"] and profiles["narrator"]["preset"] == "anna"
+
+
+async def test_profile_set_changes_only_the_options_given_acc_voice_154_cli_set(voice_data, lab, capsys):
+    clip = await upload(capsys, two_part_wav(voice_data))
+    code, out, err = await run(
+        capsys, "voice", "profile", "add", "clone", "--clip-id", clip["clip_id"], "--candidate", "2",
+        "--no-enhancer", "--no-normalise", "--ref-enhance",
+    )
+    assert code == 0, err
+    before = (await profile_list(capsys))["clone"]
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "clone", "--speed", "1.2")
+
+    assert code == 0, err
+    after = (await profile_list(capsys))["clone"]
+    assert after == {**before, "speed": 1.2}
+    assert (after["clip"], after["candidate"], after["enhance"], after["normalise"], after["ref_enhance"]) == (
+        clip["clip_id"], 2, False, False, True,
+    )
+
+    # A voice option replaces the voice and keeps the speed and the flags.
+    code, out, err = await run(capsys, "voice", "profile", "set", "clone", "--voice", "alba")
+    assert code == 0, err
+    after = (await profile_list(capsys))["clone"]
+    assert (after["source"], after["preset"], after["speed"], after["enhance"]) == ("predefined", "alba", 1.2, False)
+    assert "clip" not in after and "candidate" not in after
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "missing", "--speed", "1.2")
+    assert code == 1
+    assert "there is no voice profile 'missing' - the profiles are: clone" in err
+
+
+async def test_pitch_on_profile_add_set_list_and_speak_acc_voice_171_cli_pitch(
+    voice_ready, voice_runner, voice_player, lab, capsys
+):
+    code, out, err = await run(capsys, "voice", "profile", "add", "narrator", "--voice", "alba", "--speed", "1.2")
+    assert code == 0, err
+    before = (await profile_list(capsys))["narrator"]
+    assert before["pitch"] == 1.0
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "narrator", "--pitch", "0.85")
+
+    assert code == 0, err
+    assert (await profile_list(capsys))["narrator"] == {**before, "pitch": 0.85}
+    code, out, err = await run(capsys, "voice", "profile", "list")
+    assert code == 0, err
+    assert json.loads(out.split(" - ", 1)[1])["pitch"] == 0.85
+
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "narrator", "--text", "Hello")
+    assert code == 0, err
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "narrator", "--text", "Hello", "--pitch", "0.9")
+    assert code == 0, err
+    assert [request["pitch"] for request in voice_runner] == [0.85, 0.9]
+    assert (await profile_list(capsys))["narrator"]["pitch"] == 0.85
+
+    for argv in (
+        ("profile", "set", "narrator", "--pitch", "0"),
+        ("profile", "add", "zero", "--voice", "anna", "--pitch", "0"),
+        ("speak", "--profile", "narrator", "--text", "Hello", "--pitch", "0"),
+    ):
+        code, out, err = await run(capsys, "voice", *argv)
+        assert code == 1 and "pitch must be a positive number" in err, argv
+    assert len(voice_runner) == 2 and "zero" not in await profile_list(capsys)
+
+
+def test_the_help_and_the_skill_name_pitch_with_an_example_acc_voice_171_cli_pitch(capsys):
+    texts = {}
+    for argv in (["voice", "speak", "--help"], ["voice", "profile", "add", "--help"], ["voice", "profile", "set", "--help"]):
+        with pytest.raises(SystemExit) as done:
+            cli.main(argv)
+        assert done.value.code == 0
+        texts[" ".join(argv[:-1])] = capsys.readouterr().out
+    skill = (PROJECT / ".agents" / "skills" / "jupyterlab-dictation-extension" / "SKILL.md").read_text()
+
+    # FORCE_COLOR colours the option names, never the examples.
+    assert all("--pitch" in text and "FACTOR" in text for text in texts.values()), texts
+    assert 'jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --pitch 0.9' in texts["voice speak"]
+    assert "jupyterlab-dictation voice profile set chat-42 --pitch 0.85" in texts["voice profile set"]
+    assert "voice profile set NAME --pitch 0.85" in skill and "`--pitch`" in skill
+
+
+async def test_profile_default_marks_the_default_profile_acc_voice_155_cli_default(voice_data, lab, capsys):
+    for argv in (("first", "--voice", "anna"), ("second", "--voice", "alba"), ("bare",)):
+        assert (await run(capsys, "voice", "profile", "add", *argv))[0] == 0
+
+    code, out, err = await run(capsys, "voice", "profile", "default", "second")
+
+    assert code == 0, err
+    assert out == "voice profile second is the default\n"
+    code, out, err = await run(capsys, "voice", "profile", "list")
+    assert [line.split(" - ")[0] for line in out.splitlines()] == [
+        "first: ready", "second: ready, default", "bare: unconfigured",
+    ]
+    for name, refusal in (
+        ("bare", "voice profile 'bare' is unconfigured: it has no voice"),
+        ("missing", "unknown voice profile 'missing'"),
+    ):
+        code, out, err = await run(capsys, "voice", "profile", "default", name)
+        assert code == 1 and refusal in err, err
+    assert {name: profile["default"] for name, profile in (await profile_list(capsys)).items()} == {
+        "first": False, "second": True, "bare": False,
+    }
+
+
+async def test_a_profile_takes_an_uploaded_clip_and_a_candidate_acc_voice_156_cli_subclip(voice_data, lab, capsys):
+    clip = await upload(capsys, two_part_wav(voice_data))
+    assert [candidate["index"] for candidate in clip["candidates"]] == [1, 2]
+    await run(capsys, "voice", "profile", "add", "clone")
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "clone", "--clip-id", clip["clip_id"], "--candidate", "2")
+
+    assert code == 0, err
+    profile = (await profile_list(capsys))["clone"]
+    assert (profile["clip"], profile["candidate"], profile["status"]) == (clip["clip_id"], 2, "ready")
+    code, out, err = await run(capsys, "voice", "profile", "add", "other", "--clip-id", clip["clip_id"], "--candidate", "1")
+    assert code == 0, err
+    assert (await profile_list(capsys))["other"]["candidate"] == 1
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "clone", "--candidate", "9")
+    assert code == 1 and f"clip {clip['clip_id']} has candidates 1, 2" in err
+    unknown = "f" * 32
+    code, out, err = await run(capsys, "voice", "profile", "add", "third", "--clip-id", unknown, "--candidate", "1")
+    assert code == 1 and f"there is no uploaded clip '{unknown}'" in err
+    profiles = await profile_list(capsys)
+    assert set(profiles) == {"clone", "other"} and profiles["clone"]["candidate"] == 2
+
+
+def test_the_help_and_the_skill_show_the_profile_flow_acc_voice_157_cli_help(capsys):
+    texts = {}
+    for argv in (["voice", "profile", "--help"], ["voice", "clip", "--help"]):
+        with pytest.raises(SystemExit) as done:
+            cli.main(argv)
+        assert done.value.code == 0
+        texts[argv[1]] = capsys.readouterr().out
+    texts["skill"] = (PROJECT / ".agents" / "skills" / "jupyterlab-dictation-extension" / "SKILL.md").read_text()
+    flow = [
+        "voice profile add", "voice clip upload", "voice profile set", "--clip-id", "--candidate", "--full-ref",
+        "voice profile default", "voice profile delete", "ready", "unconfigured",
+    ]
+    clip_flow = ["voice clip upload", "voice profile set", "--clip-id", "--candidate", "--full-ref", "ready", "unconfigured"]
+
+    for name, terms in (("profile", flow), ("clip", clip_flow), ("skill", flow)):
+        missing = [term for term in terms if term not in texts[name]]
+        assert not missing, (name, missing)
+
+
+async def test_clip_upload_prints_the_id_and_the_candidates_acc_voice_158_clip_upload(voice_data, lab, capsys, jp_fetch):
+    path = two_part_wav(voice_data)
+
+    code, out, err = await run(capsys, "voice", "clip", "upload", str(path))
+
+    assert code == 0, err
+    lines = out.splitlines()
+    clip_id = re.fullmatch(r"clip ([0-9a-f]{32}): 11.5 s", lines[0])[1]
+    stored = json.loads((await jp_fetch(cli.API, "voice", "clips", clip_id)).body)
+    assert [candidate["index"] for candidate in stored["candidates"]] == [1, 2]
+    assert lines[1:3] == [
+        f"  candidate {candidate['index']}: {candidate['start']}-{candidate['end']} s" for candidate in stored["candidates"]
+    ]
+
+    code, out, err = await run(capsys, "voice", "clip", "upload", str(path), "--json")
+
+    assert code == 0, err
+    printed = json.loads(out)
+    assert re.fullmatch(r"[0-9a-f]{32}", printed["clip_id"]) and printed["clip_id"] != clip_id
+    assert (printed["duration"], printed["candidates"]) == (stored["duration"], stored["candidates"])
+
+
+async def test_full_ref_uses_the_whole_clip_acc_voice_159_full_ref(voice_data, lab, capsys):
+    clip = await upload(capsys, two_part_wav(voice_data))
+    await run(capsys, "voice", "profile", "add", "clone", "--clip-id", clip["clip_id"], "--candidate", "1")
+
+    code, out, err = await run(capsys, "voice", "profile", "set", "clone", "--clip-id", clip["clip_id"], "--full-ref")
+
+    assert code == 0, err
+    profile = (await profile_list(capsys))["clone"]
+    assert (profile["full"], profile["status"]) == (True, "ready") and "candidate" not in profile
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["voice", "profile", "set", "clone", "--full-ref", "--candidate", "1"])
+    assert refused.value.code == 2 and "not allowed with argument" in capsys.readouterr().err
+
+    # --full stays the same flag.
+    code, out, err = await run(capsys, "voice", "profile", "add", "other", "--clip-id", clip["clip_id"], "--full")
+    assert code == 0, err
+    assert (await profile_list(capsys))["other"]["full"] is True
 
 
 def test_the_new_help_texts_name_their_flags(capsys):

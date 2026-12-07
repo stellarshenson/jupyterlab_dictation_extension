@@ -20,9 +20,7 @@ def data(tmp_path, monkeypatch):
     """A temporary voice data directory and model cache, with no download job."""
     monkeypatch.setenv("JUPYTERLAB_DICTATION_VOICE_DIR", str(tmp_path))
     monkeypatch.setattr(runtime, "CACHE", tmp_path / "cache")
-    monkeypatch.setattr(
-        runtime, "_job", {"state": "idle", "model": None, "step": "", "done": 0, "total": 0, "error": None}
-    )
+    monkeypatch.setattr(runtime, "_jobs", {name: {"state": "idle", "done": 0, "error": None} for name in GROUPS})
     return tmp_path
 
 
@@ -92,7 +90,9 @@ def test_a_profile_with_ref_enhance_enhances_once_and_clones_from_the_cache_acc_
     runtime.accept_licence("refenhancer")
     clip_id = clip(data, worker)
     manager = VoiceManager(data, runner=lambda request: {"id": request["id"], "ok": True, **worker.speak(request)})
-    manager.save_profile("setrakian", {"source": "clone", "clip": clip_id, "enhance": False, "ref_enhance": True})
+    manager.save_profile(
+        "setrakian", {"source": "clone", "clip": clip_id, "candidate": 1, "enhance": False, "ref_enhance": True}
+    )
     source = data / "clips" / clip_id / "candidate-1.wav"
     cached = source.with_name("candidate-1.enhanced.wav")
 

@@ -2,21 +2,23 @@
 
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
 import pytest
 
-from jupyterlab_dictation_extension.voice import CORE, ENHANCER, REFENHANCER
+from jupyterlab_dictation_extension.voice import CORE, ENHANCER, GROUPS, REFENHANCER
 from jupyterlab_dictation_extension.voice import runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
 
 
 @pytest.fixture
 def data(tmp_path, monkeypatch):
-    """A temporary voice data directory and model cache, selected the way the server selects them."""
+    """A temporary voice data directory and model cache, selected the way the server selects them, and no job."""
     monkeypatch.setenv("JUPYTERLAB_DICTATION_VOICE_DIR", str(tmp_path))
     monkeypatch.setattr(runtime, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(runtime, "_jobs", {name: {"state": "idle", "done": 0, "error": None} for name in GROUPS})
     return tmp_path
 
 
@@ -40,11 +42,11 @@ class _Response:
 
 
 def _wait(timeout=5.0):
-    """The finished job, polled the way the settings card polls it."""
+    """The status once no group downloads, polled the way the settings card polls it."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = runtime.status()
-        if status["state"] != "running":
+        if all(status[name]["state"] != "running" for name in runtime.GROUPS):
             return status
         time.sleep(0.005)
     raise AssertionError("the voice download did not finish")
@@ -68,7 +70,7 @@ def test_an_unknown_model_records_no_licence_acceptance(data):
 
 def test_status_reports_each_group_apart(data):
     status = runtime.status()
-    assert set(status["core"]) == {"files", "count", "bytes", "total", "state", "usable"}
+    assert set(status["core"]) == {"files", "count", "bytes", "total", "state", "usable", "done", "error"}
     assert status["core"]["count"] == len(CORE["files"])
     assert status["refenhancer"]["count"] == len(REFENHANCER["files"])
     assert status["usable"] is False
@@ -109,6 +111,89 @@ def test_a_download_skips_files_already_on_disk(data, monkeypatch):
     assert (folder / "second.bin").read_bytes() == b"abcdefg"
     assert not (folder / "second.bin.part").exists()
     assert urls == ["https://huggingface.co/stellars/test/resolve/r1/second.bin"]
+
+
+def _held(monkeypatch, failing=()):
+    """Stand in for the download: each group reports half its bytes and waits for its release event;
+    a failing group then raises, any other writes its files."""
+    release = {name: threading.Event() for name in GROUPS}
+
+    def fetch(model, progress):
+        name = next(key for key, entry in GROUPS.items() if entry is model)
+        progress(model["size"] // 2)
+        release[name].wait(5)
+        if name in failing:
+            raise OSError(f"{name}: connection reset")
+        folder = runtime.CACHE / model["id"] / model["revision"]
+        folder.mkdir(parents=True, exist_ok=True)
+        for file in model["files"]:
+            (folder / file).write_text("")
+
+    monkeypatch.setattr(runtime, "_download", fetch)
+    return release
+
+
+def test_two_groups_download_at_once_and_a_running_group_is_refused_acc_voice_147_parallel_download(
+    data, monkeypatch
+):
+    release = _held(monkeypatch)
+    runtime.accept_licence()
+    try:
+        runtime.configure("core")
+        status = runtime.configure("enhancer")
+        assert (status["core"]["state"], status["enhancer"]["state"]) == ("running", "running")
+        with pytest.raises(runtime.AlreadyRunning, match="VelvetVoice"):
+            runtime.configure("core")
+    finally:
+        for event in release.values():
+            event.set()
+    status = _wait()
+    assert (status["core"]["usable"], status["enhancer"]["usable"]) == (True, True)
+
+
+def test_status_reports_done_and_total_per_group_while_two_run_acc_voice_148_row_progress(data, monkeypatch):
+    release = _held(monkeypatch)
+    runtime.accept_licence()
+    try:
+        runtime.configure("core")
+        runtime.configure("enhancer")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = runtime.status()
+            if all(status[name]["done"] == GROUPS[name]["size"] // 2 for name in ("core", "enhancer")):
+                break
+            time.sleep(0.005)
+        for name in ("core", "enhancer"):
+            assert (status[name]["state"], status[name]["done"], status[name]["total"]) == (
+                "running",
+                GROUPS[name]["size"] // 2,
+                GROUPS[name]["size"],
+            ), name
+    finally:
+        for event in release.values():
+            event.set()
+    _wait()
+
+
+def test_one_group_failing_leaves_the_other_download_running_acc_voice_149_fail_alone(data, monkeypatch):
+    release = _held(monkeypatch, failing=("enhancer",))
+    runtime.accept_licence()
+    try:
+        runtime.configure("core")
+        runtime.configure("enhancer")
+        release["enhancer"].set()
+        deadline = time.monotonic() + 5
+        while runtime.status()["enhancer"]["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.005)
+        status = runtime.status()
+        assert (status["enhancer"]["state"], status["enhancer"]["error"]) == ("failed", "enhancer: connection reset")
+        assert (status["core"]["state"], status["core"]["error"]) == ("running", None)
+    finally:
+        for event in release.values():
+            event.set()
+    status = _wait()
+    assert (status["core"]["state"], status["core"]["usable"]) == ("ready", True)
+    assert (status["enhancer"]["state"], status["enhancer"]["usable"]) == ("failed", False)
 
 
 def test_the_enhancer_flag_is_saved_in_defaults_and_profiles(data):

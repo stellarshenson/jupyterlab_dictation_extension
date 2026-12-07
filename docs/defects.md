@@ -359,6 +359,41 @@ Cloned voice generation through the ONNX engine
   - root-cause: 2026-12-07T13:02:08Z @kj the clone-only change to VoiceManager._config updated pytest and Jest fixtures, not the Galata mock
   - log: 2026-12-07T13:02:08Z @kj added
   - log: 2026-12-07T13:58:18Z @kj closed; reason: fixed: mock carries ref_enhance only on clone configs
+- [x] `DEF-VOICE-31-ROW-RING` **Selected profile row shows a ring after a mouse action** - MINOR; the selected profile row of the Voice generation card shows a light rounded ring around its name and summary after a mouse action; the row background already marks the selection; the owner wants no ring in any state
+  - evidence: row select and its :focus-visible state carry border none and outline none at specificity 0,3,0; Galata ACC-VOICE-160-NO-RING DEF-VOICE-31-ROW-RING passes and fails on the pre build, Tab half outline solid (tmp/workflows/voice-onnx-integrate/followups/ring-verify.json); full suite 2026-12-07: pytest 243/243, Jest 189/189, lint and build:prod clean, Galata 135/135 one worker (tmp/workflows/voice-onnx-integrate/followups/suite.json)
+  - related: ACC-VOICE-142-PLAY-FOCUS
+  - related: ACC-VOICE-160-NO-RING
+  - repro: live lab, Voice generation card: click Edit on a profile, then Save; the row's name area shows the ring
+  - root-cause: 2026-12-07T20:16:16Z @kj confirmed: JupyterLab's .jp-ThemedContainer button:focus-visible rule (specificity 0,2,1) outranked the row select's own rule (0,2,0) and drew a 2px focus outline, offset -1px, radius 2px, on the row's select button; Tab reproduces it on the pre build; the scripted focus() after a mouse-clicked Save did not match :focus-visible in the probe
+  - root-cause: 2026-12-07T15:24:20Z @kj likely cause: a programmatic focus() on .jp-Dictation-profileSelect after Save or Edit (src/voice.ts chooseButton(...).focus()) matches :focus-visible; the rounded light ring suggests the browser default ring, not the 2px brand outline in style/base.css; unconfirmed
+  - log: 2026-12-07T15:24:20Z @kj added
+  - log: 2026-12-07T15:26:52Z @kj amended text "the selected profile row of the Voice generation card shows a light rounded ring around its name and summary after a mouse action; the row background already marks the selection; keyboard focus must keep its ring" -> "MINOR; the selected profile row of the Voice generation card shows a light rounded ring around its name and summary after a mouse action; the row background already marks the selection; the owner wants no ring in any state"
+  - log: 2026-12-07T15:26:59Z @kj related ACC-VOICE-160-ROW-NO removed, line read "ACC-VOICE-160-ROW-NO-RING"
+  - log: 2026-12-07T20:16:16Z @kj closed
+- [x] `DEF-VOICE-32-PRESETS-LOCKED` **21 more presets cannot be selected** - MEDIUM; the predefined voice picker ends with a disabled 21 more presets entry; the 21 presets it counts cannot be chosen anywhere on the card
+  - evidence: the picker lists all 27 presets enabled, no disabled entry (ACC-VOICE-161 closed); Jest, pytest and Galata cases pass and fail on the pre copies (tmp/workflows/voice-onnx-integrate/followups/presets-verify.json); full suite 2026-12-07: pytest 243/243, Jest 189/189, lint and build:prod clean, Galata 135/135 one worker (tmp/workflows/voice-onnx-integrate/followups/suite.json)
+  - overrides: ACC-VOICE-104-PRESETS
+  - repro: Voice generation card, Predefined voice, open the preset picker: 21 more presets is greyed out and does nothing
+  - root-cause: 2026-12-07T15:30:09Z @kj by design: ACC-VOICE-104-PRESETS asked for six presets plus a disabled entry; voice/__init__.py PRESETS and src/voice.ts PRESETS hold only six of the 27 voices in presets.npz
+  - log: 2026-12-07T15:30:09Z @kj added
+  - log: 2026-12-07T20:16:17Z @kj closed
+- [x] `DEF-VOICE-33-CLIP-SWITCH` **Switching to Cloned clip shows a broken clip block** - MEDIUM; switching a profile from Described voice to Cloned clip with no clip draws a red frame around the whole clip block whose left edge cuts through the Clip label and the hint, and shows a Candidate 1 square for a clip that does not exist
+  - evidence: markInvalid marks the Upload clip button, no square without a clip; Galata ACC-VOICE-164-NO-CLIP DEF-VOICE-33-CLIP-SWITCH passes and fails on the pre build, square count 1 expected 0 (tmp/workflows/voice-onnx-integrate/followups/ring-verify.json); full suite 2026-12-07: pytest 243/243, Jest 189/189, lint and build:prod clean, Galata 135/135 one worker (tmp/workflows/voice-onnx-integrate/followups/suite.json)
+  - repro: Voice generation card: edit a profile, choose Described voice, then Cloned clip; the clip row shows the red frame and Candidate 1 with No clip chosen
+  - root-cause: 2026-12-07T20:16:16Z @kj confirmed: markInvalid in src/voice.ts set data-invalid on the whole clone field, which the base.css invalid rule outlined at offset -1px; renderCandidates drew at least one square (Math.max(..., 1)), so Candidate 1 showed with no clip
+  - root-cause: 2026-12-07T15:31:44Z @kj likely cause: .jp-Dictation-profileSourceField[data-invalid='true'] in style/base.css puts the error outline on the whole field block with outline-offset -1px and no inner padding; the candidate squares render from a default candidate 1 when no clip is loaded; unconfirmed
+  - log: 2026-12-07T15:31:44Z @kj added
+  - log: 2026-12-07T20:16:17Z @kj closed
+- [-] `DEF-VOICE-34-DESCRIBE-AGE` **Described voice does not sound elderly** - MEDIUM; a profile described as deep, growling, scottish elderly voice speaks in a voice that does not sound elderly; the library match is right: top entry Refined British Elder (Male, Late 60s to 70s), score 0.869, of 6063 library entries
+  - related: ACC-VOICE-107-DESCRIBE, ACC-VOICE-120-CONVERT
+  - repro: Voice generation card: profile with Described voice 'deep, growling, scottish elderly voice', Play any text; the voice does not sound old
+  - root-cause: 2026-12-07T15:58:37Z @kj not in our describe path: ONNX equals the torch baseline (Pearson 0.9999985) and upstream picks the same top five. Every library reference is a 128-dim MioCodec voice embedding decoded over one shared 120-token 4.8 s utterance, so delivery is identical across entries; labelled elders differ from young voices only in pitch and darkness (male 90 vs 117 Hz, centroid 655 vs 765 Hz), with equal HNR and F0 perturbation, so no tremor, breathiness, hoarseness or slower tempo exists to copy. The model copies its reference faithfully (F0 r=0.983, centroid r=0.981 over 14 entries). For this description the top match is the least deep of the five elders (125 Hz against 92-104 Hz). Evidence tmp/workflows/voice-onnx-integrate/describe-age/investigate.json
+  - root-cause: 2026-12-07T15:44:56Z @kj cause unknown; suspects: the matched entry's stored latents, how the describe path conditions on them, the enhancer or normalisation; reproduce first and compare with the torch baseline
+  - log: 2026-12-07T15:44:56Z @kj added
+  - log: 2026-12-07T15:54:30Z @kj owner: 'when asking for elderly voice - I need elderly voice'; a model or library limit is not an accepted outcome, the fix must make the described voice elderly (ACC-VOICE-167-DESCRIBE-AGE)
+  - log: 2026-12-07T15:58:37Z @kj root-cause overridden; reason: the cause spans data, model and retrieval and each part decides the fix
+  - log: 2026-12-07T17:42:40Z @kj age-reference experiment verified (wf_10a5c8da-e3f): older-labelled entry plus reference ageing (pitch -3 st, tempo 0.8, light breath) moves the owner's request from 126 Hz, 4.15 syl/s to 85-88 Hz, 3.3 syl/s; young request unchanged; awaits owner listening
+  - log: 2026-12-07T17:49:45Z @kj rejected: owner 2026-12-07 rejected the fix (older entry plus reference ageing): 'those changes won't be accepted'; root cause stays the model and library limit; the user lowers the pitch per profile instead, ACC-VOICE-170-PITCH
 
 ## Command-line tool `CLI`
 

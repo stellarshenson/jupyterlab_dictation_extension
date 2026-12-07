@@ -7,12 +7,13 @@ import os
 import threading
 import time
 import wave
+from pathlib import Path
 
 import pytest
 import tornado.httpclient
 
 from jupyterlab_dictation_extension.models import MODELS
-from jupyterlab_dictation_extension.voice import GROUPS, runtime
+from jupyterlab_dictation_extension.voice import GROUPS, PRESETS, runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
 from jupyterlab_dictation_extension.voice.media import write
 
@@ -26,9 +27,7 @@ def voice_data(tmp_path, monkeypatch):
     """A temporary voice data directory and model cache, selected before the test server starts."""
     monkeypatch.setenv("JUPYTERLAB_DICTATION_VOICE_DIR", str(tmp_path / "voice"))
     monkeypatch.setattr(runtime, "CACHE", tmp_path / "cache")
-    monkeypatch.setattr(
-        runtime, "_job", {"state": "idle", "model": None, "step": "", "done": 0, "total": 0, "error": None}
-    )
+    monkeypatch.setattr(runtime, "_jobs", {name: {"state": "idle", "done": 0, "error": None} for name in GROUPS})
     return tmp_path
 
 
@@ -145,7 +144,7 @@ async def test_configure_refuses_without_acceptance_and_starts_no_job_acc_voice_
         assert refused.value.code == 400, body
 
     voice = await voice_status(jp_fetch)
-    assert (voice["licence_accepted"], voice["state"], voice["core"]["files"]) == (False, "idle", 0)
+    assert (voice["licence_accepted"], voice["core"]["state"], voice["core"]["files"]) == (False, "absent", 0)
 
 
 async def test_configure_accepts_both_groups_after_explicit_acceptance_acc_voice_116_configure(
@@ -207,11 +206,14 @@ async def test_status_shows_the_running_step_and_progress_acc_voice_116_configur
     finally:
         release.set()
 
-    assert (voice["state"], voice["model"], voice["step"]) == ("running", "core", "core")
-    assert (voice["done"], voice["total"]) == (half, GROUPS["core"]["size"])
-    assert voice["core"]["state"] == "running"
+    assert (voice["core"]["state"], voice["core"]["done"], voice["core"]["total"]) == (
+        "running",
+        half,
+        GROUPS["core"]["size"],
+    )
+    assert voice["enhancer"]["state"] == "absent"
     for _ in range(100):  # the job ends before the next test resets it
-        if (await voice_status(jp_fetch))["state"] != "running":
+        if (await voice_status(jp_fetch))["core"]["state"] != "running":
             break
         await asyncio.sleep(0.05)
 
@@ -285,11 +287,11 @@ async def test_defaults_round_trip_and_a_speak_without_a_voice_uses_them_acc_voi
     voice_data, speaker, player, jp_fetch
 ):
     assert json.loads((await jp_fetch(*API, "voice", "defaults")).body) == {
-        "source": "predefined", "preset": "anna", "speed": 1.0, "enhance": True, "normalise": True,
+        "source": "predefined", "preset": "anna", "speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True,
     }
 
     saved = {
-        "source": "predefined", "preset": "caro_davy", "speed": 1.1, "enhance": False, "normalise": False,
+        "source": "predefined", "preset": "caro_davy", "speed": 1.1, "pitch": 1.0, "enhance": False, "normalise": False,
     }
     response = await jp_fetch(*API, "voice", "defaults", method="PUT", body=json.dumps(saved))
     assert json.loads(response.body) == saved
@@ -304,13 +306,13 @@ async def test_profiles_round_trip_and_an_inline_voice_changes_neither_acc_voice
     voice_data, speaker, player, jp_fetch
 ):
     profile = {
-        "source": "predefined", "preset": "stuart_bell", "speed": 0.9, "enhance": False, "normalise": False,
+        "source": "predefined", "preset": "stuart_bell", "speed": 0.9, "pitch": 1.0, "enhance": False, "normalise": False,
     }
     response = await jp_fetch(
         *API, "voice", "profiles", method="POST", body=json.dumps({"name": "war", **profile})
     )
-    assert json.loads(response.body) == {"name": "war", **profile}
-    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": profile}
+    assert json.loads(response.body) == {"name": "war", **profile, "status": "ready"}
+    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": {**profile, "status": "ready"}}
 
     await jp_fetch(*API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "profile": "war"}))
     assert speaker[0]["voice"] == {"type": "preset", "name": "stuart_bell"}
@@ -323,7 +325,7 @@ async def test_profiles_round_trip_and_an_inline_voice_changes_neither_acc_voice
     assert speaker[1]["voice"] == {"type": "preset", "name": "caro_davy"}
     assert (speaker[1]["speed"], speaker[1]["enhance"], speaker[1]["normalise"]) == (1.5, True, True)
     # The inline voice changed neither the profile nor the default.
-    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": profile}
+    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": {**profile, "status": "ready"}}
     assert json.loads((await jp_fetch(*API, "voice", "defaults")).body)["preset"] == "anna"
 
     response = await jp_fetch(*API, "voice", "profiles", "war", method="DELETE")
@@ -332,6 +334,22 @@ async def test_profiles_round_trip_and_an_inline_voice_changes_neither_acc_voice
     with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
         await jp_fetch(*API, "voice", "profiles", "war", method="DELETE")
     assert refused.value.code == 404
+
+
+async def test_every_preset_of_the_model_saves_and_speaks_acc_voice_161_all_presets(
+    voice_data, speaker, player, jp_fetch
+):
+    profile = await save_profile(jp_fetch, "vera", preset="vera")
+    assert (profile["preset"], profile["status"]) == ("vera", "ready")
+
+    await jp_fetch(*API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "profile": "vera"}))
+    assert speaker[0]["voice"] == {"type": "preset", "name": "vera"}
+
+    names = [preset["name"] for preset in PRESETS]
+    assert len(names) == 27
+    for name in names:
+        await jp_fetch(*API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "preset": name}))
+    assert [request["voice"]["name"] for request in speaker[1:]] == names
 
 
 async def test_a_profile_re_saved_under_its_name_replaces_its_settings_acc_voice_126_profile_edit(
@@ -343,11 +361,11 @@ async def test_a_profile_re_saved_under_its_name_replaces_its_settings_acc_voice
     await jp_fetch(*API, "voice", "profiles", method="POST", body=json.dumps({"name": "war", **first}))
 
     edited = {
-        "source": "predefined", "preset": "caro_davy", "speed": 1.4, "enhance": True, "normalise": True,
+        "source": "predefined", "preset": "caro_davy", "speed": 1.4, "pitch": 1.0, "enhance": True, "normalise": True,
     }
     response = await jp_fetch(*API, "voice", "profiles", method="POST", body=json.dumps({"name": "war", **edited}))
-    assert json.loads(response.body) == {"name": "war", **edited}
-    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": edited}
+    assert json.loads(response.body) == {"name": "war", **edited, "status": "ready"}
+    assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": {**edited, "status": "ready"}}
 
 
 async def test_a_speak_without_a_profile_uses_the_default_profile_acc_voice_125_default_profile(
@@ -377,6 +395,92 @@ async def test_a_speak_without_a_profile_uses_the_default_profile_acc_voice_125_
             body=json.dumps({**saved, "default_profile": "missing"}),
         )
     assert refused.value.code == 400
+
+
+async def two_part_clip(jp_fetch):
+    """The id of an uploaded clip with two candidates."""
+    response = await jp_fetch(
+        *API, "voice", "clips", method="POST",
+        body=wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5), tone(5.0), quiet(0.5))),
+        headers={"Content-Type": "audio/wav"},
+    )
+    return json.loads(response.body)["clip_id"]
+
+
+async def save_profile(jp_fetch, name, **fields):
+    response = await jp_fetch(*API, "voice", "profiles", method="POST", body=json.dumps({"name": name, **fields}))
+    return json.loads(response.body)
+
+
+async def test_a_profile_is_ready_only_when_its_voice_is_complete_acc_voice_150_profile_status(voice_data, jp_fetch):
+    clip = await two_part_clip(jp_fetch)
+    assert (await save_profile(jp_fetch, "bare"))["status"] == "unconfigured"
+    assert (await save_profile(jp_fetch, "part", clip=clip))["status"] == "unconfigured"
+    await save_profile(jp_fetch, "second", clip=clip, candidate=2)
+    await save_profile(jp_fetch, "whole", clip=clip, full=True)
+    await save_profile(jp_fetch, "preset", preset="anna")
+    await save_profile(jp_fetch, "described", description="a warm narrator")
+
+    listed = json.loads((await jp_fetch(*API, "voice", "profiles")).body)
+
+    assert {name: config["status"] for name, config in listed.items()} == {
+        "bare": "unconfigured", "part": "unconfigured",
+        "second": "ready", "whole": "ready", "preset": "ready", "described": "ready",
+    }
+    assert "source" not in listed["bare"]
+    assert "candidate" not in listed["part"] and "full" not in listed["part"]
+    stored = json.loads((voice_data / "voice" / "profiles.json").read_text())
+    assert all("status" not in config for config in stored.values())  # computed on read, never stored
+
+
+async def test_speak_with_an_unconfigured_profile_answers_409_and_speaks_nothing_acc_voice_151_unconfigured_refused(
+    voice_data, speaker, player, jp_fetch
+):
+    clip = await two_part_clip(jp_fetch)
+    await save_profile(jp_fetch, "narrator", preset="anna")  # the first, so the default profile
+    await save_profile(jp_fetch, "bare")
+    await save_profile(jp_fetch, "part", clip=clip)
+
+    for name, lacks in (("bare", "no voice"), ("part", "no candidate or full reference of its clip")):
+        with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+            await jp_fetch(
+                *API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "profile": name})
+            )
+        assert refused.value.code == 409
+        message = json.loads(refused.value.response.body)["message"]
+        assert f"voice profile '{name}' is unconfigured: it has {lacks}" in message
+    # Neither the default profile nor the saved default voice spoke in its place.
+    assert speaker == [] and player.played == []
+
+
+async def test_there_is_always_one_default_profile_acc_voice_166_always_default(voice_data, jp_fetch):
+    async def default():
+        return json.loads((await jp_fetch(*API, "voice", "defaults")).body).get("default_profile")
+
+    voice = {"source": "predefined", "preset": "anna", "speed": 1.0}
+    await save_profile(jp_fetch, "alpha", preset="anna")
+    await save_profile(jp_fetch, "beta", preset="alba")
+    await save_profile(jp_fetch, "gamma")  # unconfigured
+    assert await default() == "alpha"  # the first profile saved
+    await jp_fetch(*API, "voice", "defaults", method="PUT", body=json.dumps({**voice, "default_profile": "beta"}))
+
+    # The next profile in the list takes over, unconfigured or not.
+    await jp_fetch(*API, "voice", "profiles", "beta", method="DELETE")
+    assert await default() == "gamma"
+    # The default listed last passes to the previous one.
+    await jp_fetch(*API, "voice", "profiles", "gamma", method="DELETE")
+    assert await default() == "alpha"
+
+    with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+        await jp_fetch(*API, "voice", "defaults", method="PUT", body=json.dumps({**voice, "default_profile": None}))
+    assert refused.value.code == 400
+    assert await default() == "alpha"
+
+    # Profiles stored with no default read the first one as the default.
+    folder = voice_data / "voice"
+    (folder / "profiles.json").write_text(json.dumps({"delta": voice, "alpha": voice}))
+    (folder / "defaults.json").write_text(json.dumps({**voice, "default_profile": None}))
+    assert await default() == "delta"
 
 
 async def test_a_clip_upload_returns_its_numbered_candidates_acc_voice_105_clone(voice_data, jp_fetch):
@@ -432,7 +536,33 @@ async def test_a_clip_stored_before_the_candidates_were_kept_lists_its_candidate
 
     answer = json.loads((await jp_fetch(*API, "voice", "clips", "c" * 32)).body)
 
-    assert answer == {"clip_id": "c" * 32, "duration": 12.0, "candidates": [{"index": 1}, {"index": 2}]}
+    assert answer == {
+        "clip_id": "c" * 32, "duration": 12.0, "candidates": [{"index": 1}, {"index": 2}],
+        "path": str(folder / "received.wav"),
+    }
+
+
+async def test_the_upload_and_clip_answers_carry_the_path_of_the_received_file_acc_voice_168_clip_path(
+    voice_data, jp_fetch
+):
+    body = wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5)))
+    response = await jp_fetch(
+        *API, "voice", "clips", method="POST", body=body, params={"name": "talk.mp3"},
+        headers={"Content-Type": "audio/wav"},
+    )
+    uploaded = json.loads(response.body)
+    folder = voice_data / "voice" / "clips" / uploaded["clip_id"]
+
+    # The absolute server path of the file as uploaded, named by the client's extension.
+    assert uploaded["path"] == str(folder / "received.mp3")
+    assert Path(uploaded["path"]).is_absolute() and Path(uploaded["path"]).read_bytes() == body
+    stored = json.loads((await jp_fetch(*API, "voice", "clips", uploaded["clip_id"])).body)
+    assert stored["path"] == uploaded["path"]
+
+    # A folder with no received file, kept before the server kept it, names its decoded copy.
+    (folder / "received.mp3").unlink()
+    stored = json.loads((await jp_fetch(*API, "voice", "clips", uploaded["clip_id"])).body)
+    assert stored["path"] == str(folder / "full.wav")
 
 
 async def test_a_clip_read_refuses_a_bad_id_and_answers_404_for_a_missing_clip_acc_voice_137_candidate_squares(
@@ -568,12 +698,12 @@ async def test_a_model_reset_deletes_the_group_files_and_keeps_the_acceptance_ac
 async def test_a_model_reset_answers_409_while_a_download_or_a_speech_runs_acc_voice_140_row_reset(
     ready, player, monkeypatch, jp_fetch
 ):
-    runtime._job.update(state="running", model="enhancer")
+    runtime._jobs["enhancer"].update(state="running")
     for group in ("core", "enhancer"):
         with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
             await jp_fetch(*API, "voice", "models", group, method="DELETE")
         assert refused.value.code == 409, group
-    runtime._job.update(state="idle", model=None)
+    runtime._jobs["enhancer"].update(state="idle")
 
     entered, release = threading.Event(), threading.Event()
 

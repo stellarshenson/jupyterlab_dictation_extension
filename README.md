@@ -31,8 +31,9 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 - One microphone path: audio comes only from `jupyterlab_audio_extension`
 - Voice generation: local text-to-speech with VelvetVoice small on the CPU, without PyTorch
 - Voice profiles: named voice profiles, one marked default, chosen per chat
-- Voice sources: clone a voice from a clip, pick a preset, or describe one
-- Enhancers: optional LavaSR enhancer and VoiceFixer reference cleaning, each downloaded after licence acceptance
+- Voice sources: clone a voice from a clip, pick one of 27 presets, or describe one
+- Speed and pitch: per profile, 1.0 by default
+- Enhancers: optional LavaSR enhancer and VoiceFixer reference cleaning, each downloaded after licence acceptance; the voice models download at the same time
 - Voice commands: `jupyterlab-dictation voice` reports status, downloads models, speaks text and manages profiles
 
 ## Requirements

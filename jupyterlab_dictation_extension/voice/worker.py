@@ -72,7 +72,7 @@ def enhanced(path):
 
 
 def speak(request):
-    """Generate the request's text in its voice, time-stretch and normalise it and save the WAV."""
+    """Generate the request's text in its voice, time-stretch, pitch-shift and normalise it and save the WAV."""
     enhance = bool(request.get("enhance", True))
     voice = request["voice"]
     tts = engine()
@@ -89,9 +89,10 @@ def speak(request):
         raise ValueError("the voice model returned non-finite audio for this reference")
     rate = 48000 if enhance else 24000
     factor = float(request.get("speed", 1.0))
-    if factor != 1.0:
-        # pedalboard's stretch factor is the speed: 1.5 makes the audio two thirds as long.
-        audio = speed(audio, factor, rate)
+    pitch = float(request.get("pitch", 1.0))
+    if factor != 1.0 or pitch != 1.0:
+        # pedalboard's stretch factor is the speed: 1.5 makes the audio two thirds as long; the pitch keeps the length.
+        audio = speed(audio, factor, rate, pitch)
     if request.get("normalise", True):
         audio = normalise(audio, rate)
     path = OUTPUTS / f"voice-{uuid.uuid4().hex}.wav"
