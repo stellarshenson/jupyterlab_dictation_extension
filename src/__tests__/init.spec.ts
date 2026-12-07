@@ -49,6 +49,21 @@ const MODEL: IModel = {
   languages: ['en']
 };
 
+// The model list the server reads (models.py), run as Python from the project root, where jest runs.
+const MODELS: IModel[] = JSON.parse(
+  jest
+    .requireActual('child_process')
+    .execFileSync(
+      'python3',
+      [
+        '-c',
+        'import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])["MODELS"]))',
+        'jupyterlab_dictation_extension/models.py'
+      ],
+      { encoding: 'utf8' }
+    )
+);
+
 const trans = nullTranslator.load('jupyterlab_dictation_extension');
 
 class FakeSocket {
@@ -144,6 +159,26 @@ describe('initialisation dialog', () => {
     expect(await result).toBe(false);
     expect(connect).not.toHaveBeenCalled();
     expect(dialog).toBeUndefined();
+  });
+
+  it('ACC-MODEL-56-ATTRIBUTION: the licence dialog of every model in models.py shows its name, author, licence with its link and download size before Accept', async () => {
+    (showDialog as jest.Mock).mockResolvedValue({ button: { accept: false } });
+    expect(MODELS.length).toBeGreaterThan(0);
+    for (const [index, model] of MODELS.entries()) {
+      expect(await initialise(model, jest.fn(), trans)).toBe(false);
+      const body: HTMLElement = (showDialog as jest.Mock).mock.calls[index][0]
+        .body.node;
+      const text = (tag: string) =>
+        Array.from(body.querySelectorAll(tag)).map(node => node.textContent);
+      expect(text('dt')).toEqual(['Model', 'Author', 'Licence', 'Download']);
+      expect(text('dd')).toEqual([
+        model.name,
+        model.author,
+        model.licence,
+        `${(model.size / 1e6).toFixed(1)} MB`
+      ]);
+      expect(body.querySelector('a')!.href).toBe(model.licence_url);
+    }
   });
 
   it('ACC-MODEL-69-NEMOTRON: the licence step shows the notice line of a model that carries one, before Accept', async () => {

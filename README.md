@@ -10,20 +10,30 @@
 
 Dictation for JupyterLab: speak, and the transcribed text appears where you are typing. The extension takes the microphone audio that [jupyterlab_audio_extension](https://github.com/stellarshenson/jupyterlab_audio_extension) delivers to the server and transcribes it with a speech-to-text model.
 
+<p>
+  <img src=".resources/screenshot-audio-panel.png" alt="Audio settings panel with the Transcription and Voice generation cards" width="32%">
+  <img src=".resources/screenshot-settings.png" alt="Dictation Extension settings in the Settings Editor" width="32%">
+  <img src=".resources/screenshot-recording.png" alt="Dictation running in a notebook cell with grey draft words and the red floating panel" width="32%">
+</p>
+
 ## Features
 
-- **Speech in, text out** - the transcribed text is written where the keyboard focus is while you speak, with no pause or stop needed: every word shows within 3 s of being spoken, first in the grey draft, then written once the words after it have decided its punctuation; full stops and capitals follow the sentences, not the pauses, and a spoken mark is written once its own word is stable, before the next word or the stop
-- **Grey draft** - words the model has heard but not yet made final show in grey about 1 s after they are spoken: after the caret in a notebook cell or file editor, and in a label at a terminal or a text field; the final text, with its punctuation, replaces them, and a draft is never written into the document, the shell or the field
-- **Spoken punctuation** - say comma, full stop or period, question mark, exclamation mark, colon, semicolon, dash, open or close bracket, open or close quote, or new line or line break, and the mark is written instead of the words; in a terminal a spoken new line or line break presses Enter, and nothing else in the dictated text does; that Enter comes with the next words or at stop
-- **Status section button** - the dictation button sits in the status bar section of `jupyterlab_audio_extension`, right of the microphone, and shows with a three-bar waveform whether or not dictation runs, once the dictation server part answers and while its option below is on; a click turns the microphone on when it is off and starts dictation, a second click stops it; while dictation runs, the waveform takes the colour of the active microphone
-- **Transcription card** - the gear at the end of the audio status section opens the audio settings panel, where dictation adds a Transcription card after the audio card: the model list with each model's name, licence and download size, and the languages of the chosen model; a choice is saved to the dictation settings below, and the next start of dictation uses it
-- **Download and Reset** - the card says for each model whether its files are on the server's disk; Download opens the initialisation dialog for a model that is not, without changing the chosen model, and Reset deletes the downloaded files and the self-test result of one that is, except the model dictation is running with
-- **Toggle key binding** - press Ctrl+Shift+Space once to start dictation, press it again to stop
-- **No top-bar button** - the top bar holds no dictation button and the View menu holds no dictation item; the status section button and the key start and stop dictation
-- **Any-key stop** - any key press stops dictation; Enter stops it, the final text is written, then the Enter reaches the place you type, so a notebook cell gains its newline after the final words and a terminal runs the line with them; a Ctrl, Shift or Alt Enter keeps its modifier and reaches its own shortcut, and every other stopping key is consumed
-- **Configurable keys** - the binding is a JupyterLab shortcut, changed in Settings → Keyboard Shortcuts; the default binding works out of the box
-- **Floating panel** - while dictation runs, a panel at the bottom edge of the work area, or at the top edge when the place you type is in the lower half, painted the theme's error red, shows a microphone, bars that follow your voice, the elapsed time and a stop button, and reads Stopped for 2 s at the stop; it is the only on-screen cue, with no line or button in the top bar; it moves to another edge rather than cover the line you write, the draft or the focused field, and a click on it outside the stop button's click area, which covers the panel's full 40 px height, reaches the text under it
-- **One microphone path** - audio comes from `jupyterlab_audio_extension`; this extension does not open the microphone a second way
+- Speech to text: your words are written where you type, with no pause needed
+- Grey draft: words not yet final show in grey; only final text is written
+- Spoken punctuation: say comma, full stop or new line to write that mark
+- Button and key: the audio status section button or Ctrl+Shift+Space toggles dictation
+- Transcription card: the audio settings panel lists each model's name, licence and download size
+- Download and Reset: Download opens the initialisation dialog; Reset deletes a model's files
+- No top-bar button: the top bar and the View menu hold no dictation item
+- Any-key stop: any key press stops dictation; Enter then reaches the place you type
+- Configurable keys: change the binding in Settings → Keyboard Shortcuts
+- Floating panel: while dictation runs, a red panel shows a timer and a stop button
+- One microphone path: audio comes only from `jupyterlab_audio_extension`
+- Voice generation: local text-to-speech with VelvetVoice small on the CPU, without PyTorch
+- Voice profiles: named voice profiles, one marked default, chosen per chat
+- Voice sources: clone a voice from a clip, pick a preset, or describe one
+- Enhancers: optional LavaSR enhancer and VoiceFixer reference cleaning, each downloaded after licence acceptance
+- Voice commands: `jupyterlab-dictation voice` reports status, downloads models, speaks text and manages profiles
 
 ## Requirements
 
@@ -51,6 +61,7 @@ In Settings → Settings Editor → Dictation Extension:
 - **Language** (`language`) - the language you speak, one the chosen model supports; both models support English (`en`) alone, and choosing a model without the saved language changes the language to one it supports
 - **Dictation button in the audio status section** (`statusButton`) - on by default; off removes the status section button
 - **Punctuation recognition** (`punctuation`) - on by default; off writes no marks the model recognises and no automatic full stop at the end of a dictation, while spoken punctuation words still write their marks
+- **Stop playback on start** (`stopPlayback`) - on by default; a start of dictation stops every playing and paused file of the audio extension's player; off leaves playback running
 
 ## Command line
 

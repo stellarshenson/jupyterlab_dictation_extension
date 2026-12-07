@@ -9,11 +9,17 @@ Run it with:
 
     python .github/scripts/check_auth.py
 """
+import os
 import sys
 import warnings
+from tempfile import mkdtemp
 
 from jupyter_server.serverapp import ServerApp
 from jupyter_server.utils import JupyterServerAuthWarning
+
+# The extension removes, at load, every voice clip no profile names; without this
+# `make test` reads ~/.local/share/jupyter and removes the developer's own unsaved clips
+os.environ["JUPYTERLAB_DICTATION_VOICE_DIR"] = mkdtemp(prefix="check-auth-voice-")
 
 # Initialize a server which only loads this extension and which does not allow
 # unauthenticated access.

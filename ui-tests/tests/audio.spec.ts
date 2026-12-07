@@ -33,6 +33,40 @@ test('ACC-AUDIO-24-ENABLE: starting dictation with capture off runs audio:enable
   expect(await audio.isOn()).toBe(true);
 });
 
+test('ACC-AUDIO-144-STOP-PLAYBACK: a start with Stop playback on start on runs audio:player stop once; with it off none runs', async ({
+  page,
+  audio,
+  dictation
+}) => {
+  const setStopPlayback = (value: boolean) =>
+    page.evaluate(async value => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set(
+        '@stellarshenson/jupyterlab-dictation-extension:plugin',
+        'stopPlayback',
+        value
+      );
+    }, value);
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  expect(await audio.player()).toEqual([{ action: 'stop' }]);
+  await toggle(page);
+  await expect.poll(() => dictation.closed).toBe(1);
+
+  await setStopPlayback(false);
+  await toggle(page);
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([START, { type: 'stop' }, START]);
+  expect(await audio.player()).toEqual([{ action: 'stop' }]);
+  await toggle(page);
+  await expect.poll(() => dictation.closed).toBe(2);
+  await setStopPlayback(true);
+});
+
 test('ACC-AUDIO-25-RESTORE: capture on before the start stays on after the stop; audio:disable does not run', async ({
   page,
   audio,

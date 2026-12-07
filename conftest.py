@@ -28,6 +28,13 @@ def cache(tmp_path, monkeypatch):
     return transcriber.CACHE
 
 
+@pytest.fixture(autouse=True)
+def no_trash(monkeypatch):
+    """Keep every test away from the user's trash: a clip folder the voice manager would trash is deleted instead.
+    A test that checks the trash records the calls with its own patch, which replaces this one."""
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.send2trash", shutil.rmtree)
+
+
 @pytest.fixture
 def bark_cache(request, monkeypatch):
     """Keep the real models in the pytest cache, so the 243 MB download happens on the first run only."""

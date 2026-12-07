@@ -2,6 +2,32 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.20] - 2026-12-07
+
+### Added
+
+- Voice generation: local text-to-speech with VelvetVoice small, converted to ONNX and run on the CPU without PyTorch
+- Voice generation card in the audio settings panel, with a text field and a Play button that names the profile it speaks
+- Named voice profiles, one marked default; each profile is a preset voice, a described voice, or a voice cloned from an uploaded clip
+- Clone from a clip: the card offers numbered candidate parts cut at silences, or the full clip
+- Per-profile speed, the LavaSR enhancer, normalisation and VoiceFixer reference cleaning of a cloned clip
+- Each voice model group downloads only after licence acceptance; a downloaded group shows Downloaded with a Reset button
+- Playback of generated speech through the audio extension's player
+- Server routes for voice status, model download and reset, profiles, clips and speech
+- `jupyterlab-dictation voice` commands: status, model download, speak and profile management; the shipped agent skill covers them
+- Setting `stopPlayback`, on by default: a start of dictation stops all audio playback
+- Discarded and replaced voice clips go to the trash; an upload younger than one hour is kept
+
+### Changed
+
+- The Transcription card shows Downloaded for a model on disk, and the language select only for a model that offers languages
+- Every Settings Editor description is one short line; the initialisation dialog keeps each model's licence and credits
+
+### Fixed
+
+- The settings panel no longer scrolls, and the open Language list no longer covers the Transcription card
+- `jupyterlab-dictation config --help` lists the punctuation key
+
 ## [0.8.71] - 2026-12-04
 
 ### Changed

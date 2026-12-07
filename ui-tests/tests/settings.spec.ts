@@ -75,6 +75,27 @@ test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the Se
   await shows(['en', 'pl'], 'en');
 });
 
+test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each dictation setting', async ({
+  page
+}) => {
+  const field = await openSettings(page);
+  const lines: Array<[string, string]> = [
+    ['statusButton', 'Show the dictation button next to the microphone.'],
+    ['model', 'The model that turns speech into text.'],
+    ['language', 'The language you speak.'],
+    ['punctuation', 'Write the punctuation marks the model recognises.'],
+    ['stopPlayback', 'Stop all audio playback when dictation starts.']
+  ];
+  for (const [key, line] of lines) {
+    // The description the form renders beside the field, in the same group.
+    const description = page
+      .locator('.jp-FormGroup-content', { has: field(key) })
+      .last()
+      .locator(':scope > .jp-FormGroup-description');
+    await expect(description).toHaveText(line);
+  }
+});
+
 test('DEF-MODEL-15-INDENT: in the Settings Editor the label and the list of Language start at the same x as those of Speech model', async ({
   page
 }) => {

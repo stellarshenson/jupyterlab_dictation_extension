@@ -42,11 +42,34 @@ when the self-test is done, and {"type": "progress", "done": bytes, "total": byt
 files download. A failed step ends the init; a cancel fails the download step with reason
 "cancelled". An init naming a model the server does not list gets an error. A start or init
 while another runs on the socket is ignored.
+
+The voice API speaks through the audio extension's player and reports both model sides.
+GET voice/status answers {"voice": runtime.status(), "transcription": [...]}, the transcription
+entries as the models route reports them. POST voice/configure {"model": "core" | "enhancer" |
+"refenhancer", "accept_licence": bool} accepts the group's weights licence only for an explicit
+true, answers 400 and starts no download while that licence is not accepted and the request does
+not state it, 409 while another job runs, and 202 with the status once the download starts. The
+refenhancer's licence is accepted apart from the VelvetVoice licence of core and enhancer. DELETE
+voice/models/<group> deletes the downloaded files of core, enhancer or refenhancer, keeps that
+group's licence acceptance and answers 204; another group gets 400, and 409 while a download or a
+speech runs. POST
+voice/speak {"text": ...} with optional profile, preset, clip, candidate, full, describe, speed,
+enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's player;
+without that player it answers 503, and 409 while a group the request needs is not ready. GET and
+PUT voice/defaults read and save the default voice and the default profile; GET and POST
+voice/profiles list and save named profiles and DELETE voice/profiles/<name> deletes one; POST
+voice/clips with the audio file as the body, and an optional name argument whose plain extension the
+kept file takes, returns the numbered silence-bounded candidates; GET voice/clips/<clip_id> answers
+the same clip_id, duration and candidates for a stored clip, candidates without start and end for a
+clip uploaded before the server kept them, 400 for an id that is not 32 lowercase hex digits and 404
+for a clip it does not hold. Every voice answer of a model group carries that group's files, state
+and usable flag.
 """
 
 import asyncio
 import json
 import math
+import re
 import threading
 from asyncio.subprocess import PIPE
 
@@ -59,6 +82,8 @@ from tornado.websocket import WebSocketClosedError, WebSocketHandler
 
 from .models import MODELS, choices
 from .transcriber import GATE, PAREC, downloaded, initialised, listen, model_for, reset
+from .voice.manager import VoiceManager
+from .voice.runtime import AlreadyRunning, LicenceNotAccepted
 
 # The event that tells the open tabs to start or stop dictation; src/index.ts names it too.
 EVENT = "https://github.com/stellarshenson/jupyterlab_dictation_extension/events/dictation"
@@ -76,6 +101,31 @@ SCHEMA = {
 WAIT = 30
 
 
+def _transcription(running):
+    """The model list of models.py, each entry with its language choices and its state."""
+    return [
+        {
+            **entry,
+            "languages": choices(entry),
+            "initialised": initialised(entry),
+            "downloaded": downloaded(entry),
+            "running": entry["id"] in running.values(),
+        }
+        for entry in MODELS
+    ]
+
+
+def _body(data):
+    """The JSON object of a request body; anything else is a 400."""
+    try:
+        body = json.loads(data or b"{}")
+    except ValueError:
+        raise tornado.web.HTTPError(400, "the request body must be a JSON object") from None
+    if not isinstance(body, dict):
+        raise tornado.web.HTTPError(400, "the request body must be a JSON object")
+    return body
+
+
 class ModelsHandler(APIHandler):
     """The model list, with each model's initialisation, whether its files are on disk and whether a dictation runs
     with it."""
@@ -85,16 +135,7 @@ class ModelsHandler(APIHandler):
 
     @tornado.web.authenticated
     def get(self):
-        self.finish(json.dumps([
-            {
-                **entry,
-                "languages": choices(entry),
-                "initialised": initialised(entry),
-                "downloaded": downloaded(entry),
-                "running": entry["id"] in self._running.values(),
-            }
-            for entry in MODELS
-        ]))
+        self.finish(json.dumps(_transcription(self._running)))
 
 
 class ModelHandler(APIHandler):
@@ -112,6 +153,177 @@ class ModelHandler(APIHandler):
         reset(entry)
         self.set_status(204)
         self.finish()
+
+
+class VoiceStatusHandler(APIHandler):
+    """The transcription models and the voice groups in one answer; the module docstring has the fields."""
+
+    def initialize(self, running, manager):
+        self._running = running
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def get(self):
+        models = [{**entry, "usable": entry["initialised"]} for entry in _transcription(self._running)]
+        self.finish(json.dumps({"voice": self._manager.status(), "transcription": models}))
+
+
+class VoiceConfigureHandler(APIHandler):
+    """Downloads one voice group after the request states the licence acceptance."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def post(self):
+        body = _body(self.request.body)
+        accept = body.get("accept_licence", False)
+        if not isinstance(accept, bool):
+            raise tornado.web.HTTPError(400, "accept_licence must be true or false")
+        try:
+            status = self._manager.configure(body.get("model"), accept)
+        except LicenceNotAccepted as error:
+            raise tornado.web.HTTPError(400, f"{error} - pass accept_licence true after the user accepts") from None
+        except ValueError as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        except AlreadyRunning as error:
+            raise tornado.web.HTTPError(409, str(error)) from None
+        self.set_status(202)
+        self.finish(json.dumps(status))
+
+
+class VoiceModelHandler(APIHandler):
+    """One voice model group, named by its group: DELETE deletes its files and keeps its licence acceptance."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def delete(self, model):
+        try:
+            self._manager.reset(model)
+        except ValueError as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        except AlreadyRunning as error:
+            raise tornado.web.HTTPError(409, str(error)) from None
+        self.set_status(204)
+        self.finish()
+
+
+class VoiceSpeakHandler(APIHandler):
+    """Generates the text and plays the WAV through the audio extension's player."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    async def post(self):
+        player = self.settings.get("audio_capture_player")
+        if player is None:
+            raise tornado.web.HTTPError(503, "the audio extension is not loaded, so there is no player")
+        try:
+            answer = await asyncio.to_thread(self._manager.speak, _body(self.request.body), player)
+        except KeyError as error:
+            raise tornado.web.HTTPError(400, str(error.args[0])) from None
+        except (ValueError, FileNotFoundError) as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        except RuntimeError as error:
+            raise tornado.web.HTTPError(409, str(error)) from None
+        self.finish(json.dumps(answer))
+
+
+class VoiceDefaultsHandler(APIHandler):
+    """The saved default voice, and the save of a new one."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def get(self):
+        self.finish(json.dumps(self._manager.defaults()))
+
+    @tornado.web.authenticated
+    def put(self):
+        try:
+            config = self._manager.save_defaults(_body(self.request.body))
+        except KeyError as error:
+            raise tornado.web.HTTPError(400, str(error.args[0])) from None
+        except ValueError as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        self.finish(json.dumps(config))
+
+
+class VoiceProfilesHandler(APIHandler):
+    """The named voice profiles, and the save of a new one."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def get(self):
+        self.finish(json.dumps(self._manager.profiles()))
+
+    @tornado.web.authenticated
+    def post(self):
+        body = _body(self.request.body)
+        name = body.pop("name", None)
+        try:
+            config = self._manager.save_profile(name, body)
+        except ValueError as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        self.finish(json.dumps({"name": name, **config}))
+
+
+class VoiceProfileHandler(APIHandler):
+    """One named voice profile, named by its name."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def delete(self, name):
+        try:
+            self._manager.delete_profile(name)
+        except KeyError as error:
+            raise tornado.web.HTTPError(404, str(error.args[0])) from None
+        self.set_status(204)
+        self.finish()
+
+
+class VoiceClipsHandler(APIHandler):
+    """Uploads a clip as the request body and answers its numbered silence-bounded candidates."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    async def post(self):
+        import av
+
+        try:
+            answer = await asyncio.to_thread(
+                self._manager.save_clip, self.request.body, self.get_query_argument("name", None)
+            )
+        except (ValueError, av.error.FFmpegError) as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        self.finish(json.dumps(answer))
+
+
+class VoiceClipHandler(APIHandler):
+    """One stored clip, named by its id: its duration and its candidates."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def get(self, clip_id):
+        if not re.fullmatch(r"[0-9a-f]{32}", clip_id):  # the id names a folder, so only an upload's uuid hex passes
+            raise tornado.web.HTTPError(400, f"{clip_id!r} is not a clip id")
+        try:
+            answer = self._manager.clip(clip_id)
+        except KeyError as error:
+            raise tornado.web.HTTPError(404, str(error.args[0])) from None
+        self.finish(json.dumps(answer))
 
 
 class DictationHandler(APIHandler):
@@ -274,9 +486,22 @@ def setup_route_handlers(web_app):
     models = {}
     running = {}
     waits = set()
+    contents = web_app.settings["contents_manager"]
+    # only file-based contents managers carry delete_to_trash; jupyter_server's default is the trash
+    voice = VoiceManager(contents.root_dir, delete_to_trash=getattr(contents, "delete_to_trash", True))
+    voice.sweep()
     web_app.add_handlers(".*$", [
         (url_path_join(base, "stream"), StreamHandler, {"models": models, "running": running, "waits": waits}),
         (url_path_join(base, "models"), ModelsHandler, {"running": running}),
         (url_path_join(base, "models", "([^/]+)"), ModelHandler, {"models": models}),
         (url_path_join(base, "dictation", "(start|stop)"), DictationHandler, {"running": running, "waits": waits}),
+        (url_path_join(base, "voice", "status"), VoiceStatusHandler, {"running": running, "manager": voice}),
+        (url_path_join(base, "voice", "configure"), VoiceConfigureHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "models", "([^/]+)"), VoiceModelHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "speak"), VoiceSpeakHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "defaults"), VoiceDefaultsHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "profiles"), VoiceProfilesHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "profiles", "([^/]+)"), VoiceProfileHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "clips"), VoiceClipsHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "clips", "([^/]+)"), VoiceClipHandler, {"manager": voice}),
     ])

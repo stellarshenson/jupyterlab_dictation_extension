@@ -1,0 +1,2247 @@
+/**
+ * The Voice generation card (ACC-VOICE-103 to 132): the three model rows with their licence, size,
+ * state and Download; the saved profiles as rows above one bound editor, with the default radio,
+ * Edit, the two-step Delete, New profile and the prompt before unsaved edits are dropped; the
+ * preset and reference controls; the speed, the enhancer, the normalisation and the reference
+ * enhancement flags; the live editor while no profile exists; playback through the audio
+ * extension; the text to speak with Play directly below it; and the licence gate of each licensor.
+ * Every server call is a stub; no model is downloaded and no audio is generated.
+ */
+
+/// <reference types="node" />
+
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+import { Notification } from '@jupyterlab/apputils';
+import { ServerConnection } from '@jupyterlab/services';
+import { nullTranslator } from '@jupyterlab/translation';
+import { Widget } from '@lumino/widgets';
+
+import {
+  IVoiceApi,
+  IVoiceConfig,
+  IVoiceGroupStatus,
+  IVoiceStatus,
+  VoiceCard,
+  VoiceGroup,
+  voiceApi
+} from '../voice';
+
+jest.mock('@jupyterlab/apputils', () => ({
+  Notification: { error: jest.fn() }
+}));
+
+// The caret of the selects; the package does not load in Jest.
+jest.mock('@jupyterlab/ui-components', () => ({
+  caretDownEmptyIcon: { element: () => document.createElement('span') }
+}));
+
+const trans = nullTranslator.load(
+  '@stellarshenson/jupyterlab-dictation-extension:plugin'
+);
+
+/** The text to speak field starts with this sample (ACC-VOICE-112). */
+const SAMPLE =
+  'Status report, Star Colonel. This is a sample of the selected voice.';
+
+/** The saved defaults: no profile selected yet in a fresh store, so the first profile is preferred. */
+const DEFAULTS: IVoiceConfig = {
+  source: 'predefined',
+  preset: 'anna',
+  speed: 1,
+  enhance: true,
+  normalise: true,
+  default_profile: 'setrakian'
+};
+
+/** Two saved profiles: a cloned clip with the enhancer, and a preset with both flags off. */
+const PROFILES: Record<string, IVoiceConfig> = {
+  setrakian: {
+    source: 'clone',
+    clip: 'setrakian-clip',
+    candidate: 1,
+    speed: 1,
+    enhance: true,
+    normalise: true
+  },
+  avasarala: {
+    source: 'predefined',
+    preset: 'alba',
+    speed: 1.2,
+    enhance: false,
+    normalise: false
+  }
+};
+
+function voiceGroup(
+  overrides: Partial<IVoiceGroupStatus> = {}
+): IVoiceGroupStatus {
+  return {
+    files: 0,
+    count: 1,
+    bytes: 0,
+    total: 297_000_000,
+    state: 'absent',
+    usable: false,
+    ...overrides
+  };
+}
+
+/** A status with both model groups ready, unless a test reports another state. */
+function voiceStatus(overrides: Partial<IVoiceStatus> = {}): IVoiceStatus {
+  return {
+    state: 'idle',
+    model: null,
+    step: '',
+    done: 0,
+    total: 0,
+    error: null,
+    core: voiceGroup({
+      files: 3,
+      count: 3,
+      bytes: 297_000_000,
+      total: 297_000_000,
+      state: 'ready',
+      usable: true
+    }),
+    enhancer: voiceGroup({
+      files: 1,
+      count: 1,
+      bytes: 3_400_000,
+      total: 3_400_000,
+      state: 'ready',
+      usable: true
+    }),
+    refenhancer: voiceGroup({
+      files: 3,
+      count: 3,
+      bytes: 415_500_000,
+      total: 415_500_000,
+      state: 'ready',
+      usable: true
+    }),
+    onnxruntime: '1.20.0',
+    licence_accepted: true,
+    accepted_at: '2026-12-06T00:00:00Z',
+    refenhancer_licence_accepted: true,
+    refenhancer_accepted_at: '2026-12-07T00:00:00Z',
+    enhance: true,
+    usable: true,
+    ...overrides
+  };
+}
+
+/**
+ * The server calls of the card as stubs: the status it reports, the saved defaults and profiles it
+ * answers, and the saves, deletes and speaks it records. Nothing reaches the network.
+ */
+function server(
+  status: IVoiceStatus = voiceStatus(),
+  initial: IVoiceConfig = DEFAULTS,
+  initialProfiles: Record<string, IVoiceConfig> = PROFILES
+) {
+  let saved = { ...initial };
+  let profiles = { ...initialProfiles };
+  const api: IVoiceApi = {
+    status: jest.fn(async () => status),
+    defaults: jest.fn(async () => ({ ...saved })),
+    save: jest.fn(async (config: IVoiceConfig) => {
+      saved = { ...config };
+      return saved;
+    }),
+    profiles: jest.fn(async () => ({ ...profiles })),
+    saveProfile: jest.fn(async (name: string, config: IVoiceConfig) => {
+      const first = Object.keys(profiles).length === 0;
+      profiles[name] = config;
+      if (first && !('default_profile' in saved)) {
+        saved.default_profile = name;
+      }
+      return config;
+    }),
+    deleteProfile: jest.fn(async (name: string) => {
+      delete profiles[name];
+      if (saved.default_profile === name) {
+        delete saved.default_profile;
+      }
+    }),
+    configure: jest.fn(async () => status),
+    // The server deletes the group's files; the next status reports it absent.
+    reset: jest.fn(async (group: VoiceGroup) => {
+      status = {
+        ...status,
+        [group]: voiceGroup({ total: status[group].total })
+      };
+    }),
+    speak: jest.fn(async () => ({ path: 'voice.wav', seconds: 1 })),
+    clip: jest.fn(async () => ({
+      clip_id: 'clip',
+      duration: 8,
+      candidates: []
+    })),
+    // A test that reads a stored clip's candidates answers them itself.
+    storedClip: jest.fn(async () => {
+      throw new Error('The voice request to clips failed: HTTP 404');
+    })
+  };
+  return {
+    api,
+    saved: () => saved,
+    storedProfiles: () => profiles
+  };
+}
+
+const cards: VoiceCard[] = [];
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/** The card on the page, as in the open panel, once status, defaults and profiles have arrived. */
+async function open(api: IVoiceApi): Promise<VoiceCard> {
+  const card = new VoiceCard(api, trans);
+  cards.push(card);
+  Widget.attach(card, document.body);
+  await flush();
+  return card;
+}
+
+/* The profile rows and their actions (ACC-VOICE-124, ACC-VOICE-125). */
+
+const rows = (card: VoiceCard) =>
+  Array.from(
+    card.node.querySelectorAll<HTMLElement>('.jp-Dictation-profileRow')
+  );
+
+const row = (card: VoiceCard, name: string) =>
+  card.node.querySelector<HTMLElement>(
+    `.jp-Dictation-profileRow[data-profile="${name}"]`
+  )!;
+
+const choose = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector<HTMLButtonElement>(
+    '.jp-Dictation-profileSelect'
+  )!;
+
+const edit = (card: VoiceCard, name: string) =>
+  Array.from(
+    row(card, name).querySelectorAll<HTMLButtonElement>(
+      'button.jp-Dictation-profileAction'
+    )
+  ).find(button => button.textContent === 'Edit')!;
+
+const remove = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector<HTMLButtonElement>(
+    '.jp-Dictation-profileDelete'
+  )!;
+
+const defaultRadio = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector<HTMLInputElement>('input[type="radio"]')!;
+
+const profileName = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector('.jp-Dictation-profileName')!.textContent;
+
+const summary = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector('.jp-Dictation-profileSummary')!.textContent;
+
+const counter = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-profileCount')!;
+
+const newProfile = (card: VoiceCard) =>
+  card.node.querySelector<HTMLButtonElement>('.jp-Dictation-profileNew')!;
+
+const addRow = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-profileAdd')!;
+
+const nameInput = (card: VoiceCard) =>
+  card.node.querySelector<HTMLInputElement>('.jp-Dictation-profileInput')!;
+
+const addButton = (card: VoiceCard) =>
+  addRow(card).querySelector<HTMLButtonElement>(
+    'button.jp-Dictation-profileAction'
+  )!;
+
+/* The one editor bound to the selected row (ACC-VOICE-126, ACC-VOICE-127). */
+
+const editor = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-profileEditor')!;
+
+const captionName = (card: VoiceCard) =>
+  card.node.querySelector('.jp-Dictation-profileCaption b')!.textContent;
+
+const dirty = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-profileDirty')!;
+
+const saveButton = (card: VoiceCard) =>
+  card.node.querySelector<HTMLButtonElement>('.jp-Dictation-profileSave')!;
+
+const sourceRadio = (card: VoiceCard, value: string) =>
+  editor(card).querySelector<HTMLInputElement>(
+    `input[name="jp-dictation-profile-source"][value="${value}"]`
+  )!;
+
+const sourceField = (card: VoiceCard, field: string) =>
+  editor(card).querySelector<HTMLElement>(`[data-source-field="${field}"]`)!;
+
+const preset = (card: VoiceCard) =>
+  sourceField(card, 'predefined').querySelector<HTMLSelectElement>('select')!;
+
+const reference = (card: VoiceCard) =>
+  sourceField(card, 'clone').querySelector<HTMLSelectElement>(
+    'select[aria-label="Reference"]'
+  )!;
+
+/* The clip's reference candidates as numbered squares (ACC-VOICE-137). */
+
+const squares = (card: VoiceCard) =>
+  Array.from(
+    sourceField(card, 'clone').querySelectorAll<HTMLButtonElement>(
+      '[role="group"][aria-label="Reference candidate"] > button'
+    )
+  );
+
+const marked = (card: VoiceCard) =>
+  squares(card)
+    .filter(square => square.getAttribute('aria-pressed') === 'true')
+    .map(square => square.textContent);
+
+const square = (card: VoiceCard, label: string) =>
+  squares(card).find(entry => entry.textContent === label)!;
+
+const description = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Description"]'
+  )!;
+
+const speedInput = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLInputElement>(
+    '.jp-Dictation-voiceSpeedInput'
+  )!;
+
+const enhanceToggle = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLInputElement>(
+    '.jp-Dictation-voiceEnhance input'
+  )!;
+
+const normaliseToggle = (card: VoiceCard) => {
+  const label = Array.from(
+    editor(card).querySelectorAll<HTMLLabelElement>('label')
+  ).find(entry => entry.textContent?.trim() === 'Normalise')!;
+  return label.querySelector<HTMLInputElement>('input')!;
+};
+
+const refEnhanceLabel = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLLabelElement>(
+    '.jp-Dictation-voiceRefEnhance'
+  )!;
+
+const refEnhanceToggle = (card: VoiceCard) =>
+  refEnhanceLabel(card).querySelector<HTMLInputElement>('input')!;
+
+const note = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>(
+    '.jp-Dictation-voiceProfiles > .jp-Dictation-voiceNote'
+  )!.textContent;
+
+/* The prompt before a row switch drops unsaved edits (ACC-VOICE-131). */
+
+const prompt = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-profilePrompt')!;
+
+const promptButton = (card: VoiceCard, label: string) =>
+  Array.from(prompt(card).querySelectorAll<HTMLButtonElement>('button')).find(
+    button => button.textContent === label
+  )!;
+
+const discardChanges = (card: VoiceCard) =>
+  promptButton(card, 'Discard changes');
+
+const keepEditing = (card: VoiceCard) => promptButton(card, 'Keep editing');
+
+const clipFile = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLInputElement>('.jp-Dictation-voiceFile')!;
+
+/** Chooses a clip file in the editor and waits for the upload's answer. */
+async function uploadClip(card: VoiceCard, name: string): Promise<void> {
+  Object.defineProperty(clipFile(card), 'files', {
+    value: [new File(['audio'], name, { type: 'audio/wav' })],
+    configurable: true
+  });
+  clipFile(card).dispatchEvent(new Event('change', { bubbles: true }));
+  await flush();
+  await flush();
+}
+
+/** The upload answer of a clip with three silence-bounded candidates. */
+const THREE = {
+  clip_id: 'clip-3',
+  duration: 16,
+  candidates: [
+    { index: 1, start: 0.5, end: 5.5 },
+    { index: 2, start: 5.8, end: 10.8 },
+    { index: 3, start: 11.2, end: 15.2 }
+  ]
+};
+
+const clipName = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLElement>('.jp-Dictation-voiceClipName')!
+    .textContent;
+
+const clipNote = (card: VoiceCard) =>
+  sourceField(card, 'clone').querySelector<HTMLElement>(
+    '.jp-Dictation-voiceNote'
+  )!;
+
+/* The model rows and the playback controls. */
+
+const modelRow = (card: VoiceCard, group: VoiceGroup) =>
+  card.node.querySelector<HTMLElement>(
+    `.jp-Dictation-voiceModel[data-group="${group}"]`
+  )!;
+
+const rowState = (card: VoiceCard, group: VoiceGroup) =>
+  modelRow(card, group).querySelector('.jp-Dictation-voiceModelState')!
+    .textContent;
+
+const nameOf = (card: VoiceCard, group: VoiceGroup) =>
+  modelRow(card, group).querySelector('.jp-Dictation-voiceModelName')!
+    .textContent;
+
+const factsOf = (card: VoiceCard, group: VoiceGroup) =>
+  modelRow(card, group).querySelector('.jp-Dictation-voiceModelFacts')!
+    .textContent;
+
+const action = (card: VoiceCard, group: VoiceGroup) =>
+  modelRow(card, group).querySelector<HTMLButtonElement>(
+    'button.jp-Dictation-modelAction'
+  )!;
+
+const play = (card: VoiceCard) =>
+  card.node.querySelector<HTMLButtonElement>('.jp-Dictation-voicePlay')!;
+
+const dialog = (card: VoiceCard) =>
+  card.node.querySelector<HTMLElement>('.jp-Dictation-voiceDialog')!;
+
+const agree = (card: VoiceCard) =>
+  card.node.querySelector<HTMLInputElement>('.jp-Dictation-voiceAgree input')!;
+
+const accept = (card: VoiceCard) =>
+  card.node.querySelector<HTMLButtonElement>(
+    '.jp-Dictation-voiceDialog .jp-Dictation-voicePlay'
+  )!;
+
+const cancel = (card: VoiceCard) =>
+  card.node.querySelector<HTMLButtonElement>('.jp-Dictation-voiceCancel')!;
+
+const css = () =>
+  readFileSync(join(__dirname, '..', '..', 'style', 'base.css'), 'utf8');
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+afterEach(() => {
+  for (const card of cards.splice(0)) {
+    card.dispose();
+  }
+});
+
+describe('Voice generation card', () => {
+  it('ACC-VOICE-104-PRESETS: the picker lists the six presets as name - gender - description, a disabled more entry, and anna chosen', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const picker = preset(card);
+
+    expect(
+      Array.from(picker.options).map(option => [
+        option.value,
+        option.textContent
+      ])
+    ).toEqual([
+      ['anna', 'anna - female - the voice tried first'],
+      ['alba', 'alba - female - default preset'],
+      ['bill_boerst', 'bill_boerst - male - deep narrator'],
+      ['caro_davy', 'caro_davy - female - warm narrator'],
+      ['peter_yearsley', 'peter_yearsley - male - measured narrator'],
+      ['stuart_bell', 'stuart_bell - male - gravelly narrator'],
+      // An option without a value attribute takes its text as the value.
+      ['21 more presets', '21 more presets']
+    ]);
+    expect(picker.options[6].disabled).toBe(true);
+    // The selected profile is a clip, so the preset falls back to the default.
+    expect(picker.value).toBe('anna');
+  });
+
+  it('ACC-VOICE-106-REFMODE: the reference select offers Part at silence and Full clip, with Part chosen', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const mode = reference(card);
+
+    expect(
+      Array.from(mode.options).map(option => [option.value, option.textContent])
+    ).toEqual([
+      ['part', 'Part at silence - 4-10 s'],
+      ['full', 'Full clip - slower']
+    ]);
+    expect(mode.value).toBe('part');
+  });
+
+  it('ACC-VOICE-105-CLONE: the clip note states the 4-10 s range the server cuts candidates in', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    expect(clipNote(card).textContent).toBe(
+      'WAV or MP3, 4-10 s recommended, 30 s maximum.'
+    );
+  });
+
+  it('ACC-VOICE-143-HINTS: every hint on the card is one sentence of at most 10 words, in each source mode, with and without profiles', async () => {
+    const hints = new Set<string>();
+    for (const saved of [PROFILES, {}]) {
+      const { api } = server(voiceStatus(), DEFAULTS, saved);
+      const card = await open(api);
+      for (const source of ['predefined', 'clone', 'describe']) {
+        sourceRadio(card, source).checked = true;
+        sourceRadio(card, source).dispatchEvent(
+          new Event('change', { bubbles: true })
+        );
+        for (const hint of Array.from(
+          card.node.querySelectorAll<HTMLElement>('.jp-Dictation-voiceNote')
+        )) {
+          hints.add(hint.textContent!.trim());
+        }
+      }
+    }
+
+    // Profiles (both states), clip, description and licence: five hints in all.
+    expect(hints.size).toBe(5);
+    for (const hint of hints) {
+      expect(hint).toMatch(/^[^.!?]+[.!?]$/);
+      expect(hint.split(/\s+/).length).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it('ACC-VOICE-106-REFMODE: an upload with no silence-bounded candidate selects Full clip and saves full true', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+    expect(clipName(card)).toBe('Saved clip');
+
+    const chosen = new File(['audio'], 'whole.wav', { type: 'audio/wav' });
+    Object.defineProperty(clipFile(card), 'files', {
+      value: [chosen],
+      configurable: true
+    });
+    clipFile(card).dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+
+    // No part was found, so the whole clip is the reference that always exists.
+    expect(reference(card).value).toBe('full');
+    expect(clipName(card)).toBe('whole.wav - 8.0 s');
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenLastCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'clip',
+      full: true,
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      ref_enhance: false
+    });
+    expect(storedProfiles().setrakian.full).toBe(true);
+    expect(storedProfiles().setrakian.candidate).toBeUndefined();
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-106-REFMODE: a later upload with candidates returns to Part at silence and saves candidate 1', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+
+    const whole = new File(['audio'], 'whole.wav', { type: 'audio/wav' });
+    Object.defineProperty(clipFile(card), 'files', {
+      value: [whole],
+      configurable: true
+    });
+    clipFile(card).dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+    expect(reference(card).value).toBe('full');
+
+    (api.clip as jest.Mock).mockResolvedValueOnce({
+      clip_id: 'clip-2',
+      duration: 6.4,
+      candidates: [{ index: 1, start: 0.25, end: 4.25 }]
+    });
+    const part = new File(['audio'], 'part.wav', { type: 'audio/wav' });
+    Object.defineProperty(clipFile(card), 'files', {
+      value: [part],
+      configurable: true
+    });
+    clipFile(card).dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+
+    expect(reference(card).value).toBe('part');
+    expect(marked(card)).toEqual(['1']);
+    expect(storedProfiles().setrakian.full).toBeUndefined();
+    expect(storedProfiles().setrakian.candidate).toBe(1);
+    expect(Notification.error).not.toHaveBeenCalled();
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenLastCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'clip-2',
+      candidate: 1,
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      ref_enhance: false
+    });
+  });
+
+  it('ACC-VOICE-106-REFMODE: a failed upload restores the label to the stored clip and keeps the stored clip id', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const input = clipFile(card);
+
+    (api.clip as jest.Mock).mockResolvedValueOnce({
+      clip_id: 'clip-good',
+      duration: 8,
+      candidates: [{ index: 1, start: 0, end: 8 }]
+    });
+    const good = new File(['audio'], 'good.wav', { type: 'audio/wav' });
+    Object.defineProperty(input, 'files', {
+      value: [good],
+      configurable: true
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('good.wav - 8.0 s');
+
+    (api.clip as jest.Mock).mockRejectedValueOnce(new Error('upload failed'));
+    const broken = new File(['audio'], 'broken.wav', { type: 'audio/wav' });
+    Object.defineProperty(input, 'files', {
+      value: [broken],
+      configurable: true
+    });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledTimes(1);
+    // The label names the stored reference again, and a Save still posts that reference.
+    expect(clipName(card)).toBe('Saved clip');
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenLastCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'clip-good',
+      candidate: 1,
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      ref_enhance: false
+    });
+  });
+
+  it('ACC-VOICE-106-REFMODE: choosing the same clip file again uploads it again', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const input = clipFile(card);
+    const chosen = new File(['audio'], 'same.wav', { type: 'audio/wav' });
+
+    for (let round = 0; round < 2; round += 1) {
+      Object.defineProperty(input, 'files', {
+        value: [chosen],
+        configurable: true
+      });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await flush();
+      await flush();
+    }
+
+    expect(api.clip).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe('');
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: an upload with three candidates shows squares 1 to 3 and no dropdown, square 1 marked; clicking 2 marks it and Save posts candidate 2', async () => {
+    const { api } = server();
+    (api.clip as jest.Mock).mockResolvedValueOnce(THREE);
+    const card = await open(api);
+    await uploadClip(card, 'three.wav');
+
+    // The Reference select is the clip field's only dropdown.
+    expect(
+      Array.from(sourceField(card, 'clone').querySelectorAll('select')).map(
+        select => select.getAttribute('aria-label')
+      )
+    ).toEqual(['Reference']);
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(
+      squares(card).map(entry => entry.getAttribute('aria-label'))
+    ).toEqual([
+      'Candidate 1, 0.5-5.5 s',
+      'Candidate 2, 5.8-10.8 s',
+      'Candidate 3, 11.2-15.2 s'
+    ]);
+    expect(squares(card).every(entry => entry.type === 'button')).toBe(true);
+    expect(squares(card).some(entry => entry.disabled)).toBe(false);
+    expect(marked(card)).toEqual(['1']);
+
+    square(card, '2').click();
+
+    expect(marked(card)).toEqual(['2']);
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenLastCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'clip-3',
+      candidate: 2,
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      ref_enhance: false
+    });
+    // The saved clip keeps its three squares, with the saved candidate marked.
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(marked(card)).toEqual(['2']);
+    expect(dirty(card).hidden).toBe(true);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: a loaded profile marks its saved candidate, and choosing another marks the clean editor dirty; a failed read of its clip keeps squares up to the saved candidate', async () => {
+    const { api } = server(voiceStatus(), DEFAULTS, {
+      setrakian: { ...PROFILES.setrakian, candidate: 3 }
+    });
+    (api.storedClip as jest.Mock).mockRejectedValueOnce(
+      new Error('The voice request to clips/setrakian-clip failed: HTTP 404')
+    );
+    const card = await open(api);
+    await flush();
+
+    expect(api.storedClip).toHaveBeenCalledWith('setrakian-clip');
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    // Without the server's list, the squares carry no time ranges.
+    expect(
+      squares(card).map(entry => entry.getAttribute('aria-label'))
+    ).toEqual(['Candidate 1', 'Candidate 2', 'Candidate 3']);
+    expect(marked(card)).toEqual(['3']);
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+
+    square(card, '1').click();
+
+    expect(marked(card)).toEqual(['1']);
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: a loaded profile with candidate 2 of a five-candidate clip shows five squares with their time ranges, 2 marked', async () => {
+    const { api } = server(voiceStatus(), DEFAULTS, {
+      setrakian: { ...PROFILES.setrakian, candidate: 2 }
+    });
+    (api.storedClip as jest.Mock).mockResolvedValueOnce({
+      clip_id: 'setrakian-clip',
+      duration: 30,
+      candidates: Array.from({ length: 5 }, (_, at) => ({
+        index: at + 1,
+        start: at * 6 + 0.5,
+        end: at * 6 + 5.5
+      }))
+    });
+    const card = await open(api);
+    await flush();
+
+    expect(api.storedClip).toHaveBeenCalledWith('setrakian-clip');
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5'
+    ]);
+    expect(
+      squares(card).map(entry => entry.getAttribute('aria-label'))
+    ).toEqual([
+      'Candidate 1, 0.5-5.5 s',
+      'Candidate 2, 6.5-11.5 s',
+      'Candidate 3, 12.5-17.5 s',
+      'Candidate 4, 18.5-23.5 s',
+      'Candidate 5, 24.5-29.5 s'
+    ]);
+    expect(marked(card)).toEqual(['2']);
+    expect(dirty(card).hidden).toBe(true);
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: a clip stored before the server kept the times shows a square for each of its candidates, without time ranges', async () => {
+    const { api } = server(voiceStatus(), DEFAULTS, {
+      setrakian: { ...PROFILES.setrakian, candidate: 2 }
+    });
+    (api.storedClip as jest.Mock).mockResolvedValueOnce({
+      clip_id: 'setrakian-clip',
+      duration: 20,
+      candidates: [{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }]
+    });
+    const card = await open(api);
+    await flush();
+
+    expect(
+      squares(card).map(entry => entry.getAttribute('aria-label'))
+    ).toEqual(['Candidate 1', 'Candidate 2', 'Candidate 3', 'Candidate 4']);
+    expect(marked(card)).toEqual(['2']);
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: an upload with ten candidates shows ten squares', async () => {
+    const { api } = server();
+    (api.clip as jest.Mock).mockResolvedValueOnce({
+      clip_id: 'clip-10',
+      duration: 30,
+      candidates: Array.from({ length: 10 }, (_, at) => ({
+        index: at + 1,
+        start: at * 3,
+        end: at * 3 + 2.5
+      }))
+    });
+    const card = await open(api);
+    await uploadClip(card, 'long.wav');
+
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+      '10'
+    ]);
+    expect(marked(card)).toEqual(['1']);
+  });
+
+  it('ACC-VOICE-137-CANDIDATE-SQUARES: Full clip disables the squares and marks none, and Part at silence restores the chosen square', async () => {
+    const { api } = server();
+    (api.clip as jest.Mock).mockResolvedValueOnce(THREE);
+    const card = await open(api);
+    await uploadClip(card, 'three.wav');
+    square(card, '3').click();
+
+    reference(card).value = 'full';
+    reference(card).dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(squares(card)).toHaveLength(3);
+    expect(squares(card).every(entry => entry.disabled)).toBe(true);
+    expect(marked(card)).toEqual([]);
+
+    reference(card).value = 'part';
+    reference(card).dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(squares(card).some(entry => entry.disabled)).toBe(false);
+    expect(marked(card)).toEqual(['3']);
+  });
+
+  it('ACC-VOICE-108-SPEED: the speed field is a number showing 1.0, and an edit marks the profile dirty until Save', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const speed = speedInput(card);
+
+    expect(speed.type).toBe('number');
+    expect(speed.value).toBe('1.0');
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+
+    speed.value = '1.5';
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+    // A change stays in the editor until Save posts it.
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-107-DESCRIBE: an empty description disables Save and marks the textarea, and typing clears the mark', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    sourceRadio(card, 'describe').checked = true;
+    sourceRadio(card, 'describe').dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    description(card).value = '';
+    description(card).dispatchEvent(new Event('input', { bubbles: true }));
+
+    expect(saveButton(card).disabled).toBe(true);
+    expect(description(card).getAttribute('aria-invalid')).toBe('true');
+    expect(Notification.error).not.toHaveBeenCalled();
+
+    description(card).value = 'a calm narrator';
+    description(card).dispatchEvent(new Event('input', { bubbles: true }));
+
+    expect(description(card).hasAttribute('aria-invalid')).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+  });
+
+  it('ACC-VOICE-110-DOWNLOAD: the core row shows its own progress while it downloads and Play is disabled', async () => {
+    const downloading = voiceStatus({
+      state: 'running',
+      model: 'core',
+      step: 'core',
+      done: 148_500_000,
+      total: 297_000_000,
+      core: voiceGroup({
+        files: 1,
+        count: 3,
+        bytes: 148_500_000,
+        total: 297_000_000,
+        state: 'running',
+        usable: false
+      }),
+      enhancer: voiceGroup({ total: 3_400_000 })
+    });
+    const { api } = server(downloading);
+    const card = await open(api);
+
+    expect(rowState(card, 'core')).toBe('148.5 MB / 297.0 MB - 50%');
+    expect(
+      modelRow(card, 'core').querySelector<HTMLElement>(
+        '.jp-Dictation-voiceTrack'
+      )!.hidden
+    ).toBe(false);
+    expect(
+      modelRow(card, 'core').querySelector<HTMLElement>(
+        '.jp-Dictation-voiceFill'
+      )!.style.width
+    ).toBe('50%');
+
+    // The other row reports its own state, not the running job's.
+    expect(rowState(card, 'enhancer')).toBe('Not downloaded');
+    expect(
+      modelRow(card, 'enhancer').querySelector<HTMLElement>(
+        '.jp-Dictation-voiceTrack'
+      )!.hidden
+    ).toBe(true);
+    expect(
+      modelRow(card, 'enhancer').querySelector<HTMLElement>(
+        '.jp-Dictation-voiceFill'
+      )!.style.width
+    ).toBe('0px');
+
+    expect(play(card).getAttribute('aria-disabled')).toBe('true');
+    expect(action(card, 'core').disabled).toBe(true);
+    expect(action(card, 'enhancer').disabled).toBe(true);
+
+    // aria-disabled lets the click through, so the click guard keeps Play from acting.
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.configure).not.toHaveBeenCalled();
+    expect(api.speak).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-110-DOWNLOAD: a running core row disables both Download buttons', async () => {
+    const downloading = voiceStatus({
+      state: 'running',
+      model: 'core',
+      core: voiceGroup({ state: 'running', total: 3_400_000 }),
+      enhancer: voiceGroup({ total: 3_400_000 })
+    });
+    const card = await open(server(downloading).api);
+
+    expect(action(card, 'core').disabled).toBe(true);
+    expect(action(card, 'enhancer').disabled).toBe(true);
+  });
+
+  it('ACC-VOICE-110-DOWNLOAD: the enhancer row shows its own progress, and Play needs it only while the selected profile enables it', async () => {
+    const downloading = voiceStatus({
+      state: 'running',
+      model: 'enhancer',
+      step: 'enhancer',
+      done: 1_700_000,
+      total: 3_400_000,
+      core: voiceGroup({
+        files: 3,
+        count: 3,
+        bytes: 297_000_000,
+        total: 297_000_000,
+        state: 'ready',
+        usable: true
+      }),
+      enhancer: voiceGroup({
+        files: 0,
+        count: 1,
+        bytes: 1_700_000,
+        total: 3_400_000,
+        state: 'running',
+        usable: false
+      })
+    });
+
+    const enabled = server(downloading);
+    const card = await open(enabled.api);
+    expect(rowState(card, 'core')).toBe('Downloaded');
+    expect(rowState(card, 'enhancer')).toBe('1.7 MB / 3.4 MB - 50%');
+    expect(play(card).getAttribute('aria-disabled')).toBe('true');
+
+    // A profile with the enhancer off does not need it, so the ready core alone enables Play.
+    const calm: Record<string, IVoiceConfig> = {
+      calm: {
+        source: 'predefined',
+        preset: 'anna',
+        speed: 1,
+        enhance: false,
+        normalise: true
+      }
+    };
+    const unchecked = server(
+      downloading,
+      { ...DEFAULTS, default_profile: 'calm' },
+      calm
+    );
+    const without = await open(unchecked.api);
+    expect(play(without).getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('ACC-VOICE-110-DOWNLOAD: a ready status shows Downloaded and enables Play', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    expect(rowState(card, 'core')).toBe('Downloaded');
+    expect(rowState(card, 'enhancer')).toBe('Downloaded');
+    expect(play(card).getAttribute('aria-disabled')).toBe('false');
+    // A model whose files are all on disk has nothing to download; its row offers Reset.
+    expect(action(card, 'core').textContent).toBe('Reset');
+    expect(action(card, 'enhancer').textContent).toBe('Reset');
+  });
+
+  it('ACC-VOICE-140-ROW-RESET: a downloaded row reads Downloaded with Reset, and Reset turns it Not downloaded with Download', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const groups: VoiceGroup[] = ['core', 'enhancer', 'refenhancer'];
+    for (const group of groups) {
+      expect(rowState(card, group)).toBe('Downloaded');
+      expect(action(card, group).textContent).toBe('Reset');
+      expect(action(card, group).getAttribute('aria-label')).toBe(
+        `Reset ${nameOf(card, group)}`
+      );
+      // The Transcription card's Reset style: the danger outline.
+      expect(action(card, group).classList).toContain('jp-mod-danger');
+      expect(action(card, group).disabled).toBe(false);
+    }
+
+    action(card, 'core').click();
+    await flush();
+    await flush();
+
+    expect(api.reset).toHaveBeenCalledTimes(1);
+    expect(api.reset).toHaveBeenCalledWith('core');
+    expect(api.configure).not.toHaveBeenCalled();
+    expect(rowState(card, 'core')).toBe('Not downloaded');
+    expect(action(card, 'core').textContent).toBe('Download');
+    expect(action(card, 'core').getAttribute('aria-label')).toBe(
+      'Download VelvetVoice small'
+    );
+    expect(action(card, 'core').classList).not.toContain('jp-mod-danger');
+    expect(action(card, 'core').disabled).toBe(false);
+    expect(rowState(card, 'enhancer')).toBe('Downloaded');
+    expect(action(card, 'enhancer').textContent).toBe('Reset');
+  });
+
+  it('ACC-VOICE-140-ROW-RESET: Reset is disabled while a download runs, and a refused Reset keeps the row Downloaded', async () => {
+    const running = server(
+      voiceStatus({
+        state: 'running',
+        model: 'enhancer',
+        enhancer: voiceGroup({ state: 'running', total: 3_400_000 })
+      })
+    );
+    const busy = await open(running.api);
+    expect(action(busy, 'core').textContent).toBe('Reset');
+    expect(action(busy, 'core').disabled).toBe(true);
+
+    const { api } = server();
+    (api.reset as jest.Mock).mockRejectedValueOnce(
+      new Error('The voice request to models/core failed: a speech runs')
+    );
+    const card = await open(api);
+    action(card, 'core').click();
+    await flush();
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith(
+      'The voice request to models/core failed: a speech runs'
+    );
+    expect(rowState(card, 'core')).toBe('Downloaded');
+    expect(action(card, 'core').textContent).toBe('Reset');
+    expect(action(card, 'core').disabled).toBe(false);
+  });
+
+  it('ACC-VOICE-140-ROW-RESET: the second click of a double-click on Reset does not start a download', async () => {
+    const { api } = server();
+    const card = await open(api);
+    action(card, 'core').click();
+    await flush();
+    await flush();
+    // The second click of the double-click lands on the Download the Reset turned into.
+    expect(action(card, 'core').textContent).toBe('Download');
+    action(card, 'core').dispatchEvent(
+      new MouseEvent('click', { bubbles: true, detail: 2 })
+    );
+    await flush();
+
+    expect(api.reset).toHaveBeenCalledTimes(1);
+    expect(api.configure).not.toHaveBeenCalled();
+    expect(rowState(card, 'core')).toBe('Not downloaded');
+  });
+
+  it('DEF-VOICE-29-RESET-FOCUS: Reset keeps keyboard focus while its DELETE runs', async () => {
+    const { api } = server();
+    const reset = api.reset as jest.Mock;
+    const deleteFiles = reset.getMockImplementation()!;
+    let finish!: () => void;
+    reset.mockImplementationOnce(
+      (group: VoiceGroup) =>
+        new Promise<void>(resolve => {
+          finish = () => resolve(deleteFiles(group));
+        })
+    );
+    const card = await open(api);
+    const button = action(card, 'core');
+    button.focus();
+    button.click();
+    await flush();
+
+    expect(api.reset).toHaveBeenCalledWith('core');
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement).toBe(button);
+
+    finish();
+    await flush();
+    await flush();
+
+    expect(rowState(card, 'core')).toBe('Not downloaded');
+    expect(button.textContent).toBe('Download');
+  });
+
+  it('ACC-VOICE-111-PLAYBACK: the card opens no audio stream and plays through the Audio extension', async () => {
+    const Context = jest.fn();
+    const original = (window as any).AudioContext;
+    (window as any).AudioContext = Context;
+    try {
+      const { api } = server();
+      const card = await open(api);
+
+      expect(card.node.querySelector('audio, video')).toBeNull();
+      expect(Context).not.toHaveBeenCalled();
+
+      const playback = Array.from(
+        card.node.querySelectorAll('.jp-AudioSettings-row')
+      ).find(
+        entry =>
+          entry.querySelector('.jp-AudioSettings-label')?.textContent ===
+          'Playback'
+      )!;
+      expect(
+        playback.querySelector('.jp-AudioSettings-value')!.textContent
+      ).toBe('Audio extension player');
+
+      play(card).click();
+      await flush();
+      await flush();
+
+      // Play hands the text and the selected profile to the server; the audio extension plays
+      // the WAV it answers with.
+      expect(api.speak).toHaveBeenCalledWith(SAMPLE, 'setrakian');
+      expect(Context).not.toHaveBeenCalled();
+    } finally {
+      (window as any).AudioContext = original;
+    }
+  });
+
+  it('ACC-VOICE-112-TEXT: the textarea is followed directly by the right-aligned Play row, with no help line and no footer', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const text = card.node.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Text to speak"]'
+    )!;
+
+    expect(text.value).toBe(SAMPLE);
+
+    // The Play row is the textarea's immediate next sibling, not a help line.
+    const playRow = text.nextElementSibling as HTMLElement;
+    expect(playRow.classList).toContain('jp-Dictation-voicePlayRow');
+    expect(playRow.children).toHaveLength(1);
+    expect(playRow.firstElementChild).toBe(play(card));
+    expect(play(card).textContent).toBe('Play setrakian');
+    expect(playRow.nextElementSibling).toBeNull();
+
+    // Nothing follows the text to speak field: the card has no footer.
+    const body = card.node.querySelector('.jp-Dictation-voiceBody')!;
+    expect(body.lastElementChild).toBe(text.parentElement);
+    expect(card.node.querySelector('footer')).toBeNull();
+
+    // jsdom applies no stylesheet, so the right alignment is checked at its source.
+    const rule = css().match(/\.jp-Dictation-voicePlayRow\s*\{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/justify-content:\s*flex-end/);
+  });
+
+  it('ACC-VOICE-139-PLAY-NAME: the Play label follows the selected row, keeps the full name in its title, truncates with an ellipsis, and reads Play with no profile', async () => {
+    const { api } = server();
+    const card = await open(api);
+    expect(play(card).textContent).toBe('Play setrakian');
+    expect(play(card).title).toBe('Play setrakian');
+
+    choose(card, 'avasarala').click();
+    expect(play(card).textContent).toBe('Play avasarala');
+    expect(play(card).title).toBe('Play avasarala');
+
+    // jsdom applies no stylesheet, so the ellipsis is checked at its source.
+    const rule = css().match(
+      /\.jp-Dictation-voicePlayRow \.jp-Dictation-voicePlay\s*\{([^}]*)\}/
+    );
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/overflow:\s*hidden/);
+    expect(rule![1]).toMatch(/text-overflow:\s*ellipsis/);
+    expect(rule![1]).toMatch(/white-space:\s*nowrap/);
+
+    const empty = await open(server(voiceStatus(), DEFAULTS, {}).api);
+    expect(play(empty).textContent).toBe('Play');
+  });
+
+  it('ACC-VOICE-142-PLAY-FOCUS: during a pending speak Play stays the active element, has aria-disabled true and a second click sends no request', async () => {
+    const { api } = server();
+    let finish: () => void = () => undefined;
+    (api.speak as jest.Mock).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ path: 'voice.wav', seconds: 1 });
+        })
+    );
+    const card = await open(api);
+    const statusCalls = (api.status as jest.Mock).mock.calls.length;
+
+    play(card).focus();
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.speak).toHaveBeenCalledTimes(1);
+    // A disabled button would drop focus to the page body; Play is never disabled.
+    expect(play(card).disabled).toBe(false);
+    expect(document.activeElement).toBe(play(card));
+    expect(play(card).getAttribute('aria-disabled')).toBe('true');
+
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.speak).toHaveBeenCalledTimes(1);
+    expect(api.status).toHaveBeenCalledTimes(statusCalls + 1);
+
+    finish();
+    await flush();
+    expect(play(card).getAttribute('aria-disabled')).toBe('false');
+    expect(document.activeElement).toBe(play(card));
+
+    // jsdom applies no stylesheet, so the busy look is checked at its source.
+    const rule = css().match(
+      /\.jp-Dictation-voicePlay\[aria-disabled='true'\],[^{]*\{([^}]*)\}/
+    );
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/opacity:\s*0\.45/);
+  });
+
+  it('ACC-VOICE-122-ENHANCER: three model rows with licence and size, and the selected profile carries the enhancer flag', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+
+    expect(card.node.querySelectorAll('.jp-Dictation-voiceModel')).toHaveLength(
+      3
+    );
+    const groups: VoiceGroup[] = ['core', 'enhancer', 'refenhancer'];
+    expect(groups.map(group => nameOf(card, group))).toEqual([
+      'VelvetVoice small',
+      'LavaSR enhancer',
+      'VoiceFixer reference enhancer'
+    ]);
+    expect(groups.map(group => factsOf(card, group))).toEqual([
+      'CC-BY-4.0 weights - 297.0 MB',
+      'CC-BY-4.0 weights - 3.4 MB',
+      'CC-BY-4.0 weights - 415.5 MB'
+    ]);
+    for (const group of groups) {
+      // Every row is downloaded here, so its action is Reset (ACC-VOICE-140).
+      expect(action(card, group).textContent).toBe('Reset');
+      // State and the action share one wrapper, so a wrapped row keeps them together.
+      const end = action(card, group).parentElement!;
+      expect(end.classList).toContain('jp-Dictation-voiceModelEnd');
+      expect(end.firstElementChild!.classList).toContain(
+        'jp-Dictation-voiceModelState'
+      );
+    }
+    // jsdom applies no stylesheet, so the right alignment is checked at its source.
+    const endRule = css().match(/\.jp-Dictation-voiceModelEnd\s*\{([^}]*)\}/);
+    expect(endRule).not.toBeNull();
+    expect(endRule![1]).toMatch(/margin-left:\s*auto/);
+
+    // The enhancer enable control lives in the profile editor's Sound group, checked by default.
+    const enable = enhanceToggle(card);
+    expect(enable.type).toBe('checkbox');
+    expect(enable.checked).toBe(true);
+
+    enable.checked = false;
+    enable.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(dirty(card).hidden).toBe(false);
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenLastCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'setrakian-clip',
+      candidate: 1,
+      speed: 1,
+      enhance: false,
+      normalise: true,
+      ref_enhance: false
+    });
+    expect(storedProfiles().setrakian.enhance).toBe(false);
+
+    // A card opened again on the saved profile shows the toggle unchecked.
+    const reopened = await open(api);
+    expect(enhanceToggle(reopened).checked).toBe(false);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: every saved profile is a row with its name and summary, alternating a stripe and tinting the selected default row', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const list = card.node.querySelector<HTMLElement>(
+      '.jp-Dictation-profileList'
+    )!;
+
+    expect(rows(card)).toHaveLength(2);
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'avasarala'
+    ]);
+    expect(profileName(card, 'setrakian')).toBe('setrakian');
+    expect(summary(card, 'setrakian')).toBe('cloned clip - 1.0x - enhancer on');
+    expect(summary(card, 'avasarala')).toBe(
+      'preset alba - 1.2x - enhancer off - normalise off'
+    );
+    expect(counter(card).textContent).toBe('2');
+
+    // The default profile is the selected row, and only its radio is checked.
+    expect(row(card, 'setrakian').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(choose(card, 'setrakian').getAttribute('aria-pressed')).toBe('true');
+    expect(choose(card, 'avasarala').getAttribute('aria-pressed')).toBe(
+      'false'
+    );
+    expect(defaultRadio(card, 'setrakian').checked).toBe(true);
+    expect(defaultRadio(card, 'avasarala').checked).toBe(false);
+
+    // jsdom applies no stylesheet, so the stripe and tint are checked at their source. Rows are
+    // direct children, which is what nth-child addresses.
+    for (const entry of rows(card)) {
+      expect(entry.parentElement).toBe(list);
+    }
+    const stripe = css().match(
+      /\.jp-Dictation-profileRow:nth-child\(odd\)\s*\{([^}]*)\}/
+    );
+    expect(stripe).not.toBeNull();
+    expect(stripe![1]).toMatch(/--jp-profile-row-surface:\s*color-mix\(/);
+    const tint = css().match(
+      /\.jp-Dictation-profileRow\.jp-mod-selected\s*\{([^}]*)\}/
+    );
+    expect(tint).not.toBeNull();
+    expect(tint![1]).toMatch(/background:\s*color-mix\(/);
+    expect(tint![1]).toMatch(/var\(--jp-brand-color1\)/);
+  });
+
+  it('ACC-VOICE-141-SUMMARY-REF: the summary of a clone saved with ref_enhance true says clip enhanced, and no other profile does', async () => {
+    const { api } = server(voiceStatus(), DEFAULTS, {
+      setrakian: { ...PROFILES.setrakian, ref_enhance: true },
+      dijkstra: { ...PROFILES.setrakian, ref_enhance: false },
+      avasarala: { ...PROFILES.avasarala, ref_enhance: true }
+    });
+    const card = await open(api);
+
+    expect(summary(card, 'setrakian')).toBe(
+      'cloned clip - 1.0x - enhancer on - clip enhanced'
+    );
+    expect(summary(card, 'dijkstra')).toBe('cloned clip - 1.0x - enhancer on');
+    expect(summary(card, 'avasarala')).not.toContain('clip enhanced');
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: New profile saves the current editor settings under the typed name and selects its row', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+
+    // Change the editor first: the new profile takes the current settings, not the server copy.
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+
+    newProfile(card).click();
+    expect(addRow(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(nameInput(card));
+
+    nameInput(card).value = 'dijkstra';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+    expect(api.saveProfile).toHaveBeenCalledWith('dijkstra', {
+      source: 'clone',
+      clip: 'setrakian-clip',
+      candidate: 1,
+      speed: 1.5,
+      enhance: true,
+      normalise: true,
+      ref_enhance: false
+    });
+    expect(storedProfiles().dijkstra.speed).toBe(1.5);
+    expect(rows(card)).toHaveLength(3);
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'avasarala',
+      'dijkstra'
+    ]);
+    expect(row(card, 'dijkstra').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(captionName(card)).toBe('dijkstra');
+    expect(summary(card, 'dijkstra')).toBe('cloned clip - 1.5x - enhancer on');
+    expect(counter(card).textContent).toBe('3');
+    expect(addRow(card).hidden).toBe(true);
+    expect(nameInput(card).value).toBe('');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: Add puts focus on the new row choose button', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    newProfile(card).click();
+    nameInput(card).value = 'dijkstra';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    expect(rows(card)).toHaveLength(3);
+    expect(document.activeElement).toBe(choose(card, 'dijkstra'));
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: a failed defaults refresh after a successful save still adds and selects the row', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    (api.defaults as jest.Mock).mockRejectedValueOnce(
+      new Error('refresh failed')
+    );
+    newProfile(card).click();
+    nameInput(card).value = 'dijkstra';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    expect(rows(card)).toHaveLength(3);
+    expect(row(card, 'dijkstra').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(captionName(card)).toBe('dijkstra');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-125-DEFAULT-PROFILE: the first profile saved from the card becomes the default and its radio is marked', async () => {
+    const { api } = server(
+      voiceStatus(),
+      {
+        source: 'predefined',
+        preset: 'anna',
+        speed: 1,
+        enhance: true,
+        normalise: true
+      },
+      {}
+    );
+    const card = await open(api);
+    expect(rows(card)).toHaveLength(0);
+
+    newProfile(card).click();
+    nameInput(card).value = 'luke';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    expect(rows(card)).toHaveLength(1);
+    expect(counter(card).textContent).toBe('1');
+    expect(defaultRadio(card, 'luke').checked).toBe(true);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: Delete arms on the first click and removes the profile on the second', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const removeSetrakian = remove(card, 'setrakian');
+
+    removeSetrakian.click();
+    expect(removeSetrakian.textContent).toBe('Confirm');
+    expect(removeSetrakian.classList.contains('jp-mod-confirm')).toBe(true);
+    expect(removeSetrakian.getAttribute('aria-label')).toBe(
+      'Confirm deleting profile setrakian'
+    );
+    expect(api.deleteProfile).not.toHaveBeenCalled();
+    expect(card.node.querySelector('.jp-Dictation-profileRow')).not.toBeNull();
+
+    removeSetrakian.click();
+    await flush();
+    await flush();
+
+    expect(api.deleteProfile).toHaveBeenCalledWith('setrakian');
+    expect(
+      card.node.querySelector('.jp-Dictation-profileRow[data-profile]')
+    ).not.toBeNull();
+    expect(rows(card)).toHaveLength(1);
+    expect(rows(card)[0].dataset.profile).toBe('avasarala');
+    expect(captionName(card)).toBe('avasarala');
+    expect(counter(card).textContent).toBe('1');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-124-PROFILE-ROWS: Delete puts focus on the next selected row choose button, or New profile when no row remains', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    // Deleting the selected default picks the first remaining profile and focuses its row.
+    remove(card, 'setrakian').click();
+    remove(card, 'setrakian').click();
+    await flush();
+    await flush();
+    expect(rows(card)).toHaveLength(1);
+    expect(captionName(card)).toBe('avasarala');
+    expect(document.activeElement).toBe(choose(card, 'avasarala'));
+
+    // Deleting the last row leaves nothing to select, so focus goes to New profile.
+    remove(card, 'avasarala').click();
+    remove(card, 'avasarala').click();
+    await flush();
+    await flush();
+    expect(rows(card)).toHaveLength(0);
+    expect(document.activeElement).toBe(newProfile(card));
+  });
+
+  it('ACC-VOICE-125-DEFAULT-PROFILE: the default radio marks one row and PUTs the saved defaults with default_profile', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    expect(defaultRadio(card, 'setrakian').checked).toBe(true);
+    expect(defaultRadio(card, 'avasarala').checked).toBe(false);
+
+    const radio = defaultRadio(card, 'avasarala');
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.save).toHaveBeenCalledWith({
+      source: 'predefined',
+      preset: 'anna',
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      default_profile: 'avasarala'
+    });
+    expect(defaultRadio(card, 'avasarala').checked).toBe(true);
+    expect(defaultRadio(card, 'setrakian').checked).toBe(false);
+  });
+
+  it('ACC-VOICE-125-DEFAULT-PROFILE: Play speaks the selected default profile by name, and another row by its own name', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.speak).toHaveBeenNthCalledWith(1, SAMPLE, 'setrakian');
+
+    choose(card, 'avasarala').click();
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.speak).toHaveBeenNthCalledWith(2, SAMPLE, 'avasarala');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-126-PROFILE-EDIT: selecting a row loads that profile into the bound editor', async () => {
+    const { api } = server();
+    const card = await open(api);
+    expect(captionName(card)).toBe('setrakian');
+    expect(sourceRadio(card, 'clone').checked).toBe(true);
+    expect(sourceField(card, 'clone').hidden).toBe(false);
+
+    choose(card, 'avasarala').click();
+
+    expect(captionName(card)).toBe('avasarala');
+    expect(sourceRadio(card, 'predefined').checked).toBe(true);
+    expect(preset(card).value).toBe('alba');
+    expect(description(card).value).toBe('');
+    expect(speedInput(card).value).toBe('1.2');
+    expect(enhanceToggle(card).checked).toBe(false);
+    expect(normaliseToggle(card).checked).toBe(false);
+    expect(sourceField(card, 'predefined').hidden).toBe(false);
+    expect(sourceField(card, 'clone').hidden).toBe(true);
+    expect(sourceField(card, 'describe').hidden).toBe(true);
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-126-PROFILE-EDIT: choosing a row keeps focus on its choose button', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const target = choose(card, 'avasarala');
+
+    target.focus();
+    target.click();
+
+    expect(captionName(card)).toBe('avasarala');
+    expect(document.activeElement).toBe(target);
+  });
+
+  it('ACC-VOICE-126-PROFILE-EDIT: the Edit action selects the row and focuses the first source radio', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    edit(card, 'avasarala').click();
+
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(document.activeElement).toBe(sourceRadio(card, 'predefined'));
+  });
+
+  it('ACC-VOICE-131-DISCARD-PROMPT: an edit shows Unsaved changes, switching rows asks first, and Discard changes loads the other row', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+
+    // The switch waits on the inline prompt; nothing is dropped yet.
+    choose(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(prompt(card).textContent).toContain('Unsaved changes to setrakian.');
+    expect(document.activeElement).toBe(keepEditing(card));
+    expect(captionName(card)).toBe('setrakian');
+    expect(speedInput(card).value).toBe('1.5');
+
+    discardChanges(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(speedInput(card).value).toBe('1.2');
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+    expect(document.activeElement).toBe(choose(card, 'avasarala'));
+
+    // A clean editor switches at once.
+    choose(card, 'setrakian').click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('setrakian');
+    expect(speedInput(card).value).toBe('1.0');
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-131-DISCARD-PROMPT: Keep editing keeps the edits and the selection and returns focus to the clicked row', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    edit(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(false);
+
+    keepEditing(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('setrakian');
+    expect(row(card, 'setrakian').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      false
+    );
+    expect(speedInput(card).value).toBe('1.5');
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+    expect(document.activeElement).toBe(edit(card, 'avasarala'));
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-126-PROFILE-EDIT: Save posts the profile under the same name and rewrites its row summary', async () => {
+    const { api } = server();
+    const card = await open(api);
+    const count = rows(card).length;
+
+    choose(card, 'avasarala').click();
+    preset(card).value = 'anna';
+    preset(card).dispatchEvent(new Event('change', { bubbles: true }));
+    speedInput(card).value = '2';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+    expect(api.saveProfile).toHaveBeenCalledWith('avasarala', {
+      source: 'predefined',
+      preset: 'anna',
+      speed: 2,
+      enhance: false,
+      normalise: false
+    });
+    // The row is rewritten in place, with the same name and no extra row.
+    expect(rows(card)).toHaveLength(count);
+    expect(profileName(card, 'avasarala')).toBe('avasarala');
+    expect(summary(card, 'avasarala')).toBe(
+      'preset anna - 2.0x - enhancer off - normalise off'
+    );
+    expect(captionName(card)).toBe('avasarala');
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-126-PROFILE-EDIT: Save puts focus on the selected row choose button', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(document.activeElement).toBe(choose(card, 'avasarala'));
+  });
+
+  it('ACC-VOICE-127-PROFILE-AUDIO: the editor shows the profile enhancer, speed and normalisation, and saves all three with the profile', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    expect(speedInput(card).value).toBe('1.2');
+    expect(enhanceToggle(card).checked).toBe(false);
+    expect(normaliseToggle(card).checked).toBe(false);
+
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    enhanceToggle(card).checked = true;
+    enhanceToggle(card).dispatchEvent(new Event('change', { bubbles: true }));
+    normaliseToggle(card).checked = true;
+    normaliseToggle(card).dispatchEvent(new Event('change', { bubbles: true }));
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenCalledWith('avasarala', {
+      source: 'predefined',
+      preset: 'alba',
+      speed: 1.5,
+      enhance: true,
+      normalise: true
+    });
+    expect(storedProfiles().avasarala).toEqual({
+      source: 'predefined',
+      preset: 'alba',
+      speed: 1.5,
+      enhance: true,
+      normalise: true
+    });
+    expect(summary(card, 'avasarala')).toBe('preset alba - 1.5x - enhancer on');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-109-LICENCE: the licence dialog takes focus, and Escape closes it', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+    expect(dialog(card).hidden).toBe(true);
+
+    action(card, 'core').click();
+    const box = agree(card);
+    expect(dialog(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(box);
+
+    box.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    expect(dialog(card).hidden).toBe(true);
+  });
+
+  it('ACC-VOICE-109-LICENCE: closing the licence dialog returns focus to the trigger', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+    const trigger = action(card, 'core');
+
+    trigger.focus();
+    trigger.click();
+    expect(document.activeElement).toBe(agree(card));
+
+    card.node
+      .querySelector<HTMLButtonElement>('.jp-Dictation-voiceCancel')!
+      .click();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('ACC-VOICE-109-LICENCE: Escape from the page body closes the licence dialog', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+
+    action(card, 'core').click();
+    expect(dialog(card).hidden).toBe(false);
+
+    // A click on the dialog's non-focusable text moves focus to the body.
+    agree(card).blur();
+    expect(document.activeElement).toBe(document.body);
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    expect(dialog(card).hidden).toBe(true);
+  });
+
+  it('ACC-VOICE-109-LICENCE: Tab and Shift+Tab from the page body enter the dialog at its first and last control', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+    action(card, 'core').click();
+
+    agree(card).blur();
+    expect(document.activeElement).toBe(document.body);
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })
+    );
+    expect(document.activeElement).toBe(agree(card));
+
+    agree(card).blur();
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey: true,
+        bubbles: true
+      })
+    );
+    expect(document.activeElement).toBe(cancel(card));
+  });
+
+  it('ACC-VOICE-109-LICENCE: Accept from the Download row ends with focus on the card', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+
+    action(card, 'core').click();
+    agree(card).checked = true;
+    agree(card).dispatchEvent(new Event('change', { bubbles: true }));
+    expect(accept(card).disabled).toBe(false);
+
+    accept(card).click();
+    await flush();
+
+    expect(dialog(card).hidden).toBe(true);
+    // configure disables the Download row synchronously, so close() falls back to the card.
+    expect(document.activeElement).toBe(card.node);
+    expect(
+      card.node.querySelector(`#${card.node.getAttribute('aria-labelledby')}`)
+    ).toBe(card.node.querySelector('header'));
+  });
+
+  it('ACC-VOICE-109-LICENCE: the Play entry restores the Play button on close', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+
+    play(card).focus();
+    play(card).click();
+    await flush();
+    await flush();
+
+    expect(dialog(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(agree(card));
+
+    cancel(card).click();
+    expect(document.activeElement).toBe(play(card));
+  });
+
+  it('ACC-VOICE-109-LICENCE: a hidden settings card leaves the document keydown listener inert', async () => {
+    const { api } = server(
+      voiceStatus({ licence_accepted: false, core: voiceGroup() })
+    );
+    const card = await open(api);
+    action(card, 'core').click();
+    expect(dialog(card).hidden).toBe(false);
+
+    card.hide();
+    expect(card.isVisible).toBe(false);
+    agree(card).blur();
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })
+    );
+    expect(dialog(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('ACC-VOICE-130-REFENHANCE-GATE: the VoiceFixer Download opens its own licence dialog naming VoiceFixer, Haohe Liu, MIT code and CC-BY-4.0 weights, and Accept sends that group', async () => {
+    // VelvetVoice is accepted; VoiceFixer's licensor is accepted apart.
+    const { api } = server(
+      voiceStatus({
+        refenhancer: voiceGroup({ total: 415_500_000 }),
+        refenhancer_licence_accepted: false,
+        refenhancer_accepted_at: null
+      })
+    );
+    const card = await open(api);
+    expect(rowState(card, 'refenhancer')).toBe('Not downloaded');
+    expect(action(card, 'refenhancer').disabled).toBe(false);
+
+    action(card, 'refenhancer').click();
+    expect(dialog(card).hidden).toBe(false);
+    expect(
+      dialog(card).querySelector('.jp-Dictation-voiceDialogModel')!.textContent
+    ).toBe('VoiceFixer reference enhancer by Haohe Liu');
+    expect(
+      dialog(card).querySelector('.jp-Dictation-voiceCode')!.textContent
+    ).toBe('MIT');
+    expect(
+      dialog(card).querySelector('.jp-Dictation-voiceWeights')!.textContent
+    ).toBe('CC-BY-4.0');
+    expect(
+      dialog(card).querySelector('.jp-Dictation-voiceChip')!.textContent
+    ).toBe('weights not MIT or Apache');
+    expect(api.configure).not.toHaveBeenCalled();
+
+    agree(card).checked = true;
+    agree(card).dispatchEvent(new Event('change', { bubbles: true }));
+    accept(card).click();
+    await flush();
+    expect(api.configure).toHaveBeenCalledTimes(1);
+    expect(api.configure).toHaveBeenCalledWith('refenhancer', true);
+
+    // An accepted VoiceFixer licence downloads at once, with no dialog and no new acceptance.
+    const acceptedServer = server(
+      voiceStatus({ refenhancer: voiceGroup({ total: 415_500_000 }) })
+    );
+    const acceptedCard = await open(acceptedServer.api);
+    action(acceptedCard, 'refenhancer').click();
+    await flush();
+    expect(dialog(acceptedCard).hidden).toBe(true);
+    expect(acceptedServer.api.configure).toHaveBeenCalledWith(
+      'refenhancer',
+      false
+    );
+
+    // The VelvetVoice dialog names its own Apache-2.0 code.
+    const velvet = await open(
+      server(voiceStatus({ licence_accepted: false, core: voiceGroup() })).api
+    );
+    action(velvet, 'core').click();
+    expect(
+      dialog(velvet).querySelector('.jp-Dictation-voiceCode')!.textContent
+    ).toBe('Apache-2.0');
+  });
+
+  it('ACC-VOICE-128-REFENHANCE: the Enhance reference clip checkbox shows in the Sound group for the cloned source only, off by default', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    expect(refEnhanceLabel(card).textContent).toBe(
+      'Enhance reference clip (VoiceFixer)'
+    );
+    expect(refEnhanceLabel(card).parentElement!.textContent).toContain('Sound');
+    expect(refEnhanceToggle(card).type).toBe('checkbox');
+    expect(refEnhanceLabel(card).hidden).toBe(false);
+    expect(refEnhanceToggle(card).checked).toBe(false);
+
+    choose(card, 'avasarala').click();
+    expect(refEnhanceLabel(card).hidden).toBe(true);
+    choose(card, 'setrakian').click();
+    expect(refEnhanceLabel(card).hidden).toBe(false);
+
+    for (const [source, hidden] of [
+      ['predefined', true],
+      ['describe', true],
+      ['clone', false]
+    ] as const) {
+      sourceRadio(card, source).checked = true;
+      sourceRadio(card, source).dispatchEvent(
+        new Event('change', { bubbles: true })
+      );
+      expect(refEnhanceLabel(card).hidden).toBe(hidden);
+    }
+  });
+
+  it('ACC-VOICE-129-OPTIONS-SAVE: toggling Enhance reference marks the editor dirty, only Save posts ref_enhance, and a card opened again shows it checked', async () => {
+    const { api, storedProfiles } = server();
+    const card = await open(api);
+
+    refEnhanceToggle(card).checked = true;
+    refEnhanceToggle(card).dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    expect(dirty(card).hidden).toBe(false);
+    expect(saveButton(card).disabled).toBe(false);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+
+    // Back to the saved value is clean again.
+    refEnhanceToggle(card).checked = false;
+    refEnhanceToggle(card).dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    expect(dirty(card).hidden).toBe(true);
+    expect(saveButton(card).disabled).toBe(true);
+
+    refEnhanceToggle(card).checked = true;
+    refEnhanceToggle(card).dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    saveButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+    expect(api.saveProfile).toHaveBeenCalledWith('setrakian', {
+      source: 'clone',
+      clip: 'setrakian-clip',
+      candidate: 1,
+      speed: 1,
+      enhance: true,
+      normalise: true,
+      ref_enhance: true
+    });
+    expect(storedProfiles().setrakian.ref_enhance).toBe(true);
+    expect(dirty(card).hidden).toBe(true);
+    expect(summary(card, 'setrakian')).toBe(
+      'cloned clip - 1.0x - enhancer on - clip enhanced'
+    );
+
+    const reopened = await open(api);
+    expect(refEnhanceToggle(reopened).checked).toBe(true);
+    expect(dirty(reopened).hidden).toBe(true);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-130-REFENHANCE-GATE: Play on a profile with reference enhancement routes into the VoiceFixer dialog or download until it is ready and accepted, and speaks nothing', async () => {
+    const flagged: Record<string, IVoiceConfig> = {
+      ...PROFILES,
+      setrakian: { ...PROFILES.setrakian, ref_enhance: true }
+    };
+
+    // Absent and not accepted: the VoiceFixer licence dialog, then that group's acceptance.
+    const absent = server(
+      voiceStatus({
+        refenhancer: voiceGroup({ total: 415_500_000 }),
+        refenhancer_licence_accepted: false,
+        refenhancer_accepted_at: null
+      }),
+      DEFAULTS,
+      flagged
+    );
+    const card = await open(absent.api);
+    play(card).click();
+    await flush();
+    await flush();
+    expect(dialog(card).hidden).toBe(false);
+    expect(
+      dialog(card).querySelector('.jp-Dictation-voiceDialogModel')!.textContent
+    ).toBe('VoiceFixer reference enhancer by Haohe Liu');
+    expect(document.activeElement).toBe(agree(card));
+    agree(card).checked = true;
+    agree(card).dispatchEvent(new Event('change', { bubbles: true }));
+    accept(card).click();
+    await flush();
+    expect(absent.api.configure).toHaveBeenCalledWith('refenhancer', true);
+    expect(absent.api.speak).not.toHaveBeenCalled();
+
+    // On disk but not accepted: the dialog still asks; the server would refuse the speak.
+    const unaccepted = server(
+      voiceStatus({
+        refenhancer_licence_accepted: false,
+        refenhancer_accepted_at: null
+      }),
+      DEFAULTS,
+      flagged
+    );
+    const second = await open(unaccepted.api);
+    play(second).click();
+    await flush();
+    await flush();
+    expect(dialog(second).hidden).toBe(false);
+    expect(unaccepted.api.speak).not.toHaveBeenCalled();
+
+    // Accepted but absent: the download starts without a dialog.
+    const missing = server(
+      voiceStatus({ refenhancer: voiceGroup({ total: 415_500_000 }) }),
+      DEFAULTS,
+      flagged
+    );
+    const third = await open(missing.api);
+    play(third).click();
+    await flush();
+    await flush();
+    expect(dialog(third).hidden).toBe(true);
+    expect(missing.api.configure).toHaveBeenCalledWith('refenhancer', false);
+    expect(missing.api.speak).not.toHaveBeenCalled();
+
+    // A profile without the flag does not need VoiceFixer.
+    choose(third, 'avasarala').click();
+    play(third).click();
+    await flush();
+    await flush();
+    expect(missing.api.speak).toHaveBeenCalledWith(SAMPLE, 'avasarala');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-132-EMPTY-STATE: with no profiles the editor is live on the saved defaults, Play speaks the server default, and New profile saves the edited source', async () => {
+    const { api, storedProfiles } = server(
+      voiceStatus(),
+      {
+        source: 'predefined',
+        preset: 'alba',
+        speed: 1.2,
+        enhance: true,
+        normalise: true,
+        ref_enhance: false
+      },
+      {}
+    );
+    const card = await open(api);
+
+    expect(rows(card)).toHaveLength(0);
+    expect(note(card)).toBe('Set the voice, then save it with New profile.');
+    const controls = Array.from(
+      editor(card).querySelectorAll<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >('input, select, textarea')
+    );
+    expect(controls.filter(control => control.disabled)).toEqual([]);
+    expect(sourceRadio(card, 'predefined').checked).toBe(true);
+    expect(preset(card).value).toBe('alba');
+    expect(speedInput(card).value).toBe('1.2');
+    // New profile saves the editor; Save has no profile to write to and is hidden.
+    expect(saveButton(card).hidden).toBe(true);
+
+    expect(play(card).getAttribute('aria-disabled')).toBe('false');
+    play(card).click();
+    await flush();
+    await flush();
+    expect(api.speak).toHaveBeenCalledWith(SAMPLE, undefined);
+
+    sourceRadio(card, 'describe').checked = true;
+    sourceRadio(card, 'describe').dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    description(card).value = 'a calm narrator';
+    description(card).dispatchEvent(new Event('input', { bubbles: true }));
+    newProfile(card).click();
+    nameInput(card).value = 'luke';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    const config = {
+      source: 'describe',
+      description: 'a calm narrator',
+      speed: 1.2,
+      enhance: true,
+      normalise: true
+    };
+    expect(api.saveProfile).toHaveBeenCalledWith('luke', config);
+    expect(storedProfiles().luke).toEqual(config);
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual(['luke']);
+    expect(captionName(card)).toBe('luke');
+    expect(sourceRadio(card, 'describe').checked).toBe(true);
+    expect(saveButton(card).hidden).toBe(false);
+    expect(note(card)).toBe('Requests without a profile use the default.');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('voiceApi', () => {
+  it('ACC-VOICE-135-SEED-KEEP: a card upload posts the clip to clips with its file name, so the server keeps the extension', async () => {
+    const request = jest
+      .spyOn(ServerConnection, 'makeRequest')
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ clip_id: 'clip', duration: 8, candidates: [] })
+      } as unknown as Response);
+    const settings = {
+      baseUrl: 'http://localhost:8888/'
+    } as ServerConnection.ISettings;
+    const file = new File(['audio'], 'seed clip #1.mp3', {
+      type: 'audio/mpeg'
+    });
+
+    await voiceApi(settings).clip(file);
+
+    const [url, init] = request.mock.calls[0];
+    expect(url).toBe(
+      'http://localhost:8888/jupyterlab-dictation-extension/voice/clips?name=seed%20clip%20%231.mp3'
+    );
+    expect(init.method).toBe('POST');
+    request.mockRestore();
+  });
+});

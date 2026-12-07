@@ -21,6 +21,10 @@
       {
         "name": "dictation-transcription",
         "rank": 50
+      },
+      {
+        "name": "dictation-voice",
+        "rank": 60
       }
     ]
   },
@@ -31,13 +35,13 @@
     "statusButton": {
       "type": "boolean",
       "title": "Dictation button in the audio status section",
-      "description": "Show a dictation button in the status bar section of jupyterlab_audio_extension, right of the microphone, at all times.",
+      "description": "Show the dictation button next to the microphone.",
       "default": true
     },
     "model": {
       "type": "string",
       "title": "Speech model",
-      "description": "The model that turns speech into text. It downloads on the first start after you accept its licence. bark-3.0-clean: Underdog Bark 3.0 Clean (ONNX) by Conway Research, converted to ONNX by codingSalafi; licence CC BY 4.0; download 243.2 MB; https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean/tree/6d34ed8639b2b9a33e764acf06748519bbb950cf. nemotron-streaming-en-0.6b: NVIDIA Nemotron Speech Streaming EN 0.6B (int8 ONNX, 560 ms) by NVIDIA, ONNX export by Fangjun Kuang (sherpa-onnx); licence NVIDIA Open Model License; download 661.9 MB; https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b",
+      "description": "The model that turns speech into text.",
       "oneOf": [
         {
           "const": "bark-3.0-clean",
@@ -53,14 +57,20 @@
     "language": {
       "type": "string",
       "title": "Language",
-      "description": "The language you speak, one the chosen model supports; both models support English (en) alone.",
+      "description": "The language you speak.",
       "oneOf": [{ "const": "en", "title": "English" }],
       "default": "en"
     },
     "punctuation": {
       "type": "boolean",
       "title": "Punctuation recognition",
-      "description": "Write the punctuation marks the model recognises in the speech, such as a full stop or a question mark. Off also removes the full stop the extension writes at the end of a dictation; spoken punctuation words write their mark either way.",
+      "description": "Write the punctuation marks the model recognises.",
+      "default": true
+    },
+    "stopPlayback": {
+      "type": "boolean",
+      "title": "Stop playback on start",
+      "description": "Stop all audio playback when dictation starts.",
       "default": true
     }
   },

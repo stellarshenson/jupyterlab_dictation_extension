@@ -1,4 +1,5 @@
-"""jupyterlab-dictation: initialise, configure, reset, start, stop and transcribe dictation.
+"""jupyterlab-dictation: initialise, configure, reset, start, stop and transcribe dictation, and check, configure
+and use the voice models.
 
 Every command but transcribe talks to the lab's own Jupyter server, chosen by the rule of the
 jupyterlab-extension skill (references/reaching-a-running-lab.md): _server_list, _pick_server, _base_url
@@ -15,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +29,7 @@ from tornado.websocket import websocket_connect
 from .models import MODELS, choices
 from .routes import WAIT
 from .transcriber import initialised, listen, model_for
+from .voice import GROUPS, PRESETS
 
 API = "jupyterlab-dictation-extension"
 SETTINGS = "lab/api/settings/@stellarshenson/jupyterlab-dictation-extension:plugin"
@@ -147,13 +150,14 @@ def _server():
     return _base_url(info), _token(info)
 
 
-def _call(method, path, body=None, timeout=10, refusals=()):
+def _call(method, path, body=None, timeout=10, refusals=(), raw=None):
     """(HTTP status, parsed answer) of one request to the lab's server; a refusal in refusals answers
-    {"message": ...}, any other error answer fails."""
+    {"message": ...}, any other error answer fails. raw is sent as the body instead of the JSON body."""
     base, token = _server()
-    request = urllib.request.Request(
-        f"{base}/{path}", method=method, data=None if body is None else json.dumps(body).encode()
-    )
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    request = urllib.request.Request(f"{base}/{path}", method=method, data=data)
+    if raw is not None:  # urllib would label it a form, which tornado parses and refuses past 1000 fields
+        request.add_header("Content-Type", "application/octet-stream")
     if token:
         request.add_header("Authorization", f"token {token}")
     try:
@@ -441,6 +445,213 @@ def cmd_transcribe(a):
     return 0
 
 
+def _status():
+    """The status of both sides: the transcription models and the voice groups."""
+    return _call("GET", f"{API}/voice/status")[1]
+
+
+def _mb(size):
+    return f"{size / 1e6:.1f}"
+
+
+def _voice_lines(voice):
+    """The voice status as the lines the commands print."""
+    licence = f"accepted {voice['accepted_at']}" if voice["licence_accepted"] else "not accepted"
+    refenhancer = (
+        f"accepted {voice['refenhancer_accepted_at']}" if voice["refenhancer_licence_accepted"] else "not accepted"
+    )
+    lines = [
+        f"onnxruntime: {voice['onnxruntime']}",
+        f"licence: {licence} (code Apache-2.0, weights CC-BY-4.0)",
+        f"refenhancer licence: {refenhancer} (code MIT, weights CC-BY-4.0)",
+        f"enhancer flag: {'on' if voice['enhance'] else 'off'}",
+    ]
+    if voice["state"] != "idle":
+        detail = f": {voice['error']}" if voice["error"] else ""
+        lines.append(
+            f"job: {voice['state']} {voice['model']} {voice['step']} - {voice['done']} of {voice['total']} bytes{detail}"
+        )
+    for group, model in GROUPS.items():
+        state = voice[group]
+        lines.append(
+            f"{group}: {model['name']} - {state['state']}, {state['files']} of {state['count']} files, "
+            f"{_mb(state['bytes'])} of {_mb(state['total'])} MB, {'usable' if state['usable'] else 'not usable'}"
+        )
+    return lines
+
+
+def cmd_models(a):
+    answer = _status()
+    if a.json:
+        print(json.dumps(answer))
+        return 0
+    print("speech models:")
+    for entry in answer["transcription"]:
+        print(
+            f"  {entry['name']} ({entry['id']}): downloaded {'yes' if entry['downloaded'] else 'no'}, "
+            f"initialised {'yes' if entry['initialised'] else 'no'}, "
+            f"usable {'yes' if entry['usable'] else 'no'}, {_mb(entry['size'])} MB"
+        )
+    print("voice models:")
+    for line in _voice_lines(answer["voice"]):
+        print(f"  {line}")
+    return 0
+
+
+def cmd_voice_status(a):
+    voice = _status()["voice"]
+    if a.json:
+        print(json.dumps(voice))
+        return 0
+    for line in _voice_lines(voice):
+        print(line)
+    return 0
+
+
+def cmd_voice_configure(a):
+    voice = _status()["voice"]
+    group = GROUPS[a.model]
+    state = voice[a.model]
+    if not a.json:
+        print(f"{group['name']} ({a.model})")
+        print(f"  author:   {group['author']}")
+        print(f"  code:     {group['code_licence']}")
+        print(f"  weights:  {group['weights_licence']}")
+        print(f"  download: {_mb(group['size'])} MB, state {state['state']}")
+    accepted = voice["refenhancer_licence_accepted" if a.model == "refenhancer" else "licence_accepted"]
+    if not accepted and not a.accept_licence:
+        raise Fail(
+            f"nothing downloaded: the {group['name']} weights are {group['weights_licence']} and the code "
+            f"{group['code_licence']} - show the user the licence above, and once they accept it run: "
+            f"jupyterlab-dictation voice configure --model {a.model} --accept-licence"
+        )
+    body = {"model": a.model}
+    if a.accept_licence:
+        body["accept_licence"] = True
+    status, answer = _call("POST", f"{API}/voice/configure", body, refusals=(400, 409))
+    if status == 400:
+        raise Fail(f"{answer['message']} - run: jupyterlab-dictation voice configure --model {a.model} --accept-licence")
+    if status == 409:
+        raise Fail(answer["message"])
+    shown = -1
+    while answer["state"] == "running":
+        tenth = answer["done"] * 10 // answer["total"] if answer["total"] else 10
+        if tenth != shown and not a.json:
+            shown = tenth
+            print(f"download {tenth * 10}% ({_mb(answer['done'])} of {_mb(answer['total'])} MB)", flush=True)
+        time.sleep(0.5)
+        answer = _status()["voice"]
+    if answer["state"] == "failed":
+        raise Fail(f"the {a.model} download failed: {answer['error']} - run voice configure again")
+    if not answer[a.model]["usable"]:
+        raise Fail(f"the {a.model} files are not all on disk - run: jupyterlab-dictation voice configure --model {a.model}")
+    if a.json:
+        print(json.dumps(answer))
+    else:
+        print(f"ready: {group['name']} ({a.model}) is configured and usable")
+    return 0
+
+
+def _upload_clip(path):
+    """The clip id of an uploaded audio file: its bytes go to voice/clips, which answers the id."""
+    file = Path(path)
+    if not file.is_file():
+        raise Fail(f"{file} is not a file - pass an audio clip such as mp3 or wav to --clip")
+    name = urllib.parse.urlencode({"name": file.name})  # the kept file takes its extension
+    status, answer = _call("POST", f"{API}/voice/clips?{name}", raw=file.read_bytes(), refusals=(400,))
+    if status == 400:
+        raise Fail(f"cannot use {file} as a clip: {answer['message']}")
+    return answer["clip_id"]
+
+
+def cmd_voice_speak(a):
+    payload = {"text": a.text}
+    if a.profile:
+        payload["profile"] = a.profile
+    if a.voice:
+        payload["preset"] = a.voice
+    if a.describe:
+        payload["describe"] = a.describe
+    if a.clip:
+        payload["clip"] = _upload_clip(a.clip)
+    if a.full:
+        payload["full"] = True
+    elif a.candidate is not None:
+        payload["candidate"] = a.candidate
+    if a.speed is not None:
+        payload["speed"] = a.speed
+    if a.enhancer is not None:
+        payload["enhance"] = a.enhancer
+    if a.normalise is not None:
+        payload["normalise"] = a.normalise
+    if a.ref_enhance is not None:
+        payload["ref_enhance"] = a.ref_enhance
+    status, answer = _call("POST", f"{API}/voice/speak", payload, timeout=600, refusals=(400, 409, 503))
+    if status in (400, 409, 503):
+        raise Fail(answer["message"])
+    if a.json:
+        print(json.dumps(answer))
+    else:
+        print(f"playing {answer['path']} ({answer['seconds']} s) through the audio extension player")
+    return 0
+
+
+def cmd_voice_profile_add(a):
+    if (a.candidate is not None or a.full) and not a.clip:
+        raise Fail("--candidate and --full name a part of a clip - pass the audio file with --clip PATH")
+    body = {"name": a.name}
+    if a.voice:
+        body["preset"] = a.voice
+    if a.describe:
+        body["description"] = a.describe
+    if a.clip:
+        body["clip"] = _upload_clip(a.clip)
+        if a.full:
+            body["full"] = True
+        elif a.candidate is not None:
+            body["candidate"] = a.candidate
+    if a.speed is not None:
+        body["speed"] = a.speed
+    if a.enhancer is not None:
+        body["enhance"] = a.enhancer
+    if a.normalise is not None:
+        body["normalise"] = a.normalise
+    if a.ref_enhance is not None:
+        body["ref_enhance"] = a.ref_enhance
+    status, answer = _call("POST", f"{API}/voice/profiles", body, refusals=(400,))
+    if status == 400:
+        raise Fail(f"{answer['message']} - jupyterlab-dictation voice profile add --help lists the voice flags")
+    if a.json:
+        print(json.dumps(answer))
+    else:
+        print(f"voice profile {a.name}: {json.dumps({key: value for key, value in answer.items() if key != 'name'})}")
+    return 0
+
+
+def cmd_voice_profile_list(a):
+    profiles = _call("GET", f"{API}/voice/profiles")[1]
+    if a.json:
+        print(json.dumps(profiles))
+    elif not profiles:
+        print("no voice profiles")
+    else:
+        for name, config in profiles.items():
+            print(f"{name}: {json.dumps(config)}")
+    return 0
+
+
+def cmd_voice_profile_delete(a):
+    path = f"{API}/voice/profiles/{urllib.parse.quote(a.name, safe='')}"
+    status = _call("DELETE", path, refusals=(404,))[0]
+    if status == 404:
+        raise Fail(f"there is no voice profile {a.name!r} - jupyterlab-dictation voice profile list shows them")
+    if a.json:
+        print(json.dumps({"deleted": a.name}))
+    else:
+        print(f"voice profile {a.name} deleted")
+    return 0
+
+
 def _sub(sub, name, help_, description, epilog):
     return sub.add_parser(
         name, help=help_, description=description, epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -508,7 +719,9 @@ examples:
         "keys:\n"
         f"  model         speech model id: {', '.join(ids)}\n"
         f"  language      the language spoken: {languages}\n"
-        "  statusButton  true or false: the dictation button in the audio status section",
+        "  statusButton  true or false: the dictation button in the audio status section\n"
+        "  punctuation   true or false: write the punctuation marks the model recognises in the speech\n"
+        "  stopPlayback  true or false: stop all audio playback when dictation starts",
         "examples:\n  jupyterlab-dictation config\n  jupyterlab-dictation config statusButton false\n"
         f"  jupyterlab-dictation config model {ids[0]}",
     )
@@ -577,6 +790,196 @@ examples:
     )
     transcribe.add_argument("--force", action="store_true", help="overwrite PATH when it exists")
     transcribe.set_defaults(run=cmd_transcribe)
+
+    models = _sub(
+        sub,
+        "models",
+        "print the transcription and voice models and their state",
+        "Prints each transcription model with downloaded, initialised and usable, then each voice group - "
+        "VelvetVoice small (core), the LavaSR enhancer (enhancer) and the VoiceFixer reference enhancer "
+        "(refenhancer) - with its files, state, size and usable, plus the onnxruntime version, the licence "
+        "acceptance of each licensor and the enhancer flag. --json prints the answer of the status API as JSON.",
+        "example:\n  jupyterlab-dictation models --json",
+    )
+    models.add_argument("--json", action="store_true", help="print the answer as JSON")
+    models.set_defaults(run=cmd_models)
+
+    voice = _sub(
+        sub,
+        "voice",
+        "check, configure and use the voice generation models",
+        "Checks the voice groups, downloads one after the user accepts its licence, speaks text through the "
+        "audio extension's player and keeps named voice profiles. Every command talks to the lab's server; "
+        "--json prints machine-readable output.",
+        "examples:\n  jupyterlab-dictation voice status --json\n"
+        "  jupyterlab-dictation voice configure --model core --accept-licence\n"
+        '  jupyterlab-dictation voice speak --profile chat-42 --text "Hello"',
+    )
+    voice_sub = voice.add_subparsers(dest="voice_command", required=True, metavar="COMMAND")
+
+    voice_status = _sub(
+        voice_sub,
+        "status",
+        "print the voice groups, the licences and the enhancer flag",
+        "Prints the onnxruntime version, the VelvetVoice licence acceptance with the Apache-2.0 code licence "
+        "and the CC-BY-4.0 weights licence, the VoiceFixer reference enhancer's own acceptance with the MIT "
+        "code licence and the CC-BY-4.0 weights licence, the enhancer flag and each voice group's files, bytes, "
+        "state and usable flag, plus a running or failed download job. --json prints the voice section of the "
+        "status API.",
+        "example:\n  jupyterlab-dictation voice status --json",
+    )
+    voice_status.add_argument("--json", action="store_true", help="print the voice section as JSON")
+    voice_status.set_defaults(run=cmd_voice_status)
+
+    voice_configure = _sub(
+        voice_sub,
+        "configure",
+        "download one voice model group after the user accepts its licence",
+        "Prints the group's name, author, code licence, weights licence and download size. Without "
+        "--accept-licence it downloads nothing while the licence is not accepted and exits 1. With it the "
+        "lab's server downloads the group at its pinned revision, prints every 10 % and waits until its files "
+        "are usable. The enhancer is optional: Play needs it only while the enhancer flag is on. The reference "
+        "enhancer (refenhancer) is optional too: a clip voice needs it only while --ref-enhance is on. Its "
+        "licence - MIT code, CC-BY-4.0 weights, by Haohe Liu - is accepted apart from the VelvetVoice licence "
+        "of core and enhancer.",
+        "examples:\n  jupyterlab-dictation voice configure --model core\n"
+        "  jupyterlab-dictation voice configure --model enhancer --accept-licence\n"
+        "  jupyterlab-dictation voice configure --model refenhancer --accept-licence",
+    )
+    voice_configure.add_argument("--model", choices=list(GROUPS), required=True, help="the voice model group to download")
+    voice_configure.add_argument(
+        "--accept-licence", action="store_true", help="the user has accepted the group's CC-BY-4.0 weights licence"
+    )
+    voice_configure.add_argument("--json", action="store_true", help="print the final status as JSON")
+    voice_configure.set_defaults(run=cmd_voice_configure)
+
+    voice_speak = _sub(
+        voice_sub,
+        "speak",
+        "speak text through the audio extension's player",
+        "Generates the text in the named profile's voice and plays the WAV in the audio extension's player with "
+        "mode now. Without --profile the server uses the default profile when one is set, else the saved "
+        "defaults. --voice, --describe and --clip override the voice for this call only, as --speed, "
+        "--enhancer/--no-enhancer, --normalise/--no-normalise and --ref-enhance/--no-ref-enhance do, and change "
+        "neither the profile nor the default; --clip uploads the audio file first. The core model must be "
+        "configured, the enhancer too while the effective enhancer flag is on, and the reference enhancer with "
+        "its licence accepted while a clip voice has --ref-enhance on.",
+        'example:\n  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --speed 1.1',
+    )
+    voice_speak.add_argument("--text", required=True, metavar="TEXT", help="the text to speak")
+    voice_speak.add_argument("--profile", metavar="NAME", help="the saved voice profile to speak in")
+    spoken = voice_speak.add_mutually_exclusive_group()
+    spoken.add_argument(
+        "--voice",
+        metavar="PRESET",
+        choices=[preset["name"] for preset in PRESETS],
+        help="a predefined voice, overriding the profile",
+    )
+    spoken.add_argument("--describe", metavar="TEXT", help="a description of the voice, overriding the profile")
+    spoken.add_argument("--clip", metavar="PATH", help="an audio file to clone the voice from; its bytes upload first")
+    voice_speak.add_argument("--candidate", type=int, metavar="N", help="the numbered part of the clip; default 1")
+    voice_speak.add_argument("--full", action="store_true", help="use the whole clip, slower")
+    voice_speak.add_argument("--speed", type=float, metavar="FACTOR", help="speed factor, overriding the profile")
+    voice_speak.add_argument(
+        "--enhancer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use the LavaSR enhancer at 48 kHz, or not at 24 kHz; overrides the profile",
+    )
+    voice_speak.add_argument(
+        "--normalise",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="bring the speech to a consistent level, or not; overrides the profile",
+    )
+    voice_speak.add_argument(
+        "--ref-enhance",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="clean a clip voice's reference with VoiceFixer before cloning, or not; overrides the profile",
+    )
+    voice_speak.add_argument("--json", action="store_true", help="print the path and the length as JSON")
+    voice_speak.set_defaults(run=cmd_voice_speak)
+
+    profile = _sub(
+        voice_sub,
+        "profile",
+        "add, list or delete a named voice profile",
+        "A profile is a named voice saved on the server - a preset, a clip reference or a description - with "
+        "a speed, the enhancer, normalisation and reference enhancement flags. Speak with --profile names it. "
+        "Different chats may use different profiles.",
+        "examples:\n  jupyterlab-dictation voice profile add chat-42 --voice anna\n"
+        "  jupyterlab-dictation voice profile list\n  jupyterlab-dictation voice profile delete chat-42",
+    )
+    profile_sub = profile.add_subparsers(dest="profile_command", required=True, metavar="COMMAND")
+
+    profile_add = _sub(
+        profile_sub,
+        "add",
+        "save a named voice profile",
+        "Saves the named profile with its voice - a preset, a clip reference or a description - its speed, "
+        "enhancer flag, normalisation flag and reference enhancement flag. --clip uploads the audio file first "
+        "and saves the returned clip id; --candidate or --full picks the part it uses; --ref-enhance cleans that "
+        "reference with VoiceFixer before cloning. With no voice flag the profile is the default voice, anna at "
+        "speed 1.0 with the enhancer and normalisation. A profile of the same name is replaced.",
+        "example:\n  jupyterlab-dictation voice profile add chat-42 --voice anna --no-enhancer",
+    )
+    profile_add.add_argument("name", metavar="NAME", help="the profile name, such as a chat id")
+    kind = profile_add.add_mutually_exclusive_group()
+    kind.add_argument(
+        "--voice",
+        metavar="PRESET",
+        choices=[preset["name"] for preset in PRESETS],
+        help="a predefined voice; default anna",
+    )
+    kind.add_argument("--describe", metavar="TEXT", help="a description of the voice to match")
+    kind.add_argument("--clip", metavar="PATH", help="an audio file to clone the voice from; its bytes upload first")
+    profile_add.add_argument("--candidate", type=int, metavar="N", help="the numbered part of the clip; default 1")
+    profile_add.add_argument("--full", action="store_true", help="use the whole clip, slower")
+    profile_add.add_argument("--speed", type=float, metavar="FACTOR", help="speed factor; default 1.0")
+    profile_add.add_argument(
+        "--enhancer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use the LavaSR enhancer; default on",
+    )
+    profile_add.add_argument(
+        "--normalise",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="bring the speech to a consistent level; default on",
+    )
+    profile_add.add_argument(
+        "--ref-enhance",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="clean a clip voice's reference with VoiceFixer before cloning; default off",
+    )
+    profile_add.add_argument("--json", action="store_true", help="print the saved profile as JSON")
+    profile_add.set_defaults(run=cmd_voice_profile_add)
+
+    profile_list = _sub(
+        profile_sub,
+        "list",
+        "print the named voice profiles",
+        "Prints each named profile as NAME: JSON, or no voice profiles when there are none. --json prints "
+        "the map of names to profiles.",
+        "example:\n  jupyterlab-dictation voice profile list --json",
+    )
+    profile_list.add_argument("--json", action="store_true", help="print the profiles as JSON")
+    profile_list.set_defaults(run=cmd_voice_profile_list)
+
+    profile_delete = _sub(
+        profile_sub,
+        "delete",
+        "delete a named voice profile",
+        "Deletes the named profile; a name the server does not hold is refused with the next step. A speak "
+        "already running is not affected.",
+        "example:\n  jupyterlab-dictation voice profile delete chat-42",
+    )
+    profile_delete.add_argument("name", metavar="NAME", help="the profile name to delete")
+    profile_delete.add_argument("--json", action="store_true", help='print {"deleted": NAME} as JSON')
+    profile_delete.set_defaults(run=cmd_voice_profile_delete)
     return parser
 
 

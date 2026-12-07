@@ -20,6 +20,10 @@ c.FileContentsManager.delete_to_trash = False
 # without this a settings write to the test server lands in ~/.jupyter/lab/user-settings
 c.LabApp.user_settings_dir = mkdtemp(prefix="galata-settings-")
 
+# The dictation server extension removes, at start, every voice clip no profile names; without
+# this the test server reads ~/.local/share/jupyter and removes the developer's own unsaved clips
+os.environ["JUPYTERLAB_DICTATION_VOICE_DIR"] = mkdtemp(prefix="galata-voice-")
+
 # `or`, not a get() default: JavaScript's `||` reads "" as absent and falls back, so an
 # exported-but-empty JUPYTER_TEST_PORT must fall back here too (playwright.config.js)
 c.ServerApp.port = int(os.environ.get("JUPYTER_TEST_PORT") or "8888")

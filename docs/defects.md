@@ -41,6 +41,11 @@ The dictation button inside jupyterlab_audio_extension's status bar section
   - log: 2026-11-25T20:44:34Z @kj fix round 1 (dictation 0.1.44): style/base.css adds .jp-Dictation-card jp-select::part(indicator) { line-height: 0 }, so the design system's 16px indicator box no longer spills its chevron's 20px line box: indicator scrollHeight 22 -> 16, control 25 -> 22, host 25 -> 22, Language row 26 -> 24, card 127 -> 125, panel scrollHeight 220 -> 218 = clientHeight 218, removing the 2px scroll a classic-scrollbar browser drew in full; Galata DEF-STATUS-8-CARDSCROLL added at ui-tests/tests/statusbar.spec.ts:502 (1280x600: panel scrollHeight equals clientHeight closed and open, scrollTop 0, list above the control inside the panel); the new case fails on the 0.1.43 wheel (scrollHeight 220 vs clientHeight 218) and passes on 0.1.44; statusbar.spec.ts 15 passed in the bwrap runner (logs/galata-statusbar-old.log and -new.log, host load 35.0 and 34.4); make test green in both projects (dictation jest 84, pytest 64; audio jest 87, pytest 157); measurements at 1280x720 and 1280x600, light and dark, in shots/before-*.json and after-*.json with the open list still over the Model row and licence line because position=above draws it over the rows above, the placement DEF-STATUS-7 requires to keep it off the gear; open until the independent verifier accepts; reason: fix round recorded for the verifier: the change, the before/after measurements, the new test's red and green runs, and the suites
   - log: 2026-11-25T21:06:34Z @kj the open list still covers the rows above the control: above-opening is required to keep it clear of the gear (DEF-STATUS-7); the scrollbar is gone and the overlap is the placement's inherent behaviour
   - log: 2026-11-25T21:06:34Z @kj closed
+  - log: 2026-12-06T16:14:45Z @kj regressed as DEF-STATUS-8-CARDSCROLL-1
+- [x] `DEF-STATUS-8-CARDSCROLL-1` **The settings panel scrolls and the open Language list covers the Transcription card** - MEDIUM; in the audio settings panel, the Transcription card makes the panel scroll and the open Language list floats over the Model row and the licence line instead of staying with its control; expected: the card fits the panel without an unexpected scrollbar, and the list stays anchored to the Language control inside the panel
+  - evidence: statusbar.spec.ts:551-638 fixed 784 exact-fit equality fails on a 2px injection (661 vs 659, scroll-fix2-guard.log); clean statusbar 16/16 and voice 12/12; spec sha256 cd9f30ae
+  - log: 2026-12-06T16:14:45Z @kj regression of DEF-STATUS-8-CARDSCROLL; reason: the voice card makes the panel content 659 against body 475 at 1280x600; the closed defect's zero-scroll Galata assertion at statusbar.spec.ts:576 now fails on the required full-width card
+  - log: 2026-12-06T16:34:15Z @kj closed
 - [x] `DEF-STATUS-11-LANGUAGE-SELECT` **The Language dropdown of the Transcription card still looks wrong** - MEDIUM; the owner reported on 2026-11-29 that the Language control is still a terrible dropdown: a full-width recessed field taller than the card's buttons with an oversized chevron, unlike the controls of the remodelled audio settings panel (screenshot tmp/workflows/noserver/evidence/owner-dropdown-2026-11-29.png)
   - root-cause: 2026-11-29T23:01:21Z @kj The control was the toolkit jp-select, chosen for DEF-STATUS-7-DROPDOWN when the panel was a small popup over the status bar; style/base.css stretched it across the row (flex 1 1 auto) and recessed its field, and it kept the toolkit chevron. The wide settings page removed the native select's problem
   - evidence: Jest card.spec.ts DEF-STATUS-11-LANGUAGE-SELECT passes and fails on the jp-select code; make test Jest 91/91; screenshots tmp/workflows/noserver/evidence/language-select-{light,dark}-{closed,open}.png: select 82x20 px, right edge 1266.5 = Download right edge, list opens below the control in both themes; Galata not run, sandbox refused
@@ -54,6 +59,13 @@ The dictation button inside jupyterlab_audio_extension's status bar section
   - log: 2026-11-29T23:01:11Z @kj open follow-up: ui-tests/tests/statusbar.spec.ts still selects jp-select and jp-option (lines 27-28, 379-381, 488-500) for ACC-STATUS-86, DEF-STATUS-7 and DEF-STATUS-8; those Galata cases fail on the native select until rewritten; not edited in this change (frontend and Jest only)
   - log: 2026-11-29T23:01:21Z @kj root-cause updated "2026-11-29T23:01:02Z @kj The control was the toolkit jp-select, chosen for DEF-STATUS-7 when the panel was a small popup over the status bar; style/base.css stretched it across the row (flex 1 1 auto) and recessed its field, and it kept the toolkit chevron. The wide settings page removed the native select's problem" -> "The control was the toolkit jp-select, chosen for DEF-STATUS-7-DROPDOWN when the panel was a small popup over the status bar; style/base.css stretched it across the row (flex 1 1 auto) and recessed its field, and it kept the toolkit chevron. The wide settings page removed the native select's problem"
   - log: 2026-11-30T10:56:13Z @kj Galata statusbar.spec.ts no longer selects jp-select; its Language cases run on the native select, 15 of 15 passed; the unused dependency @jupyter/web-components is removed from package.json and yarn.lock
+- [x] `DEF-STATUS-28-DIVIDER-COUNT` **Two statusbar tests count the old audio pill** - MINOR; Galata ACC-STATUS-36 and ACC-STATUS-38 expect one pill divider more than the page shows: 4 vs 3 and 5 vs 4
+  - evidence: statusbar.spec.ts 17/17 and voice.spec.ts 28/28 passed; both tests fail against an audio bundle whose slot divider never leaves (statusbar-dividers-verify.json)
+  - repro: Galata statusbar.spec.ts with jupyterlab_audio_extension 1.0.67 installed; ACC-STATUS-36 and 38 fail on the divider count
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-07T12:34:39Z @kj likely cause: audio extension 1.0.67 removed the lamp and its divider; the tests hard-code the old pill layout
+  - log: 2026-12-07T12:34:39Z @kj added
+  - log: 2026-12-07T12:45:36Z @kj closed: fixed: tests assert the button adds one divider, not a fixed pill count
 
 ## Running cue `CUE`
 
@@ -309,4 +321,56 @@ The extension's entry in the Settings Editor list
   - root-cause: 2026-12-04T02:13:15Z @kj schema/plugin.json sets title and jupyter.lab.setting-icon-label to "Dictation"
   - log: 2026-12-04T02:13:15Z @kj added
   - log: 2026-12-04T02:53:29Z @kj closed
+
+## Voice generation `VOICE`
+
+Cloned voice generation through the ONNX engine
+
+- log: 2026-12-06T17:29:17Z @kj category created
+
+- [x] `DEF-VOICE-24-NAN-CLONE` **Clone output is all NaN for some reference spans** - MAJOR; Engine.clone returns an all-NaN waveform for some silence-bounded reference spans; the worker writes the samples without a finite check, so Play would save and play silent or invalid audio. The auditions pipeline rejected non-finite outputs; the extension does not.
+  - evidence: cause: decoder cache overflow at latent frame 128; _decode replays 32 frames before overflow; the two failing spans are finite (0/614400 and 0/506880); torch 4096-cache diff 8.6e-6; pytest 183, Jest 132, Galata 12; test_voice_engine.py covers it
+  - repro: voice-auditions-3/avasarala.wav, span 0.08-8.56 s: Engine.clone(text, reference, seed=101, enhance=True) returns 614400 of 614400 NaN samples; span 74.56-83.06 s likewise 506880 of 506880. Adjacent spans are finite.
+  - log: 2026-12-06T17:29:17Z @kj added
+  - log: 2026-12-06T19:05:43Z @kj closed
+- [x] `DEF-VOICE-25-LIVE-SWEEP` **Test servers swept the live voice clips** - MAJOR; A Galata test server and make test's auth check started the extension from the source tree with the live voice data directory, so the new start sweep moved 4 unreferenced live clip folders to the trash at 2026-12-07T11:05:53; referenced clips and profiles untouched, the 4 folders are restorable
+  - evidence: jupyter_server_test_config.py and check_auth.py set JUPYTERLAB_DICTATION_VOICE_DIR to a mkdtemp dir; data_dir() under the test config returns /tmp/galata-voice-*; later Galata and pytest runs left the live clips dir at its 4 referenced folders (clip-lifecycle-verify.json)
+  - repro: run ui-tests Galata or .github/scripts/check_auth.py from the source tree with an unreferenced folder in the live voice clips dir
+  - root-cause: 2026-12-07T10:34:04Z @kj ui-tests/jupyter_server_test_config.py and .github/scripts/check_auth.py set no JUPYTERLAB_DICTATION_VOICE_DIR, so data_dir() returned the live directory for test servers
+  - log: 2026-12-07T10:34:04Z @kj added
+  - log: 2026-12-07T10:34:09Z @kj closed
+- [x] `DEF-VOICE-26-CLI-UPLOAD` **CLI clip upload refused with HTTP 400** - MAJOR; Every voice profile add or voice speak with --clip PATH on a real audio file failed: the server answered 400 Invalid x-www-form-urlencoded body: Max number of fields exceeded
+  - evidence: cli.py sends Content-Type application/octet-stream and ?name=; test_cli::test_a_cli_clip_upload_keeps_the_received_file_acc_voice_135_seed_keep uploads a real WAV end to end, failed before the header fix, passes in pytest 208/208
+  - repro: jupyterlab-dictation voice speak --clip some.wav --text hi against a running lab
+  - root-cause: 2026-12-07T10:34:04Z @kj the CLI posted the raw clip with urllib, which labels a body application/x-www-form-urlencoded; tornado 6.6.2 parses it as a form and refuses more than 1000 fields
+  - log: 2026-12-07T10:34:04Z @kj added
+  - log: 2026-12-07T10:34:09Z @kj closed
+- [x] `DEF-VOICE-29-RESET-FOCUS` **Voice row Reset drops keyboard focus** - MINOR; Reset on a voice model row sets disabled on itself while the DELETE runs, so focus moves to the page body; the Transcription card's Reset keeps focus
+  - evidence: Jest voice.spec DEF-VOICE-29-RESET-FOCUS passed, 175/175, ship-full run 2026-12-07; logs/ship-verify-reset-canfail.log shows it fails against the old reset(). Galata ACC-VOICE-140-ROW-RESET passed, 108/108.
+  - repro: Tab to Reset on a downloaded voice row, press Enter; document.activeElement is body
+  - test-tags: UNIT
+  - root-cause: 2026-12-07T13:02:02Z @kj reset() in src/voice.ts starts with rows[group].action.disabled = true
+  - log: 2026-12-07T13:02:02Z @kj added
+  - log: 2026-12-07T13:58:18Z @kj closed; reason: fixed: Reset no longer disables itself
+- [x] `DEF-VOICE-30-MOCK-REFENHANCE` **Galata mock pins ref_enhance on preset voices** - MINOR; ui-tests/tests/voice.spec.ts VoiceMock serves ref_enhance: false on predefined configs and expects it echoed in the defaults PUT; the server stores ref_enhance only on clones
+  - evidence: Galata ACC-VOICE-113-DEFAULTS and ACC-VOICE-125-DEFAULT-PROFILE, now expecting no ref_enhance on predefined configs, passed, 108/108, ship-full run 2026-12-07; logs/ship-verify-mock-canfail.log shows both fail with the old mock shape.
+  - repro: grep -n 'ref_enhance: false' ui-tests/tests/voice.spec.ts; hits on predefined configs
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-07T13:02:08Z @kj the clone-only change to VoiceManager._config updated pytest and Jest fixtures, not the Galata mock
+  - log: 2026-12-07T13:02:08Z @kj added
+  - log: 2026-12-07T13:58:18Z @kj closed; reason: fixed: mock carries ref_enhance only on clone configs
+
+## Command-line tool `CLI`
+
+the jupyterlab-dictation command and its help text
+
+- log: 2026-12-07T11:08:13Z @kj category created
+
+- [x] `DEF-CLI-27-CONFIG-HELP` **config --help omits the punctuation key** - MINOR; jupyterlab-dictation config --help lists model, language and statusButton but not punctuation, which schema/plugin.json allows and the shipped skill uses as config punctuation false
+  - evidence: test_cli.py help test asserts a key line per schema property, fails on the old cli.py with ['punctuation'], passes now; full pytest 212 passed (config-help-verify.json)
+  - repro: jupyterlab-dictation config --help; no punctuation line under keys
+  - test-tags: UNIT
+  - root-cause: 2026-12-07T11:08:13Z @kj the keys list in cli.py:720-722 predates the punctuation setting
+  - log: 2026-12-07T11:08:13Z @kj added
+  - log: 2026-12-07T11:17:07Z @kj closed: fixed: punctuation line added to config --help keys
 

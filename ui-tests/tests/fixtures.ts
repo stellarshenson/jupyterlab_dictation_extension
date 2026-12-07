@@ -248,16 +248,22 @@ export async function listStandIns(
 }
 
 /**
- * audio:toggle, audio:enable and audio:disable with the contract of jupyterlab_audio_extension
- * (its src/index.ts): the toggle is toggled while capture is on, enable turns capture on or
- * rejects with the error message, disable turns it off.
+ * audio:toggle, audio:enable, audio:disable and audio:player with the contract of
+ * jupyterlab_audio_extension (its src/index.ts): the toggle is toggled while capture is on,
+ * enable turns capture on or rejects with the error message, disable turns it off; the player
+ * records the arguments of each call.
  */
 export class AudioStub {
   constructor(readonly page: IJupyterLabPageFixture) {}
 
   async install(): Promise<void> {
     await this.page.evaluate(() => {
-      const stub = { on: false, error: '', calls: [] as string[] };
+      const stub = {
+        on: false,
+        error: '',
+        calls: [] as string[],
+        player: [] as unknown[]
+      };
       (window as any).audioStub = stub;
       const commands = (window as any).jupyterapp.commands;
       commands.addCommand('audio:toggle', {
@@ -284,12 +290,23 @@ export class AudioStub {
           stub.on = false;
         }
       });
+      commands.addCommand('audio:player', {
+        label: 'Audio Player',
+        execute: (args: unknown) => {
+          stub.player.push(args);
+        }
+      });
     });
   }
 
-  /** The audio commands run so far, in order. */
+  /** The audio commands run so far, in order; audio:player is not among them. */
   calls(): Promise<string[]> {
     return this.page.evaluate(() => [...(window as any).audioStub.calls]);
+  }
+
+  /** The arguments of each audio:player call so far, in order. */
+  player(): Promise<unknown[]> {
+    return this.page.evaluate(() => [...(window as any).audioStub.player]);
   }
 
   isOn(): Promise<boolean> {

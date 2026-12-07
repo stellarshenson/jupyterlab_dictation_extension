@@ -116,8 +116,8 @@ export class TranscriptionCard extends Widget {
           for (const { model, state, action } of rows) {
             const there = onDisk(model);
             state.textContent = there
-              ? trans.__('On disk')
-              : trans.__('Not on disk');
+              ? trans.__('Downloaded')
+              : trans.__('Not downloaded');
             action.textContent = there
               ? trans.__('Reset')
               : trans.__('Download');
@@ -136,8 +136,9 @@ export class TranscriptionCard extends Widget {
         // A normal dropdown whose list opens below its control (ACC-STATUS-86): JupyterLab's
         // HTMLSelect (ui-components), a native select in its wrapper with its caret, built
         // as its DOM because the card is not React; right of its label (DEF-STATUS-11).
+        const languageRow = label('Language').parentElement!;
         const wrapper = add(
-          label('Language').parentElement!,
+          languageRow,
           'div',
           'jp-HTMLSelect jp-DefaultStyle'
         );
@@ -162,7 +163,10 @@ export class TranscriptionCard extends Widget {
           const chosen = list.find(
             entry => entry.id === loaded.composite.model
           );
-          for (const code of chosen?.languages ?? []) {
+          const offered = chosen?.languages ?? [];
+          // A model with one language value has no choice to show (ACC-STATUS-134).
+          languageRow.hidden = offered.length < 2;
+          for (const code of offered) {
             // Intl.DisplayNames refuses auto, which is no language code.
             const name = code === 'auto' ? 'Auto' : languageNames.of(code)!;
             add(select, 'option', '', name).value = code;

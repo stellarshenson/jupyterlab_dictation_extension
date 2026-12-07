@@ -228,7 +228,29 @@ test('ACC-STATUS-35-VISIBLE: the status button shows idle and running', async ({
   await expect(page.locator(STATUS_BUTTON)).toBeVisible();
 });
 
-test('ACC-STATUS-36-DISABLED: with the dictation plugin disabled the pill holds lamp, microphone, play and pause only', async ({
+/**
+ * The dividers between the microphone and the next shown control. One, whatever other controls
+ * the audio extension draws; two when the divider of a hidden dictation button stays behind.
+ */
+function dividersAfterMic(page: IJupyterLabPageFixture): Promise<number> {
+  return page.locator(MIC).evaluate(mic => {
+    let count = 0;
+    for (
+      let node = mic.nextElementSibling;
+      node;
+      node = node.nextElementSibling
+    ) {
+      if (node.classList.contains('jp-Audio-divider')) {
+        count++;
+      } else if (node.getClientRects().length > 0) {
+        break;
+      }
+    }
+    return count;
+  });
+}
+
+test('ACC-STATUS-36-DISABLED: with the dictation plugin disabled the pill holds no dictation button and no divider for it', async ({
   page,
   baseURL
 }) => {
@@ -236,8 +258,7 @@ test('ACC-STATUS-36-DISABLED: with the dictation plugin disabled the pill holds 
   await expect(page.locator(`${PILL} [data-vc-control="play"]`)).toBeVisible();
   await expect(page.locator(STATUS_BUTTON)).toHaveCount(0);
   await expect(page.locator(`${PILL} .jp-Audio-slot`)).toBeHidden();
-  // One divider after the lamp, the microphone, pause and before the gear (audio 1.0.22).
-  await expect(page.locator(DIVIDER)).toHaveCount(4);
+  expect(await dividersAfterMic(page)).toBe(1);
 });
 
 test('ACC-STATUS-38-SETTING: the option defaults to enabled; disabling it removes the button and its divider, enabling it brings them back', async ({
@@ -246,15 +267,16 @@ test('ACC-STATUS-38-SETTING: the option defaults to enabled; disabling it remove
 }) => {
   await load(page, baseURL);
   await expect(page.locator(STATUS_BUTTON)).toBeVisible();
-  await expect(page.locator(DIVIDER)).toHaveCount(5);
+  const dividers = await page.locator(DIVIDER).count();
 
   await setStatusButton(page, false);
   await expect(page.locator(STATUS_BUTTON)).toBeHidden();
-  await expect(page.locator(DIVIDER)).toHaveCount(4);
+  await expect(page.locator(DIVIDER)).toHaveCount(dividers - 1);
+  expect(await dividersAfterMic(page)).toBe(1);
 
   await setStatusButton(page, true);
   await expect(page.locator(STATUS_BUTTON)).toBeVisible();
-  await expect(page.locator(DIVIDER)).toHaveCount(5);
+  await expect(page.locator(DIVIDER)).toHaveCount(dividers);
 });
 
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
@@ -388,6 +410,7 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
     'Capture',
     'Status bar',
     'Transcription',
+    'Voice generation',
     'Panel cards'
   ]);
   await expect(card.locator('.jp-Dictation-modelName')).toHaveText([
@@ -547,61 +570,121 @@ test('DEF-STATUS-7-DROPDOWN-KEY: the Language list opens by keyboard, Escape clo
   await expect(page.locator(PANEL)).toBeVisible();
 });
 
-test('DEF-STATUS-8-CARDSCROLL: at a short viewport the panel holds the cards without scrolling, the Language control has room below it inside the panel for its list, and opening the list moves neither the control nor the scroll position', async ({
+test('DEF-STATUS-8-CARDSCROLL DEF-STATUS-8-CARDSCROLL-1: the panel body and the Language control draw no false overflow at 1280x900 or 1280x600, where the taller cards scroll by design, and opening the Language list moves neither the scroll position nor the control', async ({
   page,
-  baseURL
+  baseURL,
+  dictation
 }) => {
-  await page.setViewportSize({ width: 1280, height: 600 });
+  // Bark with two languages: the card shows the Language control (ACC-STATUS-134).
+  await listSecondLanguage(page, dictation);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await load(page, baseURL);
   await page.locator(GEAR).click();
   const panel = page.locator(PANEL);
   const body = page.locator(`${PANEL} .jp-AudioSettings-body`);
   const select = page.locator(LANGUAGE);
   await expect(select).toBeVisible();
+  await expect(page.locator(`${PANEL} .jp-Dictation-voiceBody`)).toBeVisible();
   await settle(page);
-  // The page head stays and the body scrolls the cards. A scroll container the cards fill:
-  // scrollHeight above clientHeight is a scrollbar with nothing to scroll, which a
-  // classic-scrollbar browser draws in full (the card overflowed by 2px before the fix,
-  // DEF-STATUS-8)
+
+  /**
+   * The body's scroll box against the box its layout accounts for: the body's padding, the
+   * direct children's heights and the space between them. A scroll container is never
+   * shorter than its client height, so the accounted box is the larger of the two. Any
+   * pixel beyond it is overflow no element gives the content - the DEF-STATUS-8 false
+   * scrollbar.
+   */
   const scroll = () =>
-    body.evaluate(node => ({
-      overflowY: getComputedStyle(node).overflowY,
-      clientHeight: node.clientHeight,
+    body.evaluate(node => {
+      const style = getComputedStyle(node);
+      const children = Array.from(node.children) as HTMLElement[];
+      const heights = children.reduce(
+        (sum, child) => sum + child.offsetHeight,
+        0
+      );
+      // Today the space is the footer's 16px top margin; read from the boxes so a CSS gap,
+      // were the body grid or flex, is accounted the same way.
+      const rowGap = children.slice(1).reduce((gap, child, index) => {
+        const previous = children[index].getBoundingClientRect();
+        return gap + child.getBoundingClientRect().top - previous.bottom;
+      }, 0);
+      return {
+        overflowY: style.overflowY,
+        clientHeight: node.clientHeight,
+        scrollHeight: node.scrollHeight,
+        scrollTop: node.scrollTop,
+        contentHeight: Math.max(
+          node.clientHeight,
+          parseFloat(style.paddingTop) +
+            heights +
+            rowGap +
+            parseFloat(style.paddingBottom)
+        )
+      };
+    });
+
+  /** The Language select's own box: DEF-STATUS-8 began as a line box overflowing it. */
+  const selectBox = () =>
+    select.evaluate(node => ({
       scrollHeight: node.scrollHeight,
-      scrollTop: node.scrollTop
+      clientHeight: node.clientHeight
     }));
-  expect((await scroll()).overflowY).toBe('auto');
-  let box = await scroll();
-  expect(box.scrollHeight).toBe(box.clientHeight);
 
-  // The control lies inside the panel's body with room below it for the whole list, one
-  // control height a row (an estimate of the browser's row): the browser opens the list
-  // there, below the control, not over the Model row above it.
-  const control = (await select.boundingBox())!;
-  const edge = (await body.boundingBox())!;
-  expect(control.x).toBeGreaterThanOrEqual(edge.x);
-  expect(control.y).toBeGreaterThanOrEqual(edge.y);
-  expect(control.x + control.width).toBeLessThanOrEqual(
-    edge.x + edge.width + 1
-  );
-  expect(
-    edge.y + edge.height - (control.y + control.height)
-  ).toBeGreaterThanOrEqual(
-    (await page.locator(OPTION).count()) * control.height
-  );
+  // The guard (DEF-STATUS-8) is viewport-independent: the card height and the saved-profile
+  // count may change, so no fixed content height is asserted. The Language control's line
+  // box must stay inside the control, and the body's scroll extent must hold only the
+  // layout content. At the tall viewport as at the short one the grown card scrolls; when
+  // its content fits, scrollHeight is the client height alone.
+  for (const height of [900, 600]) {
+    await page.setViewportSize({ width: 1280, height });
+    await settle(page);
+    const box = await scroll();
+    expect(box.overflowY).toBe('auto');
+    const host = await selectBox();
+    expect(host.scrollHeight).toBe(host.clientHeight);
+    expect(Math.abs(box.scrollHeight - box.contentHeight)).toBeLessThanOrEqual(
+      1
+    );
+    if (box.contentHeight > box.clientHeight) {
+      expect(box.scrollHeight).toBeGreaterThan(box.clientHeight);
+    }
 
-  // Opening the list, which the browser draws outside the page, moves neither the control
-  // nor the panel's scroll position.
-  await select.click();
-  await expect.poll(() => listOpen(page)).toBe(true);
-  await settle(page);
-  box = await scroll();
-  expect(box.scrollHeight).toBe(box.clientHeight);
-  expect(box.scrollTop).toBe(0);
-  expect(await select.boundingBox()).toEqual(control);
-  await page.keyboard.press('Escape');
-  await expect.poll(() => listOpen(page)).toBe(false);
-  await expect(panel).toBeVisible();
+    // The control lies inside the body's width. Bring it into view, centred, so the body
+    // has room below it for the whole list, one control height a row (an estimate of the
+    // browser's row): the browser opens the list below the control, not over the Model row
+    // above it.
+    await select.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await settle(page);
+    const control = (await select.boundingBox())!;
+    const edge = (await body.boundingBox())!;
+    expect(control.x).toBeGreaterThanOrEqual(edge.x);
+    expect(control.y).toBeGreaterThanOrEqual(edge.y);
+    expect(control.x + control.width).toBeLessThanOrEqual(
+      edge.x + edge.width + 1
+    );
+    expect(control.y + control.height).toBeLessThanOrEqual(
+      edge.y + edge.height
+    );
+    expect(
+      edge.y + edge.height - (control.y + control.height)
+    ).toBeGreaterThanOrEqual(
+      (await page.locator(OPTION).count()) * control.height
+    );
+
+    // Opening the list, which the browser draws outside the page, changes neither the
+    // body's scroll extent nor its scroll position, and does not move the control.
+    const before = await scroll();
+    await select.click();
+    await expect.poll(() => listOpen(page)).toBe(true);
+    await settle(page);
+    const opened = await scroll();
+    expect(opened.scrollHeight).toBe(before.scrollHeight);
+    expect(opened.scrollTop).toBe(before.scrollTop);
+    expect(await select.boundingBox()).toEqual(control);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => listOpen(page)).toBe(false);
+    await expect(panel).toBeVisible();
+  }
 });
 
 test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the card lists the languages of the chosen model, Auto only for the one that detects it; choosing a model without the saved language saves one it has, which the next start sends', async ({
@@ -617,13 +700,17 @@ test('ACC-MODEL-89-LANGFIT ACC-MODEL-90-AUTOLANG ACC-MODEL-91-LANGSWITCH: the ca
   const choose = (id: string) =>
     page.locator(`${CARD} input[value="${id}"]`).check();
   await expect(options).toHaveText(['English']);
+  // A model with one language hides the control, one with more shows it (ACC-STATUS-134).
+  await expect(select).toBeHidden();
 
   await choose('hint');
+  await expect(select).toBeVisible();
   await expect(options).toHaveText(['English', 'Polish']);
   await select.selectOption('pl');
   await expect.poll(() => languageSetting(page)).toBe('pl');
 
   await choose('bark-3.0-clean');
+  await expect(select).toBeHidden();
   await expect(options).toHaveText(['English']);
   await expect.poll(() => languageSetting(page)).toBe('en');
   await expect(select).toHaveValue('en');
@@ -654,6 +741,27 @@ const SECOND = 'Second Test Model';
 const STATE = '.jp-Dictation-modelState';
 const ACTION = '.jp-Dictation-modelAction';
 
+test('ACC-STATUS-133-DOWNLOADED-LABEL ACC-STATUS-134-LANG-SELECT: with the shipped English-only models the card shows no Language control and each model reads Downloaded or Not downloaded, never On disk; the next start sends English', async ({
+  page,
+  baseURL,
+  dictation
+}) => {
+  dictation.uninitialised.add('nemotron-streaming-en-0.6b');
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  await expect(card.locator(STATE)).toHaveText([
+    'Downloaded',
+    'Not downloaded'
+  ]);
+  await expect(card).not.toContainText('on disk', { ignoreCase: true });
+  await expect(card.getByText('Language', { exact: true })).toBeHidden();
+  await expect(page.locator(LANGUAGE)).toBeHidden();
+
+  await page.locator(STATUS_BUTTON).click();
+  await expect.poll(() => dictation.received).toEqual([START]);
+});
+
 test('ACC-STATUS-71-DOWNLOAD: a model not on disk has Download, which opens the initialisation dialog for it; the chosen model stays, and after the passed self-test the card shows the model on disk', async ({
   page,
   baseURL,
@@ -668,9 +776,9 @@ test('ACC-STATUS-71-DOWNLOAD: a model not on disk has Download, which opens the 
   await page.locator(GEAR).click();
   const card = page.locator(CARD);
   await expect(card.locator(STATE)).toHaveText([
-    'On disk',
-    'On disk',
-    'Not on disk'
+    'Downloaded',
+    'Downloaded',
+    'Not downloaded'
   ]);
   await expect(card.locator(ACTION)).toHaveText(['Reset', 'Reset', 'Download']);
   // The state stands under the licence and size, in their column; its 20px button ends at
@@ -744,9 +852,9 @@ test('ACC-STATUS-71-DOWNLOAD: a model not on disk has Download, which opens the 
 
   await page.locator(GEAR).click();
   await expect(card.locator(STATE)).toHaveText([
-    'On disk',
-    'On disk',
-    'On disk'
+    'Downloaded',
+    'Downloaded',
+    'Downloaded'
   ]);
   await expect(card.locator(ACTION)).toHaveText(['Reset', 'Reset', 'Reset']);
   // Bark is still the chosen model, and nothing started dictation.
@@ -784,9 +892,9 @@ test('ACC-STATUS-72-RESET: Reset is disabled for the model dictation runs with; 
   await reset(SECOND).click();
   await expect.poll(() => dictation.resets).toEqual(['second-model']);
   await expect(card.locator(STATE)).toHaveText([
-    'On disk',
-    'On disk',
-    'Not on disk'
+    'Downloaded',
+    'Downloaded',
+    'Not downloaded'
   ]);
   await expect(card.locator(ACTION)).toHaveText(['Reset', 'Reset', 'Download']);
 

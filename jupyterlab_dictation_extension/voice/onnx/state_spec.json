@@ -1,0 +1,277 @@
+{
+ "capacity": 512,
+ "state": [
+  {
+   "input": "state_00_transformer_layers_0_self_attn__cache",
+   "output": "next_00_transformer_layers_0_self_attn__cache",
+   "module": "transformer.layers.0.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_01_transformer_layers_0_self_attn__offset",
+   "output": "next_01_transformer_layers_0_self_attn__offset",
+   "module": "transformer.layers.0.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_02_transformer_layers_0_self_attn__pad",
+   "output": "next_02_transformer_layers_0_self_attn__pad",
+   "module": "transformer.layers.0.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_03_transformer_layers_1_self_attn__cache",
+   "output": "next_03_transformer_layers_1_self_attn__cache",
+   "module": "transformer.layers.1.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_04_transformer_layers_1_self_attn__offset",
+   "output": "next_04_transformer_layers_1_self_attn__offset",
+   "module": "transformer.layers.1.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_05_transformer_layers_1_self_attn__pad",
+   "output": "next_05_transformer_layers_1_self_attn__pad",
+   "module": "transformer.layers.1.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_06_transformer_layers_2_self_attn__cache",
+   "output": "next_06_transformer_layers_2_self_attn__cache",
+   "module": "transformer.layers.2.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_07_transformer_layers_2_self_attn__offset",
+   "output": "next_07_transformer_layers_2_self_attn__offset",
+   "module": "transformer.layers.2.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_08_transformer_layers_2_self_attn__pad",
+   "output": "next_08_transformer_layers_2_self_attn__pad",
+   "module": "transformer.layers.2.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_09_transformer_layers_3_self_attn__cache",
+   "output": "next_09_transformer_layers_3_self_attn__cache",
+   "module": "transformer.layers.3.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_10_transformer_layers_3_self_attn__offset",
+   "output": "next_10_transformer_layers_3_self_attn__offset",
+   "module": "transformer.layers.3.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_11_transformer_layers_3_self_attn__pad",
+   "output": "next_11_transformer_layers_3_self_attn__pad",
+   "module": "transformer.layers.3.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_12_transformer_layers_4_self_attn__cache",
+   "output": "next_12_transformer_layers_4_self_attn__cache",
+   "module": "transformer.layers.4.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_13_transformer_layers_4_self_attn__offset",
+   "output": "next_13_transformer_layers_4_self_attn__offset",
+   "module": "transformer.layers.4.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_14_transformer_layers_4_self_attn__pad",
+   "output": "next_14_transformer_layers_4_self_attn__pad",
+   "module": "transformer.layers.4.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_15_transformer_layers_5_self_attn__cache",
+   "output": "next_15_transformer_layers_5_self_attn__cache",
+   "module": "transformer.layers.5.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_16_transformer_layers_5_self_attn__offset",
+   "output": "next_16_transformer_layers_5_self_attn__offset",
+   "module": "transformer.layers.5.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_17_transformer_layers_5_self_attn__pad",
+   "output": "next_17_transformer_layers_5_self_attn__pad",
+   "module": "transformer.layers.5.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_18_transformer_layers_6_self_attn__cache",
+   "output": "next_18_transformer_layers_6_self_attn__cache",
+   "module": "transformer.layers.6.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_19_transformer_layers_6_self_attn__offset",
+   "output": "next_19_transformer_layers_6_self_attn__offset",
+   "module": "transformer.layers.6.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_20_transformer_layers_6_self_attn__pad",
+   "output": "next_20_transformer_layers_6_self_attn__pad",
+   "module": "transformer.layers.6.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_21_transformer_layers_7_self_attn__cache",
+   "output": "next_21_transformer_layers_7_self_attn__cache",
+   "module": "transformer.layers.7.self_attn",
+   "key": "cache",
+   "shape": [
+    2,
+    1,
+    512,
+    8,
+    64
+   ],
+   "dtype": "float32"
+  },
+  {
+   "input": "state_22_transformer_layers_7_self_attn__offset",
+   "output": "next_22_transformer_layers_7_self_attn__offset",
+   "module": "transformer.layers.7.self_attn",
+   "key": "offset",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  },
+  {
+   "input": "state_23_transformer_layers_7_self_attn__pad",
+   "output": "next_23_transformer_layers_7_self_attn__pad",
+   "module": "transformer.layers.7.self_attn",
+   "key": "pad",
+   "shape": [
+    1
+   ],
+   "dtype": "int64"
+  }
+ ]
+}

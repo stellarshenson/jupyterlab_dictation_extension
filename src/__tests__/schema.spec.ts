@@ -61,15 +61,31 @@ describe('schema/plugin.json', () => {
     );
   });
 
-  it('ACC-MODEL-56-ATTRIBUTION ACC-MODEL-52-CHOICE: the model setting describes every entry with its name, author, licence, size and source link', () => {
+  it("ACC-MODEL-56-ATTRIBUTION ACC-MODEL-52-CHOICE: the model setting's description names no model's id, name, author, licence, link or size; the initialisation dialog shows them", () => {
     for (const entry of MODELS) {
-      for (const field of ['name', 'author', 'licence', 'source_url']) {
+      for (const field of [
+        'id',
+        'name',
+        'author',
+        'licence',
+        'licence_url',
+        'source_url'
+      ]) {
         expect(entry[field]).toBeTruthy();
-        expect(schema.properties.model.description).toContain(entry[field]);
+        expect(schema.properties.model.description).not.toContain(entry[field]);
       }
-      expect(schema.properties.model.description).toContain(
+      expect(schema.properties.model.description).not.toContain(
         `${(entry.size / 1e6).toFixed(1)} MB`
       );
+    }
+  });
+
+  it('ACC-ENTRY-138-BRIEF: every setting description is one sentence of at most 12 words with no link', () => {
+    for (const property of Object.values(schema.properties)) {
+      const description: string = property.description;
+      expect(description).toMatch(/^[^.]+\.$/);
+      expect(description.split(/\s+/).length).toBeLessThanOrEqual(12);
+      expect(description).not.toContain('http');
     }
   });
 
@@ -84,9 +100,10 @@ describe('schema/plugin.json', () => {
     );
   });
 
-  it('ACC-STATUS-68-CARD: the AudioSettings toolbar carries the Transcription card, with no command', () => {
+  it('ACC-STATUS-68-CARD ACC-VOICE-103-CARD: the AudioSettings toolbar carries the Transcription and Voice cards, with no command', () => {
     expect(schema['jupyter.lab.toolbars'].AudioSettings).toEqual([
-      { name: 'dictation-transcription', rank: 50 }
+      { name: 'dictation-transcription', rank: 50 },
+      { name: 'dictation-voice', rank: 60 }
     ]);
   });
 
@@ -100,6 +117,15 @@ describe('schema/plugin.json', () => {
       }
     ]);
     expect(schema.properties.statusButton).toMatchObject({
+      type: 'boolean',
+      default: true
+    });
+  });
+
+  it('ACC-AUDIO-144-STOP-PLAYBACK: the stop playback setting is a boolean, on by default', () => {
+    expect(
+      (schema.properties as Record<string, any>).stopPlayback
+    ).toMatchObject({
       type: 'boolean',
       default: true
     });

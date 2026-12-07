@@ -306,6 +306,29 @@ describe('Transcription card', () => {
     expect(Notification.error).not.toHaveBeenCalled();
   });
 
+  it('ACC-STATUS-134-LANG-SELECT: the Language row shows only while the chosen model offers more than one language, and a change of the model shows or hides it at once', async () => {
+    const { registry, settings } = await load(['bark-3.0-clean', 'hint']);
+    const card = await open(settings, async () => [
+      { ...MODELS[0], languages: ['en'] },
+      { ...MODELS[0], id: 'hint', languages: ['en', 'pl'] }
+    ]);
+    const row = language(card).closest('.jp-AudioSettings-row') as HTMLElement;
+    expect(row.firstElementChild!.textContent).toBe('Language');
+    expect(row.hidden).toBe(true);
+
+    radio(card, 'hint').click();
+    await flush();
+    expect(row.hidden).toBe(false);
+    expect(languages(card)).toEqual([
+      ['en', 'English'],
+      ['pl', 'Polish']
+    ]);
+
+    await registry.set(PLUGIN, 'model', 'bark-3.0-clean');
+    expect(row.hidden).toBe(true);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
   it('ACC-STATUS-68-CARD: a save the settings refuse shows the error, and the card returns to the saved model', async () => {
     // The server lists a model the settings schema does not: the save fails its validation.
     const { settings } = await load(['bark-3.0-clean']);
@@ -352,13 +375,13 @@ describe('Transcription card', () => {
 });
 
 describe('Transcription card: models on disk', () => {
-  it('ACC-STATUS-71-DOWNLOAD ACC-STATUS-72-RESET: every model shows whether its files are on disk, with Reset for one that is and Download for one that is not', async () => {
+  it('ACC-STATUS-71-DOWNLOAD ACC-STATUS-72-RESET ACC-STATUS-133-DOWNLOADED-LABEL: every model reads Downloaded or Not downloaded, with Reset for one that is downloaded and Download for one that is not', async () => {
     const { settings } = await load();
     const card = await open(settings);
 
     expect(disk(card)).toEqual([
-      ['On disk', 'Reset'],
-      ['Not on disk', 'Download']
+      ['Downloaded', 'Reset'],
+      ['Not downloaded', 'Download']
     ]);
     // Each button names its model, and only Reset is the destructive one.
     expect(
@@ -387,8 +410,8 @@ describe('Transcription card: models on disk', () => {
     await flush();
 
     expect(disk(card)).toEqual([
-      ['On disk', 'Reset'],
-      ['On disk', 'Reset']
+      ['Downloaded', 'Reset'],
+      ['Downloaded', 'Reset']
     ]);
     expect(chosen(card)).toEqual(['bark-3.0-clean']);
     expect((await registry.get(PLUGIN, 'model')).user).toBeUndefined();
@@ -405,7 +428,7 @@ describe('Transcription card: models on disk', () => {
     await flush();
 
     expect(models).toHaveBeenCalledTimes(2);
-    expect(disk(card)[1]).toEqual(['Not on disk', 'Download']);
+    expect(disk(card)[1]).toEqual(['Not downloaded', 'Download']);
   });
 
   it('ACC-STATUS-71-DOWNLOAD: a card disposed while the dialog shows asks the server nothing after it', async () => {
@@ -438,8 +461,8 @@ describe('Transcription card: models on disk', () => {
     await flush();
 
     expect(disk(card)).toEqual([
-      ['Not on disk', 'Download'],
-      ['Not on disk', 'Download']
+      ['Not downloaded', 'Download'],
+      ['Not downloaded', 'Download']
     ]);
     expect(chosen(card)).toEqual(['bark-3.0-clean']);
   });
@@ -451,7 +474,7 @@ describe('Transcription card: models on disk', () => {
 
     action(card, 'bark-3.0-clean').click();
     await flush();
-    expect(disk(card)[0]).toEqual(['Not on disk', 'Download']);
+    expect(disk(card)[0]).toEqual(['Not downloaded', 'Download']);
     action(card, 'bark-3.0-clean').dispatchEvent(
       new MouseEvent('click', { bubbles: true, detail: 2 })
     );
@@ -475,7 +498,7 @@ describe('Transcription card: models on disk', () => {
     expect(Notification.error).toHaveBeenCalledWith(
       'The reset of Underdog Bark 3.0 Clean (ONNX) failed: HTTP 500'
     );
-    expect(disk(card)[0]).toEqual(['On disk', 'Reset']);
+    expect(disk(card)[0]).toEqual(['Downloaded', 'Reset']);
   });
 
   it('ACC-STATUS-72-RESET: Reset is disabled for the model dictation runs with, from its start to its stop', async () => {
@@ -484,27 +507,27 @@ describe('Transcription card: models on disk', () => {
     list[1].downloaded = true;
     const card = await open(settings, models, actions);
     expect(disk(card)).toEqual([
-      ['On disk', 'Reset'],
-      ['On disk', 'Reset']
+      ['Downloaded', 'Reset'],
+      ['Downloaded', 'Reset']
     ]);
 
     run('second-model');
     expect(disk(card)).toEqual([
-      ['On disk', 'Reset'],
-      ['On disk', 'Reset (disabled)']
+      ['Downloaded', 'Reset'],
+      ['Downloaded', 'Reset (disabled)']
     ]);
     action(card, 'second-model').click();
     expect(actions.reset).not.toHaveBeenCalled();
 
     run();
-    expect(disk(card)[1]).toEqual(['On disk', 'Reset']);
+    expect(disk(card)[1]).toEqual(['Downloaded', 'Reset']);
 
     // The panel disposes the card when it closes; it follows dictation no longer.
     run('bark-3.0-clean');
-    expect(disk(card)[0]).toEqual(['On disk', 'Reset (disabled)']);
+    expect(disk(card)[0]).toEqual(['Downloaded', 'Reset (disabled)']);
     card.dispose();
     run();
-    expect(disk(card)[0]).toEqual(['On disk', 'Reset (disabled)']);
+    expect(disk(card)[0]).toEqual(['Downloaded', 'Reset (disabled)']);
   });
 
   it('ACC-STATUS-72-RESET: a card opened while dictation runs has Reset disabled for its model', async () => {
@@ -513,6 +536,6 @@ describe('Transcription card: models on disk', () => {
     run('bark-3.0-clean');
     const card = await open(settings, models, actions);
 
-    expect(disk(card)[0]).toEqual(['On disk', 'Reset (disabled)']);
+    expect(disk(card)[0]).toEqual(['Downloaded', 'Reset (disabled)']);
   });
 });

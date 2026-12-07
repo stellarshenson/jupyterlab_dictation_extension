@@ -57,10 +57,12 @@ export const DICTATION_EVENT =
   'https://github.com/stellarshenson/jupyterlab_dictation_extension/events/dictation';
 
 // Commands of jupyterlab_audio_extension (its src/index.ts): the toggle is toggled while
-// capture is on, enable resolves once capture streams or rejects with the error message.
+// capture is on, enable resolves once capture streams or rejects with the error message;
+// the player with {action: 'stop'} ends every playing and paused file.
 const AUDIO_TOGGLE = 'audio:toggle';
 const AUDIO_ENABLE = 'audio:enable';
 const AUDIO_DISABLE = 'audio:disable';
+const AUDIO_PLAYER = 'audio:player';
 
 // Server status states that show the progress notification.
 const PROGRESS: Record<string, string> = {
@@ -144,6 +146,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let model = '';
     let language = '';
     let punctuation = true;
+    // Stop playback on start (ACC-AUDIO-144-STOP-PLAYBACK).
+    let stopPlayback = true;
     // The model list of the check at activation, empty without one.
     let listed: IModel[] = [];
     // The languages of the model `id`; undefined when the list lacks it.
@@ -575,6 +579,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
         release(); // stopped while capture turned on
         return;
       }
+      if (stopPlayback) {
+        // Without the audio extension's player the command rejects, and dictation starts as before.
+        app.commands
+          .execute(AUDIO_PLAYER, { action: 'stop' })
+          .catch(() => undefined);
+      }
       const socket = connect();
       current.socket = socket;
       socket.onopen = () =>
@@ -748,6 +758,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         // it through the command registry when dictation starts or stops.
         if (toolbarRegistry) {
           const { TranscriptionCard } = await import('./card');
+          const { VoiceCard, voiceApi } = await import('./voice');
           toolbarRegistry.addFactory(
             'AudioSettings',
             'dictation-transcription',
@@ -763,6 +774,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
                 },
                 trans
               )
+          );
+          toolbarRegistry.addFactory(
+            'AudioSettings',
+            'dictation-voice',
+            () => new VoiceCard(voiceApi(server), trans)
           );
         }
         if (response.ok) {
@@ -780,6 +796,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
           model = loaded.composite.model as string;
           language = loaded.composite.language as string;
           punctuation = loaded.composite.punctuation as boolean;
+          stopPlayback = loaded.composite.stopPlayback as boolean;
           update();
           fit(loaded);
         };

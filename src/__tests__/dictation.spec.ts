@@ -117,7 +117,12 @@ async function activate(
 ) {
   const commands = new CommandRegistry();
   // The commands of jupyterlab_audio_extension, as its src/index.ts defines them.
-  const audio = { on: false, error: '', calls: [] as string[] };
+  const audio = {
+    on: false,
+    error: '',
+    calls: [] as string[],
+    player: [] as unknown[]
+  };
   commands.addCommand('audio:toggle', {
     isToggled: () => audio.on,
     execute: () => undefined
@@ -137,6 +142,11 @@ async function activate(
       audio.on = false;
     }
   });
+  commands.addCommand('audio:player', {
+    execute: args => {
+      audio.player.push(args);
+    }
+  });
   // The shortcuts plugin registers the schema binding; here it is registered by hand.
   commands.addKeyBinding({
     command: TOGGLE_COMMAND,
@@ -149,6 +159,7 @@ async function activate(
     model: 'bark-3.0-clean',
     language: 'en',
     punctuation: true,
+    stopPlayback: true,
     ...saved
   };
   const settings = {
@@ -480,6 +491,25 @@ describe('dictation state', () => {
     socket.receive({ type: 'status', state: 'stopped' });
     expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
     expect(audio.on).toBe(false);
+  });
+
+  it('ACC-AUDIO-144-STOP-PLAYBACK: a start with the setting on stops the player once; with it off the player is not stopped', async () => {
+    const { commands, audio, settings } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(audio.player).toEqual([{ action: 'stop' }]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
+
+    await settings.set('stopPlayback', false);
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    FakeSocket.last!.open();
+    expect(FakeSocket.last!.sent).toEqual([START]);
+    expect(audio.player).toEqual([{ action: 'stop' }]);
+    await commands.execute(TOGGLE_COMMAND);
+    FakeSocket.last!.receive({ type: 'status', state: 'stopped' });
   });
 
   it('ACC-AUDIO-25-RESTORE: capture that was on before the start is neither enabled nor disabled', async () => {
@@ -833,7 +863,7 @@ describe('dictation state', () => {
   });
 
   it.each([200, 500, 403])(
-    'ACC-STATUS-87-NOSERVER-CARD ACC-STATUS-88-NOSERVER-BUTTON: when the server part answers the model list with HTTP %d, activation adds the Transcription card and the status section button',
+    'ACC-STATUS-87-NOSERVER-CARD ACC-STATUS-88-NOSERVER-BUTTON: when the server part answers the model list with HTTP %d, activation adds the Transcription and Voice cards and the status section button',
     async status => {
       if (status !== 200) {
         (ServerConnection.makeRequest as jest.Mock).mockResolvedValue({
@@ -843,10 +873,15 @@ describe('dictation state', () => {
       }
       const toolbar = { addFactory: jest.fn() };
       const { commands } = await activate(toolbar);
-      expect(toolbar.addFactory).toHaveBeenCalledTimes(1);
+      expect(toolbar.addFactory).toHaveBeenCalledTimes(2);
       expect(toolbar.addFactory).toHaveBeenCalledWith(
         'AudioSettings',
         schema['jupyter.lab.toolbars'].AudioSettings[0].name,
+        expect.any(Function)
+      );
+      expect(toolbar.addFactory).toHaveBeenCalledWith(
+        'AudioSettings',
+        schema['jupyter.lab.toolbars'].AudioSettings[1].name,
         expect.any(Function)
       );
       expect(commands.isVisible(TOGGLE_COMMAND)).toBe(true);

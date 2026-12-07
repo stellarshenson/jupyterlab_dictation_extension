@@ -160,6 +160,12 @@
   height: 20px;
 }
 
+/* The Language row of a model with one language (ACC-STATUS-134): the audio row's display
+   flex would show it */
+.jp-Dictation-card [hidden] {
+  display: none;
+}
+
 /* The grey draft (ACC-TEXT-70-DRAFT): words not final yet, after the caret of an editor */
 .jp-Dictation-draft,
 .jp-Dictation-draftLabel {
@@ -303,4 +309,692 @@
     opacity: 0;
     transform: translateY(12px);
   }
+}
+
+/* The Voice generation card (ACC-VOICE-103): a board card of its own, full width across the
+   audio extension's card grid; the board's 12px gap separates it from the other cards. */
+.jp-Dictation-voiceCard {
+  position: relative;
+  grid-column: 1 / -1;
+}
+
+.jp-Dictation-voiceCard [hidden] {
+  display: none;
+}
+
+/* Two columns on a wide board, one on a narrow one; the model rows, the source panels and
+   the text to speak span both. */
+.jp-Dictation-voiceBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2px 18px;
+  padding: 4px 0 8px;
+}
+
+.jp-Dictation-voiceWide {
+  grid-column: 1 / -1;
+}
+
+@media (width <= 780px) {
+  .jp-Dictation-voiceBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Three model rows, one line each: name, licence and reported size, progress while the group
+   downloads, state and Download (ACC-VOICE-103, ACC-VOICE-110, ACC-VOICE-122). At the
+   board's 320 px minimum a row wraps instead of clipping Download; the padding keeps wrapped
+   lines clear of the separators. */
+.jp-Dictation-voiceModel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+/* State and Download wrap as one unit and stay right-aligned */
+.jp-Dictation-voiceModelEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.jp-Dictation-voiceModel + .jp-Dictation-voiceModel {
+  border-top: 1px solid var(--jp-border-color3);
+}
+
+.jp-Dictation-voiceModelName {
+  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+}
+
+.jp-Dictation-voiceModelFacts {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-voiceModelState {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-variant-numeric: tabular-nums;
+}
+
+.jp-Dictation-voiceTrack {
+  display: block;
+  width: 60px;
+  height: 5px;
+  overflow: hidden;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+}
+
+.jp-Dictation-voiceFill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--jp-brand-color1);
+}
+
+.jp-Dictation-voiceEnhance {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+}
+
+.jp-Dictation-voiceEnhance input {
+  margin: 0;
+  accent-color: var(--jp-brand-color1);
+}
+
+.jp-Dictation-voiceNote {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-voiceField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 10px;
+  min-width: 0;
+}
+
+.jp-Dictation-voiceClipName {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--jp-ui-font-color2);
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.jp-Dictation-voiceFile {
+  display: none;
+}
+
+/* The card's text fields. */
+.jp-Dictation-voiceTextarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  resize: vertical;
+}
+
+.jp-Dictation-voiceTextarea:focus {
+  border-color: var(--jp-brand-color1);
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: -1px;
+}
+
+/* Speed: a number field with its steppers off (ACC-VOICE-108). */
+.jp-Dictation-voiceSpeedInput {
+  width: 64px;
+  padding: 2px 6px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size1);
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.jp-Dictation-voiceSpeedInput::-webkit-inner-spin-button,
+.jp-Dictation-voiceSpeedInput::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+/* The invalid edit: the control that blocks Save carries the error outline. */
+.jp-Dictation-voiceSpeedInput[aria-invalid='true'],
+.jp-Dictation-voiceTextarea[aria-invalid='true'],
+.jp-Dictation-profileSourceField[data-invalid='true'] {
+  border-color: var(--jp-error-color1);
+  outline: 1px solid var(--jp-error-color1);
+  outline-offset: -1px;
+}
+
+.jp-Dictation-voiceMuted {
+  color: var(--jp-ui-font-color2);
+}
+
+/* Play directly under the textarea, right-aligned (ACC-VOICE-112). */
+.jp-Dictation-voicePlayRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.jp-Dictation-voicePlay,
+.jp-Dictation-profileSave {
+  height: 24px;
+  padding: 0 14px;
+  border: 1px solid var(--jp-brand-color1);
+  border-radius: 2px;
+  background: var(--jp-brand-color1);
+  color: var(--jp-layout-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size1);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Play names its profile (ACC-VOICE-139); a long name ends in an ellipsis inside the card. */
+.jp-Dictation-voicePlayRow .jp-Dictation-voicePlay {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-Dictation-voicePlay[aria-disabled='true'],
+.jp-Dictation-voicePlay:disabled,
+.jp-Dictation-profileSave:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.jp-Dictation-voicePlay:focus-visible,
+.jp-Dictation-profileSave:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 2px;
+}
+
+.jp-Dictation-voicePlay:hover:not(:disabled, [aria-disabled='true']),
+.jp-Dictation-profileSave:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--jp-layout-color0);
+}
+
+/* The saved profiles: a list of rows above the one editor bound to the selected row
+   (ACC-VOICE-124, ACC-VOICE-126). Odd rows carry a subtle stripe; the selected row carries
+   the brand tint over its stripe. */
+.jp-Dictation-voiceProfiles {
+  min-width: 0;
+}
+
+.jp-Dictation-profileBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+}
+
+.jp-Dictation-profileBandLabel {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.jp-Dictation-profileCount {
+  padding: 0 5px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-profileAction {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size0);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jp-Dictation-profileAction:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.jp-Dictation-profileNew {
+  margin-left: auto;
+}
+
+.jp-Dictation-profileAdd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 4px;
+}
+
+.jp-Dictation-profileInput {
+  box-sizing: border-box;
+  width: 220px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-Dictation-profileRow {
+  --jp-profile-row-surface: var(--jp-layout-color1);
+
+  background: var(--jp-profile-row-surface);
+}
+
+.jp-Dictation-profileRow:nth-child(odd) {
+  --jp-profile-row-surface: color-mix(
+    in srgb,
+    var(--jp-ui-font-color0) 4%,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-Dictation-profileRow.jp-mod-selected {
+  background: color-mix(
+    in srgb,
+    var(--jp-brand-color1) 14%,
+    var(--jp-profile-row-surface)
+  );
+}
+
+.jp-Dictation-profileHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 10px;
+}
+
+.jp-Dictation-profileSelect {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 0 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jp-Dictation-profileName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-Dictation-profileSummary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-Dictation-profileActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  margin-left: auto;
+}
+
+.jp-Dictation-profileDefault {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+}
+
+.jp-Dictation-profileDefault input {
+  margin: 0;
+  accent-color: var(--jp-brand-color1);
+  cursor: pointer;
+}
+
+.jp-Dictation-profileDelete,
+.jp-Dictation-profileDiscard {
+  min-width: 70px;
+  border-color: var(--jp-error-color1);
+}
+
+/* The prompt before a row switch drops unsaved edits (ACC-VOICE-131), inline above the editor */
+.jp-Dictation-profilePrompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--jp-error-color1);
+  background: color-mix(
+    in srgb,
+    var(--jp-error-color1) 8%,
+    var(--jp-layout-color1)
+  );
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-Dictation-profilePromptText {
+  margin-right: auto;
+}
+
+.jp-Dictation-profileDelete.jp-mod-confirm {
+  background: var(--jp-error-color1);
+  color: var(--jp-layout-color0);
+  font-weight: 600;
+}
+
+.jp-Dictation-profileEditor {
+  margin-top: 8px;
+  padding: 2px 10px 10px;
+  border-top: 1px solid var(--jp-border-color3);
+}
+
+.jp-Dictation-profileEditorHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0 0;
+}
+
+.jp-Dictation-profileCaption {
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-Dictation-profileCaption b {
+  font-weight: 650;
+}
+
+.jp-Dictation-profileDirty {
+  margin-left: auto;
+  color: var(--jp-error-color1);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-profileGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 6px 0;
+}
+
+.jp-Dictation-profileGroup + .jp-Dictation-profileGroup {
+  border-top: 1px dashed var(--jp-border-color2);
+}
+
+.jp-Dictation-profileGroupLabel {
+  flex-basis: 100%;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.jp-Dictation-profileSourceOptions {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.jp-Dictation-profileOption,
+.jp-Dictation-profileField {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-profileOption {
+  cursor: pointer;
+}
+
+.jp-Dictation-profileOption input,
+.jp-Dictation-profileField input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--jp-brand-color1);
+  cursor: pointer;
+}
+
+.jp-Dictation-profileSourceField {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.jp-Dictation-profileSourceField .jp-Dictation-voiceNote {
+  flex-basis: 100%;
+  padding: 0;
+}
+
+.jp-Dictation-profileDescription {
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.jp-Dictation-profileClipLine {
+  min-width: 0;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-profileClipLine b {
+  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+}
+
+/* The clip's reference candidates as numbered squares (ACC-VOICE-137) */
+.jp-Dictation-voiceCandidates {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.jp-Dictation-voiceCandidate {
+  width: 24px;
+  padding: 0;
+}
+
+.jp-Dictation-voiceCandidate[aria-pressed='true'] {
+  border-color: var(--jp-brand-color1);
+  background: color-mix(
+    in srgb,
+    var(--jp-brand-color1) 14%,
+    var(--jp-layout-color1)
+  );
+  font-weight: 600;
+}
+
+.jp-Dictation-profileEditorActions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* The licence gate (ACC-VOICE-109), a dialog inside the card. */
+.jp-Dictation-voiceDialog {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  inset: 0;
+  padding: 16px;
+}
+
+.jp-Dictation-voiceScrim {
+  position: absolute;
+  inset: 0;
+  background: light-dark(rgb(0 0 0 / 45%), rgb(0 0 0 / 55%));
+}
+
+.jp-Dictation-voiceDialogCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(430px, 100%);
+  padding: 12px 14px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color1);
+  box-shadow: var(--jp-elevation-z8);
+}
+
+.jp-Dictation-voiceDialogHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+}
+
+.jp-Dictation-voiceChip {
+  padding: 1px 5px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 400;
+}
+
+.jp-Dictation-voiceDialogModel {
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-Dictation-voiceLicence {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--jp-border-color3);
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-Dictation-voiceLicence:last-of-type {
+  border-bottom: 0;
+}
+
+.jp-Dictation-voiceWeights {
+  color: var(--jp-error-color1);
+}
+
+.jp-Dictation-voiceDialogCard .jp-Dictation-voiceNote {
+  padding: 0;
+}
+
+.jp-Dictation-voiceAgree {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+}
+
+.jp-Dictation-voiceAgree input {
+  margin: 0;
+  accent-color: var(--jp-brand-color1);
+}
+
+.jp-Dictation-voiceButtons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.jp-Dictation-voiceCancel {
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size1);
+  cursor: pointer;
+}
+
+.jp-Dictation-voiceCancel:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+/* Keyboard focus rings last, after every base control rule they refine. */
+.jp-Dictation-profileAction:focus-visible,
+.jp-Dictation-profileInput:focus-visible,
+.jp-Dictation-profileDefault input:focus-visible,
+.jp-Dictation-profileOption input:focus-visible,
+.jp-Dictation-profileField input[type='checkbox']:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+.jp-Dictation-profileSelect:focus-visible {
+  outline: 2px solid var(--jp-brand-color1);
+  outline-offset: -2px;
 }
