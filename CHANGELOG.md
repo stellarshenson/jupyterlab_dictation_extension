@@ -2,6 +2,33 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.24] - 2026-12-09
+
+### Added
+
+- Dictation writes a spoken number as digits and joins spoken letters into an acronym; a price stays as words
+- Voice speech reads a digit run as its cardinal words, and a LaTeX equation as natural-language words
+- `voice profile export` writes a profile with its clip to one zip, and `voice profile import` creates it on another machine unchanged
+- A Style hint on the profile, with `--style` on `voice speak`, `voice profile add` and `voice profile set`; the hint guides the agent that speaks and never changes the literal text
+- The shipped skill rephrases the speech in the recommended style, writes mathematics in LaTeX delimiters, and documents profile export and import
+- The voice card after its UX review: Play speaks the editor's voice, one Play starts the downloads it needs, a disabled Play says why, the status chip is subtle at the row's right end, and profile names stay readable at 320 px
+- The model rows state licence, size and what needs them; the licence gate is a JupyterLab dialog; download bars, candidate squares with their time range on hover, and dividers show in both themes
+- Save prepares the voice with a spinner, and an uploaded clip shows a spinner while it is split; the row summary shows the pitch and Delete is a trash icon
+- Preset descriptions describe the voice, the standard speech line is neutral, and the first-run caption reads "Editing new voice"
+
+### Changed
+
+- Speech playback hands the WAV to the audio extension player's default queue; a WAV still in that queue is not pruned
+- Dictation shows one "No active input" notification per session, and no notification carries dictated text
+
+### Fixed
+
+- Clip save finds parts in a loud clip where the silence split found none; a long clip gives parts cut between words, and a 60 s Full clip plays without overflowing the flow KV capacity
+- A currency pair is no longer rewritten as mathematics, and a very large number falls back instead of failing
+- The number hold starts on a convertible number word; the TTS text passes accept a closing dollar, comma-grouped decimals and large integers
+- Voice card failures show on the card, not only in the notification centre
+- The second test server keeps PYTHONPATH, so its CLI tests run
+
 ## [1.1.21] - 2026-12-07
 
 ### Added
