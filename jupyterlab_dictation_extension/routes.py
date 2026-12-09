@@ -45,29 +45,36 @@ while another runs on the socket is ignored.
 
 The voice API speaks through the audio extension's player and reports both model sides.
 GET voice/status answers {"voice": runtime.status(), "transcription": [...]}, the transcription
-entries as the models route reports them. POST voice/configure {"model": "core" | "enhancer" |
+entries as the models route reports them; the voice entry also carries "preparation", each profile saved
+since the server started mapped to {"state": "preparing" | "ready" | "failed", "step", "error"}. POST voice/configure {"model": "core" | "enhancer" |
 "refenhancer", "accept_licence": bool} accepts the group's weights licence only for an explicit
 true, answers 400 and starts no download while that licence is not accepted and the request does
 not state it, 409 while that group's download runs, and 202 with the status once the download
 starts; the groups download at the same time. The refenhancer's licence is accepted apart from the
 VelvetVoice licence of core and enhancer. DELETE
 voice/models/<group> deletes the downloaded files of core, enhancer or refenhancer, keeps that
-group's licence acceptance and answers 204; another group gets 400, and 409 while a download or a
-speech runs. POST
-voice/speak {"text": ...} with optional profile, preset, clip, candidate, full, describe, speed,
-pitch, enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's player;
-without that player it answers 503, and 409 while a group the request needs is not ready or the
-profile it uses is unconfigured. GET and PUT voice/defaults read and save the default voice and the
+group's licence acceptance and answers 204; another group gets 400, and 409 while a download, a
+speech or a voice preparation runs. POST
+voice/speak {"text": ...} with optional profile, preset, clip, candidate, full, describe, style, speed,
+pitch, enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's
+player and answers with its path, seconds and "style": the request's style hint, else the profile's
+stored hint, else "neutral"; the style is metadata and never reaches the speech model. Without that
+player it answers 503, and 409 while a group the request needs is not ready or the profile it uses
+is unconfigured. GET and PUT voice/defaults read and save the default voice and the
 default profile; while any profile exists one is the default, so PUT answers 400 for a null
 default_profile then, and 409 for an unconfigured one. GET and POST voice/profiles list and save named
 profiles, each with "status": "ready" when its voice is complete, else "unconfigured", computed on
-read; DELETE voice/profiles/<name> deletes one, and a deleted default passes to the next profile; POST
+read; each profile carries its optional "style" hint, trimmed, at most 100 words and absent when
+empty, and a save over 100 words answers 400 with the cap in the message; a save of a ready profile
+whose model groups are ready starts its voice preparation and answers at once; DELETE
+voice/profiles/<name> deletes one, and a deleted default passes to the next profile; POST
 voice/clips with the audio file as the body, and an optional name argument whose plain extension the
-kept file takes, returns the numbered silence-bounded candidates and the kept file's absolute path; GET
+kept file takes, returns the numbered candidates cut in gaps between words and the kept file's absolute path; GET
 voice/clips/<clip_id> answers the same clip_id, duration, candidates and path for a stored clip, candidates
 without start and end for a clip uploaded before the server kept them, 400 for an id that is not 32
-lowercase hex digits and 404 for a clip it does not hold. Every voice answer of a model group carries that group's files, state
-and usable flag, and its download's done bytes and error.
+lowercase hex digits and 404 for a clip it does not hold; GET voice/clips/<clip_id>/audio answers that
+clip's received file as application/octet-stream, with the same 400 and 404. Every voice answer of a model group
+carries that group's files, state and usable flag, and its download's done bytes and error.
 """
 
 import asyncio
@@ -298,7 +305,7 @@ class VoiceProfileHandler(APIHandler):
 
 
 class VoiceClipsHandler(APIHandler):
-    """Uploads a clip as the request body and answers its numbered silence-bounded candidates."""
+    """Uploads a clip as the request body and answers its numbered candidates cut in gaps between words."""
 
     def initialize(self, manager):
         self._manager = manager
@@ -316,6 +323,16 @@ class VoiceClipsHandler(APIHandler):
         self.finish(json.dumps(answer))
 
 
+def _clip(manager, clip_id):
+    """A stored clip of the manager; an id that is not 32 lowercase hex digits is a 400, an unknown clip a 404."""
+    if not re.fullmatch(r"[0-9a-f]{32}", clip_id):  # the id names a folder, so only an upload's uuid hex passes
+        raise tornado.web.HTTPError(400, f"{clip_id!r} is not a clip id")
+    try:
+        return manager.clip(clip_id)
+    except KeyError as error:
+        raise tornado.web.HTTPError(404, str(error.args[0])) from None
+
+
 class VoiceClipHandler(APIHandler):
     """One stored clip, named by its id: its duration, its candidates and its path."""
 
@@ -324,13 +341,20 @@ class VoiceClipHandler(APIHandler):
 
     @tornado.web.authenticated
     def get(self, clip_id):
-        if not re.fullmatch(r"[0-9a-f]{32}", clip_id):  # the id names a folder, so only an upload's uuid hex passes
-            raise tornado.web.HTTPError(400, f"{clip_id!r} is not a clip id")
-        try:
-            answer = self._manager.clip(clip_id)
-        except KeyError as error:
-            raise tornado.web.HTTPError(404, str(error.args[0])) from None
-        self.finish(json.dumps(answer))
+        self.finish(json.dumps(_clip(self._manager, clip_id)))
+
+
+class VoiceClipAudioHandler(APIHandler):
+    """The bytes of one stored clip's received file, named by its id; the export command writes them to a zip."""
+
+    def initialize(self, manager):
+        self._manager = manager
+
+    @tornado.web.authenticated
+    def get(self, clip_id):
+        path = _clip(self._manager, clip_id)["path"]
+        with open(path, "rb") as received:
+            self.finish(received.read(), set_content_type="application/octet-stream")
 
 
 class DictationHandler(APIHandler):
@@ -511,4 +535,5 @@ def setup_route_handlers(web_app):
         (url_path_join(base, "voice", "profiles", "([^/]+)"), VoiceProfileHandler, {"manager": voice}),
         (url_path_join(base, "voice", "clips"), VoiceClipsHandler, {"manager": voice}),
         (url_path_join(base, "voice", "clips", "([^/]+)"), VoiceClipHandler, {"manager": voice}),
+        (url_path_join(base, "voice", "clips", "([^/]+)", "audio"), VoiceClipAudioHandler, {"manager": voice}),
     ])

@@ -30,7 +30,10 @@ dependencies = [
     "av>=19,<20",
     "sentencepiece>=0.2,<1",
     "tokenizers>=0.23,<1",
-    "pedalboard>=0.9,<1"
+    "pedalboard>=0.9,<1",
+    "inflect>=7.6,<8",
+    "mathra>=1.12,<2",
+    "text-processing-rs>=0.5,<1"
 ]
 dynamic = ["version", "description", "authors", "urls", "keywords"]
 

@@ -249,7 +249,10 @@ interface IRun {
 function cli(baseURL: string | undefined, ...args: string[]): Promise<IRun> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    PYTHONPATH: ROOT,
+    // The inherited PYTHONPATH carries the vendored wheels; CI installs the declared dependencies.
+    PYTHONPATH: [ROOT, process.env.PYTHONPATH]
+      .filter(Boolean)
+      .join(path.delimiter),
     JUPYTER_SERVER_URL: `${baseURL}/`
   };
   for (const name of [

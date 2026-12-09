@@ -62,7 +62,8 @@ def test_the_27_presets_and_the_published_models_acc_voice_104_presets():
         "azelma", "charles", "cosette", "daan", "eponine", "estelle", "eve", "fantine", "george", "giovanni", "jane",
         "javert", "jean", "juergen", "lola", "marius", "mary", "michael", "paul", "rafael", "vera",
     ]
-    assert PRESETS[0] == {"name": "anna", "gender": "female", "description": "the voice tried first"}
+    assert PRESETS[0] == {"name": "anna", "gender": "female", "description": "female"}
+    assert PRESETS[1] == {"name": "alba", "gender": "female", "description": "female"}
     assert PRESETS[5] == {"name": "stuart_bell", "gender": "male", "description": "gravelly narrator"}
     assert PRESETS[6:] == [{"name": preset["name"]} for preset in PRESETS[6:]]
     assert DEFAULT_PRESET == "anna"
@@ -167,6 +168,7 @@ def test_inline_over_profile_over_default_acc_voice_114_profiles(data):
     manager.save_defaults({"source": "predefined", "preset": "alba", "speed": 1.2, "default_profile": None})
     assert manager.resolve({"text": "hello"}) == {
         "voice": {"type": "preset", "name": "alba"}, "speed": 1.2, "pitch": 1.0, "enhance": True, "normalise": True,
+        "style": "neutral",
     }
     manager.save_profile(
         "war", {"source": "predefined", "preset": "stuart_bell", "speed": 0.9, "enhance": False, "normalise": False}
@@ -174,11 +176,11 @@ def test_inline_over_profile_over_default_acc_voice_114_profiles(data):
 
     assert manager.resolve({"text": "hello", "profile": "war"}) == {
         "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "pitch": 1.0, "enhance": False,
-        "normalise": False,
+        "normalise": False, "style": "neutral",
     }
     assert manager.resolve({"text": "hello", "profile": "war", "preset": "caro_davy", "speed": 1.5, "normalise": True}) == {
         "voice": {"type": "preset", "name": "caro_davy"}, "speed": 1.5, "pitch": 1.0, "enhance": False,
-        "normalise": True,
+        "normalise": True, "style": "neutral",
     }
     assert manager.resolve({"text": "hello", "profile": "war", "enhance": True})["enhance"] is True
     # A stored null default reads the first profile once one exists (ACC-VOICE-166).
@@ -203,7 +205,8 @@ def test_the_default_profile_applies_when_no_profile_is_named_acc_voice_125_defa
     # The first saved profile starts as the default profile.
     assert manager.defaults()["default_profile"] == "setrakian"
     assert manager.resolve({"text": "hello"}) == {
-        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "pitch": 1.0, "enhance": True, "normalise": True,
+        "voice": {"type": "preset", "name": "stuart_bell"}, "speed": 0.9, "pitch": 1.0, "enhance": True,
+        "normalise": True, "style": "neutral",
     }
     # While profiles exist the default profile cannot be cleared (ACC-VOICE-166).
     with pytest.raises(ValueError):
@@ -215,7 +218,8 @@ def test_the_default_profile_applies_when_no_profile_is_named_acc_voice_125_defa
         "type": "preset", "name": "caro_davy",
     }
     assert manager.resolve({"text": "hello", "preset": "anna", "speed": 1.5}) == {
-        "voice": {"type": "preset", "name": "anna"}, "speed": 1.5, "pitch": 1.0, "enhance": True, "normalise": True,
+        "voice": {"type": "preset", "name": "anna"}, "speed": 1.5, "pitch": 1.0, "enhance": True,
+        "normalise": True, "style": "neutral",
     }
 
     with pytest.raises(KeyError):
@@ -319,6 +323,27 @@ def test_only_the_last_twenty_outputs_stay(data):
     assert not (outputs / "voice-0.wav").exists()
 
 
+def test_the_player_state_keeps_the_wavs_it_still_holds(data):
+    manager = VoiceManager(data)
+    outputs = manager.outputs()
+    outputs.mkdir(parents=True)
+    for index in range(23):
+        path = outputs / f"voice-{index}.wav"
+        path.write_text("")
+        os.utime(path, (index, index))
+    state = {
+        "paused": False, "stopped": False,
+        "playing": [{"id": 1, "path": str(outputs / "voice-0.wav"), "position_s": 0.0}],
+        "queue": [{"id": 2, "path": str(outputs / "voice-1.wav")}],
+    }
+    manager._keep(state)
+    assert (outputs / "voice-0.wav").exists() and (outputs / "voice-1.wav").exists()
+    assert not (outputs / "voice-2.wav").exists()  # unheld and past the newest twenty
+
+    manager._keep()  # a player stub whose play() returns nothing prunes as before
+    assert len(list(outputs.glob("*.wav"))) == 20
+
+
 def test_speak_sends_the_resolved_voice_and_plays_the_wav_acc_voice_111_playback(ready):
     requests = []
     played = []
@@ -329,17 +354,42 @@ def test_speak_sends_the_resolved_voice_and_plays_the_wav_acc_voice_111_playback
         return {"id": request["id"], "ok": True, "path": path, "seconds": 1.5}
 
     class Player:
-        def play(self, played_path, mode):
+        def play(self, played_path, mode="queue"):
             played.append((played_path, mode))
 
     manager = VoiceManager(ready, runner=runner)
     answer = manager.speak({"text": "Hello", "preset": "alba", "speed": 1.5}, Player())
 
-    assert answer == {"path": path, "seconds": 1.5}
+    assert answer == {"path": path, "seconds": 1.5, "style": "neutral"}
     assert (requests[0]["action"], requests[0]["text"]) == ("speak", "Hello")
     assert requests[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (requests[0]["speed"], requests[0]["enhance"]) == (1.5, True)
-    assert played == [(path, "now")]
+    assert "style" not in requests[0]
+    assert played == [(path, "queue")]
+
+
+def test_a_speak_names_the_style_that_applies_and_never_sends_it_to_the_worker_acc_voice_196_style_speak(ready):
+    requests = []
+    path = str(ready / "voice.wav")
+
+    def runner(request):
+        requests.append(request)
+        return {"id": request["id"], "ok": True, "path": path, "seconds": 1.5}
+
+    class Player:
+        def play(self, played_path, mode="queue"):
+            pass
+
+    manager = VoiceManager(ready, runner=runner)
+    manager.save_profile("narrator", {"source": "predefined", "preset": "anna", "style": "warm and slow"})
+    manager.save_profile("plain", {"source": "predefined", "preset": "alba"})
+
+    assert manager.speak({"text": "Hello", "profile": "narrator"}, Player())["style"] == "warm and slow"
+    assert manager.speak({"text": "Hello", "profile": "narrator", "style": "  urgent  "}, Player())["style"] == "urgent"
+    assert manager.speak({"text": "Hello", "profile": "plain"}, Player())["style"] == "neutral"
+    assert manager.speak({"text": "Hello", "profile": "plain", "style": "   "}, Player())["style"] == "neutral"
+    # The engine speaks the text as sent; no speak or prepare request carries the style.
+    assert all("style" not in request for request in requests)
 
 
 def test_an_upload_keeps_the_received_bytes_beside_full_wav_acc_voice_135_seed_keep(data):

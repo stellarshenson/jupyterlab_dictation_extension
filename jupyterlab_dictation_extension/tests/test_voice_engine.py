@@ -110,3 +110,23 @@ def test_speak_refuses_nonfinite_audio_without_writing_a_wav(tmp_path, monkeypat
     with pytest.raises(ValueError, match="non-finite audio for this reference"):
         worker.speak(request)
     assert list(tmp_path.glob("*.wav")) == []
+
+
+def test_load_opens_each_session_a_voice_uses_once_acc_voice_173_save_prepare(tmp_path, monkeypatch):
+    opened, matched = [], []
+    monkeypatch.setattr(
+        "jupyterlab_dictation_extension.voice.onnx.engine.open_session", lambda path: opened.append(path.name) or path
+    )
+    engine = object.__new__(Engine)
+    engine.dir, engine.enhancer_path = tmp_path, tmp_path / "enhancer.onnx"
+    engine._encoder = engine._enhancer = None
+    engine.match = matched.append
+
+    engine.load()
+    assert (opened, matched) == ([], [])
+
+    engine.load(clone=True, enhance=True, description="an old sailor")
+    engine.load(clone=True, enhance=True)
+    # The clip encoder and the enhancer open once; the described voice's library loads through match.
+    assert opened == ["mimi_encoder.onnx", "enhancer.onnx"]
+    assert matched == ["an old sailor"]

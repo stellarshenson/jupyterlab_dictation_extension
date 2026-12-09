@@ -25,8 +25,7 @@ const EDITOR = `${CARD} .jp-Dictation-profileEditor`;
 const SOURCE = `${EDITOR} input[name="jp-dictation-profile-source"]`;
 const WAV = path.join(__dirname, 'voice-clip.wav');
 
-const SAMPLE =
-  'Status report, Star Colonel. This is a sample of the selected voice.';
+const SAMPLE = 'This is a sample of the selected voice.';
 const NOTE = 'Picks the nearest library voice; it does not clone.';
 
 // The published package sizes, as the runtime computes them from the file manifest.
@@ -63,6 +62,11 @@ interface IStatus {
   refenhancer_accepted_at: string | null;
   enhance: boolean;
   usable: boolean;
+  /** Each profile's voice preparation since the server started (ACC-VOICE-173). */
+  preparation?: Record<
+    string,
+    { state: string; step: string | null; error: string | null }
+  >;
 }
 
 interface IConfig {
@@ -72,6 +76,8 @@ interface IConfig {
   candidate?: number;
   full?: boolean;
   description?: string;
+  /** The style the speech is phrased in (ACC-VOICE-195). */
+  style?: string;
   speed: number;
   pitch?: number;
   enhance: boolean;
@@ -190,6 +196,24 @@ class VoiceMock {
   /** Each upload's answer by clip id, which GET clips/<clip_id> reads back. */
   readonly stored: Record<string, unknown> = {};
   clips = 0;
+  /** A step a profile save starts preparing at, which runs until a test ends it; null starts none. */
+  prepareStep: string | null = null;
+
+  /** The profile's voice preparation in the status the card polls. */
+  prepare(
+    name: string,
+    state: string,
+    step: string | null,
+    error: string | null = null
+  ): void {
+    this.status = {
+      ...this.status,
+      preparation: {
+        ...this.status.preparation,
+        [name]: { state, step, error }
+      }
+    };
+  }
 
   async attach(page: IJupyterLabPageFixture): Promise<void> {
     const base = '/jupyterlab-dictation-extension/voice/';
@@ -219,6 +243,9 @@ class VoiceMock {
         };
         this.profiles[name] = config;
         this.profileSaves.push({ name, config });
+        if (this.prepareStep) {
+          this.prepare(name, 'preparing', this.prepareStep);
+        }
         await route.fulfill({
           json: { name, ...config, status: statusOf(config) }
         });
@@ -430,13 +457,13 @@ test('ACC-VOICE-103-CARD: the voice card is a sibling of the cards in the Audio 
   ).toHaveText('VoiceFixer reference enhancer');
   await expect(
     row(page, 'core').locator('.jp-Dictation-voiceModelFacts')
-  ).toHaveText('CC-BY-4.0 weights - 615.0 MB');
+  ).toHaveText('CC BY 4.0 weights · 615.0 MB');
   await expect(
     row(page, 'enhancer').locator('.jp-Dictation-voiceModelFacts')
-  ).toHaveText('CC-BY-4.0 weights - 56.5 MB');
+  ).toHaveText('CC BY 4.0 weights · 56.5 MB · Enable enhancer');
   await expect(
     row(page, 'refenhancer').locator('.jp-Dictation-voiceModelFacts')
-  ).toHaveText('CC-BY-4.0 weights - 415.5 MB');
+  ).toHaveText('CC BY 4.0 weights · 415.5 MB · Enhance reference clip');
   for (const name of ['core', 'enhancer', 'refenhancer'] as const) {
     await expect(
       row(page, name).locator('.jp-Dictation-voiceModelState')
@@ -515,8 +542,8 @@ test('ACC-VOICE-104-PRESETS: the predefined picker lists the six described entri
   await open(page, baseURL, voice);
   const preset = page.locator(`${EDITOR} select[aria-label="Preset"]`);
   await expect(preset.locator('option')).toHaveText([
-    'Anna - female - the voice tried first',
-    'Alba - female - default preset',
+    'Anna - female - female',
+    'Alba - female - female',
     'Bill Boerst - male - deep narrator',
     'Caro Davy - female - warm narrator',
     'Peter Yearsley - male - measured narrator',
@@ -822,7 +849,7 @@ test('ACC-VOICE-164-NO-CLIP DEF-VOICE-33-CLIP-SWITCH: a switch from Described vo
   ).toBeDisabled();
 });
 
-test('ACC-VOICE-165-CANDIDATES-READY: the Candidate label and squares show only after the upload response lists the candidates; no clip, a pending upload and a failed upload show none', async ({
+test('ACC-VOICE-165-CANDIDATES-READY: the Candidate squares show only after the upload response lists the candidates; no clip and a failed upload show none, and a pending upload shows the split spinner with no square', async ({
   page,
   baseURL
 }) => {
@@ -863,12 +890,19 @@ test('ACC-VOICE-165-CANDIDATES-READY: the Candidate label and squares show only 
   await expect.poll(() => gate.open !== undefined).toBe(true);
   await expect(clipName).toHaveText('voice-clip.wav');
   await expect(squares).toHaveCount(0);
-  await expect(label).toBeHidden();
+  // The Candidate line shows the split spinner and its text while the upload is processed
+  // (ACC-VOICE-175).
+  await expect(label).toBeVisible();
+  await expect(label.locator('.jp-Dictation-spinner')).toBeVisible();
+  await expect(
+    label.locator('.jp-Dictation-spinner .jp-Dictation-spinnerText')
+  ).toHaveText('Finding parts at silence');
 
   gate.open!();
   await expect(clipName).toHaveText(UPLOADED);
   await expect(squares).toHaveText(['1', '2', '3']);
   await expect(label).toBeVisible();
+  await expect(label.locator('.jp-Dictation-spinner')).toBeHidden();
 
   // A failed upload names the clip chosen before it again.
   gate.fail = true;
@@ -876,6 +910,167 @@ test('ACC-VOICE-165-CANDIDATES-READY: the Candidate label and squares show only 
   await expect(clipName).toHaveText(UPLOADED);
   await expect(squares).toHaveCount(0);
   await expect(label).toBeHidden();
+  await expect(label.locator('.jp-Dictation-spinner')).toBeHidden();
+});
+
+test('ACC-VOICE-175-UPLOAD-SPINNER DEF-VOICE-35-UPLOAD-PARTS: with a delayed upload the Candidate line shows the spinner and Finding parts at silence, then squares 1 2 3, and a failed upload removes the spinner', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles = { narrator: { ...NARRATOR } };
+  voice.defaults = { ...voice.defaults, default_profile: 'narrator' };
+  await open(page, baseURL, voice);
+  const gate: { open?: () => void } = {};
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/clips',
+    async route => {
+      await new Promise<void>(resolve => {
+        gate.open = resolve;
+      });
+      await route.fallback();
+    }
+  );
+  await page.locator(`${SOURCE}[value="clone"]`).check();
+
+  const clone = page.locator(`${EDITOR} [data-source-field="clone"]`);
+  const candidate = clone.locator(
+    '.jp-Dictation-profileField:has([role="group"])'
+  );
+  const spinner = candidate.locator('.jp-Dictation-spinner');
+  const squares = candidate.locator(
+    '[aria-label="Reference candidate"] button'
+  );
+  await clone.locator('input.jp-Dictation-voiceFile').setInputFiles(WAV);
+  await expect.poll(() => gate.open !== undefined).toBe(true);
+
+  await expect(spinner).toBeVisible();
+  await expect(
+    candidate.locator('.jp-Dictation-spinner .jp-Dictation-spinnerText')
+  ).toHaveText('Finding parts at silence');
+  await expect(squares).toHaveCount(0);
+
+  gate.open!();
+  await expect(squares).toHaveText(['1', '2', '3']);
+  await expect(spinner).toBeHidden();
+
+  // A failed upload removes the spinner and shows the error, which the notification centre holds.
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/clips',
+    route =>
+      route.fulfill({ status: 500, json: { message: 'the clip is not audio' } })
+  );
+  await clone.locator('input.jp-Dictation-voiceFile').setInputFiles(WAV);
+  await expect(spinner).toBeHidden();
+  await expect(candidate).toBeHidden();
+});
+
+test('DEF-VOICE-36-NO-PARTS: an upload the server splits into no part says so on the Candidate line, picks the full clip, disables Part at silence and saves full true', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  const answer = {
+    clip_id: 'clip-whole',
+    duration: 60,
+    candidates: [],
+    path: '/srv/voice/clips/clip-whole/received.mp3'
+  };
+  voice.stored[answer.clip_id] = answer;
+  await open(page, baseURL, voice);
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/clips',
+    route => route.fulfill({ json: answer })
+  );
+  await page.locator(`${SOURCE}[value="clone"]`).check();
+
+  const clone = page.locator(`${EDITOR} [data-source-field="clone"]`);
+  await clone.locator('input.jp-Dictation-voiceFile').setInputFiles(WAV);
+
+  const reference = clone.locator('select[aria-label="Reference"]');
+  await expect(reference).toHaveValue('full');
+  await expect(clone.locator('.jp-Dictation-voiceProblem')).toHaveText(
+    'No part found at silence; using the full clip.'
+  );
+  await expect(
+    clone.locator('[aria-label="Reference candidate"] button')
+  ).toHaveCount(0);
+  await expect(reference.locator('option[value="part"]')).toBeDisabled();
+
+  await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
+  await expect
+    .poll(() => voice.profileSaves.map(save => save.config))
+    .toEqual([expect.objectContaining({ clip: 'clip-whole', full: true })]);
+});
+
+test('ACC-VOICE-177-LONG-CLIPS: a several-minute MP3 upload shows the split spinner and then its numbered squares', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles = { narrator: { ...NARRATOR } };
+  voice.defaults = { ...voice.defaults, default_profile: 'narrator' };
+  await open(page, baseURL, voice);
+  const gate: { open?: () => void } = {};
+  const long = {
+    clip_id: 'clip-long',
+    duration: 180,
+    candidates: Array.from({ length: 10 }, (_, at) => ({
+      index: at + 1,
+      start: at * 9,
+      end: at * 9 + 8
+    })),
+    path: '/srv/voice/clips/clip-long/received.mp3'
+  };
+  voice.stored[long.clip_id] = long;
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/clips',
+    async route => {
+      await new Promise<void>(resolve => {
+        gate.open = resolve;
+      });
+      await route.fulfill({ json: long });
+    }
+  );
+  await page.locator(`${SOURCE}[value="clone"]`).check();
+  const clone = page.locator(`${EDITOR} [data-source-field="clone"]`);
+  await clone.locator('input.jp-Dictation-voiceFile').setInputFiles(WAV);
+  await expect.poll(() => gate.open !== undefined).toBe(true);
+
+  // The split of a long clip is visible while it runs, and every part is numbered.
+  await expect(
+    clone.locator('.jp-Dictation-spinner .jp-Dictation-spinnerText')
+  ).toHaveText('Finding parts at silence');
+  gate.open!();
+  await expect(
+    clone.locator('[aria-label="Reference candidate"] button')
+  ).toHaveText(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+});
+
+test('DEF-VOICE-38-FULL-CAPACITY: with Full clip the hint states any length is accepted and the full clip cut to fit, and Save keeps full true for Play', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  await page.locator(`${SOURCE}[value="clone"]`).check();
+  const clone = page.locator(`${EDITOR} [data-source-field="clone"]`);
+  await clone.locator('input.jp-Dictation-voiceFile').setInputFiles(WAV);
+  await expect(
+    clone.locator('[aria-label="Reference candidate"] button')
+  ).toHaveText(['1', '2', '3']);
+  await clone.locator('select[aria-label="Reference"]').selectOption('full');
+
+  await expect(clone.locator('.jp-Dictation-voiceNote')).toHaveText(
+    '4-10 s parts; Full clip cut to fit the model.'
+  );
+  await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
+  await expect
+    .poll(() => voice.profileSaves.map(save => save.config))
+    .toEqual([expect.objectContaining({ clip: 'clip-1', full: true })]);
+
+  await page.locator(PLAY).click();
+  await expect.poll(() => voice.spoken.length).toBe(1);
 });
 
 /** setrakian's stored clip with three candidates, as GET clips/<clip_id> answers it. */
@@ -1246,7 +1441,7 @@ test('ACC-VOICE-109-LICENCE: Download opens the licence dialog first, Accept sta
   await open(page, baseURL, voice);
   await row(page, 'core').locator('.jp-Dictation-modelAction').click();
 
-  const dialog = page.locator(`${CARD} .jp-Dictation-voiceDialog`);
+  const dialog = page.locator('.jp-Dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('VelvetVoice small');
   await expect(dialog).toContainText('Apache-2.0');
@@ -1257,7 +1452,7 @@ test('ACC-VOICE-109-LICENCE: Download opens the licence dialog first, Accept sta
   // No download is asked for before the acceptance.
   expect(voice.configured).toEqual([]);
 
-  const accept = dialog.locator('.jp-Dictation-voicePlay');
+  const accept = dialog.locator('.jp-mod-accept');
   await expect(accept).toBeDisabled();
   await dialog.locator('.jp-Dictation-voiceAgree input').check();
   await expect(accept).toBeEnabled();
@@ -1265,6 +1460,30 @@ test('ACC-VOICE-109-LICENCE: Download opens the licence dialog first, Accept sta
   await expect
     .poll(() => voice.configured)
     .toEqual([{ model: 'core', accept_licence: true }]);
+});
+
+test('ACC-VOICE-188-LICENCE-DIALOG: Download opens a .jp-Dialog with the tick and Accept, and no in-card overlay remains', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.status = absent();
+  await open(page, baseURL, voice);
+  await row(page, 'core').locator('.jp-Dictation-modelAction').click();
+
+  const dialog = page.locator('.jp-Dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.jp-Dictation-voiceAgree input')).toBeVisible();
+  const accept = dialog.locator('.jp-mod-accept');
+  await expect(accept).toHaveText('Accept and download');
+  await expect(accept).toBeDisabled();
+  await dialog.locator('.jp-Dictation-voiceAgree input').check();
+  await expect(accept).toBeEnabled();
+  // The in-card overlay and its scrim are gone.
+  await expect(page.locator(`${CARD} .jp-Dictation-voiceDialog`)).toHaveCount(
+    0
+  );
+  await expect(page.locator(`${CARD} .jp-Dictation-voiceScrim`)).toHaveCount(0);
 });
 
 test('ACC-VOICE-110-DOWNLOAD: a downloading status shows done, total and percent and disables Play; the ready status enables it', async ({
@@ -1548,6 +1767,101 @@ test('ACC-VOICE-112-TEXT: the textarea holds the sample text, the Play row is di
   expect(button!.x).toBeGreaterThan(area!.x + area!.width / 2);
 });
 
+test('ACC-VOICE-176-DEFAULT-TEXT: a Text to speak field emptied or holding only spaces returns to the standard line when the focus leaves it, and Play speaks that line', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const text = page.locator(`${CARD} textarea[aria-label="Text to speak"]`);
+  const standard = await text.inputValue();
+  // The standard line is the neutral one (ACC-VOICE-193).
+  expect(standard).toBe(SAMPLE);
+
+  await text.fill('');
+  await page.locator(`${CARD} .jp-AudioSettings-cardHeader`).click();
+  await expect(text).toHaveValue(standard);
+
+  await text.fill('   ');
+  await page.locator(`${CARD} .jp-AudioSettings-cardHeader`).click();
+  await expect(text).toHaveValue(standard);
+
+  await text.fill('');
+  await page.locator(PLAY).click();
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: standard,
+        profile: 'setrakian',
+        clip: 'setrakian-clip',
+        candidate: 1,
+        ref_enhance: false,
+        speed: 1,
+        pitch: 1,
+        enhance: true,
+        normalise: true
+      }
+    ]);
+});
+
+test('DEF-VOICE-37-TOAST-HIDDEN: a failed Save and a failed Play show their message in the card while the panel is open, and the notification centre still records them', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const failure = page.locator(`${CARD} .jp-Dictation-voiceFailure`);
+  await expect(failure).toBeHidden();
+
+  // The server refuses the save; the card must say so on screen, not only in the centre.
+  let failSave = true;
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/profiles',
+    route =>
+      route.request().method() !== 'POST' || !failSave
+        ? route.fallback()
+        : route.fulfill({
+            status: 500,
+            json: { message: 'the profile save failed' }
+          })
+  );
+  await page.locator(`${EDITOR} input[aria-label="Speed"]`).fill('1.1');
+  await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
+  await expect(failure).toBeVisible();
+  await expect(failure).toHaveText(
+    'The voice request to profiles failed: the profile save failed'
+  );
+  await expect
+    .poll(async () => (await page.notifications).map(entry => entry.message))
+    .toContain('The voice request to profiles failed: the profile save failed');
+
+  // A Save that works clears the line.
+  failSave = false;
+  await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
+  await expect(failure).toBeHidden();
+
+  let failSpeak = true;
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/speak',
+    route =>
+      failSpeak
+        ? route.fulfill({ status: 500, json: { message: 'the speech failed' } })
+        : route.fallback()
+  );
+  await page.locator(PLAY).click();
+  await expect(failure).toBeVisible();
+  await expect(failure).toHaveText(
+    'The voice request to speak failed: the speech failed'
+  );
+
+  // A Play that works clears the line.
+  failSpeak = false;
+  await page.locator(PLAY).click();
+  await expect(failure).toBeHidden();
+  await expect.poll(() => voice.spoken.length).toBe(1);
+});
+
 test('ACC-VOICE-145-PLAY-LABEL: with assistant selected Play reads Play, names no profile in its title, and speaks profile assistant', async ({
   page,
   baseURL
@@ -1570,7 +1884,17 @@ test('ACC-VOICE-145-PLAY-LABEL: with assistant selected Play reads Play, names n
   await page.locator(PLAY).click();
   await expect
     .poll(() => voice.spoken)
-    .toEqual([{ text: SAMPLE, profile: 'assistant' }]);
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'assistant',
+        preset: 'alba',
+        speed: 1.2,
+        pitch: 1,
+        enhance: false,
+        normalise: false
+      }
+    ]);
 });
 
 test('ACC-VOICE-146-SELECTED-LINE: the muted line left of Play reads Selected profile: assistant, a long name ends in an ellipsis inside the card with the full name in its title, and no profile reads Selected profile: none', async ({
@@ -1595,7 +1919,17 @@ test('ACC-VOICE-146-SELECTED-LINE: the muted line left of Play reads Selected pr
   await page.locator(PLAY).click();
   await expect
     .poll(() => voice.spoken)
-    .toEqual([{ text: SAMPLE, profile: 'assistant' }]);
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'assistant',
+        preset: 'alba',
+        speed: 1.2,
+        pitch: 1,
+        enhance: false,
+        normalise: false
+      }
+    ]);
 
   // Muted like the card's other secondary text, and on the left of Play in the same row.
   const [muted, note, lineBox, playBox] = await Promise.all([
@@ -1642,6 +1976,156 @@ test('ACC-VOICE-146-SELECTED-LINE: the muted line left of Play reads Selected pr
   await page.locator(GEAR).click();
   await expect(page.locator(`${CARD} .jp-Dictation-voiceBody`)).toBeVisible();
   await expect(line).toHaveText('Selected profile: none');
+});
+
+test('ACC-VOICE-178-PLAY-EDITOR: a Speed change without Save is what Play speaks, and Play saves nothing', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+
+  await page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`).fill('1.5');
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileDirty`)
+  ).toBeVisible();
+  await page.locator(PLAY).click();
+
+  // The speak request carries the unsaved speed, its pitch and its three options.
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'setrakian',
+        clip: 'setrakian-clip',
+        candidate: 1,
+        ref_enhance: false,
+        speed: 1.5,
+        pitch: 1,
+        enhance: true,
+        normalise: true
+      }
+    ]);
+  // Nothing is saved: no profile POST and no defaults PUT.
+  expect(voice.profileSaves).toEqual([]);
+  expect(voice.saved).toEqual([]);
+});
+
+test('ACC-VOICE-180-PLAY-DOWNLOADS: with core and enhancer missing and Enable enhancer on, one Play and one Accept start both downloads and the card speaks once they finish', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.status = {
+    ...ready(),
+    usable: false,
+    licence_accepted: false,
+    core: group('absent', CORE_TOTAL),
+    enhancer: group('absent', ENHANCER_TOTAL)
+  };
+  await open(page, baseURL, voice);
+
+  await page.locator(PLAY).click();
+  const dialog = page.locator('.jp-Dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.jp-Dictation-voiceDialogModel')).toHaveText(
+    'VelvetVoice small by Yatharth Sharma'
+  );
+  // One licence dialog covers both groups; nothing downloads before Accept.
+  expect(voice.configured).toEqual([]);
+
+  await dialog.locator('.jp-Dictation-voiceAgree input').check();
+  await dialog.locator('.jp-mod-accept').click();
+  await expect.poll(() => voice.configured.length).toBe(2);
+  expect(voice.configured).toEqual(
+    expect.arrayContaining([
+      { model: 'core', accept_licence: true },
+      { model: 'enhancer', accept_licence: true }
+    ])
+  );
+  await expect(dialog).toBeHidden();
+
+  // No second press: the card speaks the voice once the downloads finish.
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'setrakian',
+        clip: 'setrakian-clip',
+        candidate: 1,
+        ref_enhance: false,
+        speed: 1,
+        pitch: 1,
+        enhance: true,
+        normalise: true
+      }
+    ]);
+});
+
+test('ACC-VOICE-181-PLAY-REASON: an unconfigured profile, a pending speak and a running download each name their reason after the profile on the Selected profile line', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.status = downloading();
+  voice.profiles.partless = {
+    source: 'clone',
+    clip: 'partless-clip',
+    speed: 1,
+    enhance: true,
+    normalise: true,
+    ref_enhance: false
+  };
+  await open(page, baseURL, voice);
+  const line = page.locator(
+    `${CARD} .jp-Dictation-voicePlayRow .jp-Dictation-voiceSelected`
+  );
+  const play = page.locator(PLAY);
+
+  // A running download the spoken voice needs names the model.
+  await expect(line).toHaveText(
+    'Selected profile: setrakian - downloading VelvetVoice small'
+  );
+  await expect(play).toHaveAttribute('aria-disabled', 'true');
+  voice.status = ready();
+  await expect(line).toHaveText('Selected profile: setrakian', {
+    timeout: 10000
+  });
+  await expect(play).toHaveAttribute('aria-disabled', 'false');
+
+  // A pending speak.
+  let release!: () => void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  await page.route(
+    url => url.pathname === '/jupyterlab-dictation-extension/voice/speak',
+    async route => {
+      await held;
+      await route.fulfill({
+        json: {
+          path: '.jupyterlab-dictation-voice/outputs/test.wav',
+          seconds: 1.2
+        }
+      });
+    }
+  );
+  await play.click();
+  await expect(line).toHaveText(
+    'Selected profile: setrakian - generating speech'
+  );
+  await expect(play).toHaveAttribute('aria-disabled', 'true');
+  release();
+  await expect(line).toHaveText('Selected profile: setrakian');
+
+  // An unconfigured profile.
+  await page
+    .locator(
+      `${PROFILE_ROW}[data-profile="partless"] .jp-Dictation-profileSelect`
+    )
+    .click();
+  await expect(line).toHaveText('Selected profile: partless - unconfigured');
+  await expect(play).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('ACC-VOICE-113-DEFAULTS: a saved profile change and the default profile survive a reload, and Play speaks the default profile by name', async ({
@@ -1712,7 +2196,17 @@ test('ACC-VOICE-113-DEFAULTS: a saved profile change and the default profile sur
     .click();
   await expect
     .poll(() => voice.spoken)
-    .toEqual([{ text: SAMPLE, profile: 'avasarala' }]);
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'avasarala',
+        preset: 'bill_boerst',
+        speed: 1.2,
+        pitch: 1,
+        enhance: false,
+        normalise: false
+      }
+    ]);
 });
 
 test('ACC-VOICE-122-ENHANCER: the enhancer row carries its size, state and Download, and the profile editor saves the enhancer flag', async ({
@@ -1726,7 +2220,7 @@ test('ACC-VOICE-122-ENHANCER: the enhancer row carries its size, state and Downl
     'LavaSR enhancer'
   );
   await expect(enhancer.locator('.jp-Dictation-voiceModelFacts')).toHaveText(
-    'CC-BY-4.0 weights - 56.5 MB'
+    'CC BY 4.0 weights · 56.5 MB · Enable enhancer'
   );
   await expect(enhancer.locator('.jp-Dictation-voiceModelState')).toHaveText(
     'Downloaded'
@@ -1797,22 +2291,20 @@ test('ACC-VOICE-124-PROFILE-ROWS: the saved profiles are rows with a name and su
   ).not.toBeChecked();
 });
 
-test('ACC-VOICE-126-PROFILE-EDIT: Edit loads the profile into the editor and focuses its first source control', async ({
+test('ACC-VOICE-126-PROFILE-EDIT: selecting a row loads the profile into the editor and focuses its checked source control', async ({
   page,
   baseURL
 }) => {
   const voice = new VoiceMock();
   await open(page, baseURL, voice);
   const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
-  await profiled
-    .locator('.jp-Dictation-profileAction', { hasText: 'Edit' })
-    .click();
+  await profiled.locator('.jp-Dictation-profileSelect').click();
   await expect(
     page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
   ).toHaveText('Editing avasarala');
   await expect(profiled).toHaveClass(/jp-mod-selected/);
 
-  const first = page.locator(SOURCE).first();
+  const first = page.locator(`${SOURCE}[value="predefined"]`);
   await expect(first).toHaveValue('predefined');
   await expect(first).toBeChecked();
   await expect(first).toBeFocused();
@@ -1821,7 +2313,39 @@ test('ACC-VOICE-126-PROFILE-EDIT: Edit loads the profile into the editor and foc
   ).toHaveValue('1.2');
 });
 
-test('ACC-VOICE-124-PROFILE-ROWS: Enter on a row button selects the row and keeps focus in the profile list', async ({
+test('ACC-VOICE-210-ROW-SELECT: a row click selects it and focuses its checked source control, and no row offers an Edit action', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles.described = {
+    source: 'describe',
+    description: 'a calm narrator',
+    speed: 1,
+    enhance: true,
+    normalise: true
+  };
+  await open(page, baseURL, voice);
+  await expect(
+    page.locator(`${CARD} .jp-Dictation-profileRow button`, {
+      hasText: 'Edit'
+    })
+  ).toHaveCount(0);
+  await page
+    .locator(
+      `${PROFILE_ROW}[data-profile="described"] .jp-Dictation-profileSelect`
+    )
+    .click();
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
+  ).toHaveText('Editing described');
+  const described = page.locator(`${SOURCE}[value="describe"]`);
+  await expect(described).toBeChecked();
+  await expect(described).toBeFocused();
+  await expect(page.locator(`${SOURCE}[value="predefined"]`)).not.toBeFocused();
+});
+
+test('ACC-VOICE-124-PROFILE-ROWS: Enter on a row button selects the row and puts focus on its checked source control', async ({
   page,
   baseURL
 }) => {
@@ -1837,7 +2361,7 @@ test('ACC-VOICE-124-PROFILE-ROWS: Enter on a row button selects the row and keep
   await expect(
     page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
   ).toHaveText('Editing avasarala');
-  await expect(target).toBeFocused();
+  await expect(page.locator(`${SOURCE}[value="predefined"]`)).toBeFocused();
 });
 
 test('ACC-VOICE-126-PROFILE-EDIT: a change shows Unsaved changes and Save updates the row summary under the same name', async ({
@@ -1883,7 +2407,7 @@ test('ACC-VOICE-126-PROFILE-EDIT: a change shows Unsaved changes and Save update
   await expect(save).toBeDisabled();
 });
 
-test('ACC-VOICE-160-NO-RING DEF-VOICE-31-ROW-RING: a row select button has no outline and no border after Edit then Save and after Tab, keyboard focus shows as the row hover background, and the Default radio keeps its focus ring', async ({
+test('ACC-VOICE-160-NO-RING DEF-VOICE-31-ROW-RING: a row select button has no outline and no border after a row select then Save and after Tab, keyboard focus shows as the row hover background, and the Default radio keeps its focus ring', async ({
   page,
   baseURL
 }) => {
@@ -1898,9 +2422,7 @@ test('ACC-VOICE-160-NO-RING DEF-VOICE-31-ROW-RING: a row select button has no ou
     target.evaluate(el => getComputedStyle(el).backgroundColor);
 
   const avasarala = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
-  await avasarala
-    .locator('.jp-Dictation-profileAction', { hasText: 'Edit' })
-    .click();
+  await avasarala.locator('.jp-Dictation-profileSelect').click();
   await page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`).fill('1.5');
   await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
   await expect.poll(() => voice.profileSaves.length).toBe(1);
@@ -1967,6 +2489,42 @@ test('ACC-VOICE-125-DEFAULT-PROFILE: the Default radio marks one profile and PUT
   await expect(setrakian).not.toBeChecked();
 });
 
+test('ACC-VOICE-183-DEFAULT-READY: the unconfigured row radio is disabled and a click sends no request', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles.partless = {
+    source: 'clone',
+    clip: 'partless-clip',
+    speed: 1,
+    enhance: true,
+    normalise: true,
+    ref_enhance: false
+  };
+  await open(page, baseURL, voice);
+  const radio = page.locator(
+    `${PROFILE_ROW}[data-profile="partless"] .jp-Dictation-profileDefault input`
+  );
+  await expect(radio).toBeDisabled();
+  // A configured row keeps the choice.
+  await expect(
+    page.locator(
+      `${PROFILE_ROW}[data-profile="setrakian"] .jp-Dictation-profileDefault input`
+    )
+  ).toBeEnabled();
+
+  // force: Playwright treats a label with a disabled control as disabled and would wait forever.
+  await page
+    .locator(
+      `${PROFILE_ROW}[data-profile="partless"] .jp-Dictation-profileDefault`
+    )
+    .click({ force: true });
+  await expect(radio).not.toBeChecked();
+  await page.waitForTimeout(250);
+  expect(voice.saved).toEqual([]);
+});
+
 /** The status chip of a profile row (ACC-VOICE-152). */
 const statusChip = (page: IJupyterLabPageFixture, name: string) =>
   page.locator(
@@ -2031,7 +2589,7 @@ test('ACC-VOICE-151-UNCONFIGURED-REFUSED: selecting an unconfigured row disables
     .click();
 
   await expect(page.locator(`${CARD} .jp-Dictation-voiceSelected`)).toHaveText(
-    'Selected profile: partless'
+    'Selected profile: partless - unconfigured'
   );
   await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'true');
   // force: Playwright waits for an aria-disabled button to become enabled before a click.
@@ -2040,7 +2598,7 @@ test('ACC-VOICE-151-UNCONFIGURED-REFUSED: selecting an unconfigured row disables
   expect(voice.spoken).toEqual([]);
 });
 
-test('ACC-VOICE-152-UNCONFIGURED-ROW: each row shows its status chip in the design-system state tag style, ready outlined in the success colour and unconfigured in the warn colour', async ({
+test('ACC-VOICE-152-UNCONFIGURED-ROW: each row shows its ready or unconfigured status chip', async ({
   page,
   baseURL
 }) => {
@@ -2050,18 +2608,73 @@ test('ACC-VOICE-152-UNCONFIGURED-ROW: each row shows its status chip in the desi
 
   for (const name of ['setrakian', 'dijkstra', 'avasarala']) {
     await expect(statusChip(page, name)).toHaveText('ready');
+    await expect(statusChip(page, name)).toHaveAttribute(
+      'data-status',
+      'ready'
+    );
   }
   await expect(statusChip(page, 'bare')).toHaveText('unconfigured');
-  // The chip stands between the name and the summary in the row's select button.
-  await expect(
-    page.locator(
-      `${PROFILE_ROW}[data-profile="bare"] .jp-Dictation-profileSelect > span`
-    )
-  ).toHaveClass([
-    'jp-Dictation-profileName',
-    'jp-Dictation-profileStatus',
-    'jp-Dictation-profileSummary'
+  await expect(statusChip(page, 'bare')).toHaveAttribute(
+    'data-status',
+    'unconfigured'
+  );
+});
+
+test('ACC-VOICE-211-STATUS-RIGHT: the status chip is the last element of the row tail, right of the row actions', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+  const head = profiled.locator('.jp-Dictation-profileHead');
+  const tail = profiled.locator('.jp-Dictation-profileTail');
+  await expect(head.locator(':scope > *').last()).toHaveClass(
+    'jp-Dictation-profileTail'
+  );
+  await expect(tail.locator(':scope > *').last()).toHaveClass(
+    'jp-Dictation-profileStatus'
+  );
+
+  const [actions, chip] = await Promise.all([
+    profiled.locator('.jp-Dictation-profileActions').boundingBox(),
+    statusChip(page, 'avasarala').boundingBox()
   ]);
+  expect(actions).not.toBeNull();
+  expect(chip).not.toBeNull();
+  expect(chip!.x).toBeGreaterThanOrEqual(actions!.x + actions!.width);
+
+  // At the 320 px card minimum the tail wraps below the select, the chip still right of
+  // the actions and on their line.
+  await page.locator(BOARD).evaluate(node => {
+    (node as HTMLElement).style.width = '320px';
+  });
+  await profiled.scrollIntoViewIfNeeded();
+  const [select, narrowActions, narrowChip] = await Promise.all([
+    profiled.locator('.jp-Dictation-profileSelect').boundingBox(),
+    profiled.locator('.jp-Dictation-profileActions').boundingBox(),
+    statusChip(page, 'avasarala').boundingBox()
+  ]);
+  expect(select).not.toBeNull();
+  expect(narrowActions).not.toBeNull();
+  expect(narrowChip).not.toBeNull();
+  expect(narrowActions!.y).toBeGreaterThanOrEqual(
+    select!.y + select!.height - 1
+  );
+  expect(narrowChip!.x).toBeGreaterThanOrEqual(
+    narrowActions!.x + narrowActions!.width
+  );
+  expect(narrowChip!.y).toBeLessThan(narrowActions!.y + narrowActions!.height);
+  expect(narrowActions!.y).toBeLessThan(narrowChip!.y + narrowChip!.height);
+});
+
+test('ACC-VOICE-212-SOFT-CHIP: the status is a soft chip - state-colour text on a 15% fill, no uppercase, no border, 11px with a 6px dot', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles.bare = { speed: 1, enhance: true, normalise: true };
+  await open(page, baseURL, voice);
 
   const style = (name: string) =>
     statusChip(page, name).evaluate(el => {
@@ -2075,36 +2688,126 @@ test('ACC-VOICE-152-UNCONFIGURED-ROW: each row shows its status chip in the desi
         probe.remove();
         return color;
       };
+      // The chip's own fill declaration, computed by the browser beside it.
+      const fill = (variable: string) => {
+        const probe = document.createElement('span');
+        probe.style.background = `color-mix(in srgb, var(${variable}) 15%, transparent)`;
+        el.parentElement!.appendChild(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      };
+      const dot = el.querySelector<HTMLElement>(
+        '.jp-Dictation-profileStatusDot'
+      )!;
+      const dotCss = getComputedStyle(dot);
       return {
-        transform: css.textTransform,
-        borderStyle: css.borderTopStyle,
-        borderWidth: css.borderTopWidth,
-        borderColor: css.borderTopColor,
+        background: css.backgroundColor,
         color: css.color,
-        radius: css.borderTopLeftRadius,
+        transform: css.textTransform,
+        border: css.borderTopWidth,
         size: css.fontSize,
-        weight: css.fontWeight,
+        radius: css.borderTopLeftRadius,
+        dotWidth: dotCss.width,
+        dotHeight: dotCss.height,
+        dotBackground: dotCss.backgroundColor,
         success: resolve('--jp-success-color1'),
         warn: resolve('--jp-warn-color1'),
-        font1: resolve('--jp-ui-font-color1')
+        successFill: fill('--jp-success-color1'),
+        warnFill: fill('--jp-warn-color1')
       };
     });
+
   const ready = await style('setrakian');
   const bare = await style('bare');
   for (const chip of [ready, bare]) {
-    expect(chip).toMatchObject({
-      transform: 'uppercase',
-      borderStyle: 'solid',
-      borderWidth: '1px',
-      radius: '2px',
-      size: '10px',
-      weight: '600'
-    });
-    expect(chip.color).toBe(chip.font1);
+    expect(chip.transform).toBe('none');
+    expect(chip.border).toBe('0px');
+    expect(chip.size).toBe('11px');
+    expect(chip.radius).toBe('2px');
+    expect(chip.dotWidth).toBe('6px');
+    expect(chip.dotHeight).toBe('6px');
+    expect(chip.dotBackground).toBe(chip.color);
   }
-  expect(ready.borderColor).toBe(ready.success);
-  expect(bare.borderColor).toBe(bare.warn);
+  expect(ready.color).toBe(ready.success);
+  expect(ready.background).toBe(ready.successFill);
+  expect(bare.color).toBe(bare.warn);
+  expect(bare.background).toBe(bare.warnFill);
   expect(ready.success).not.toBe(ready.warn);
+});
+
+test('ACC-VOICE-174-SAVE-SPINNER: with a mocked slow preparation, Save shows the turning spinner and its step on the saved row and disables Play; a failure gives way to the error; once ready the spinner goes and Play enables', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.prepareStep = 'Loading the voice models';
+  await open(page, baseURL, voice);
+  const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+  const spinner = profiled.locator('.jp-Dictation-spinner');
+  const ring = spinner.locator('.jp-Dictation-spinnerRing');
+  const speed = page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`);
+  const save = page.locator(`${EDITOR} .jp-Dictation-profileSave`);
+  await profiled.locator('.jp-Dictation-profileSelect').click();
+  await expect(spinner).toBeHidden();
+  await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'false');
+
+  await speed.fill('1.5');
+  await save.click();
+
+  await expect(spinner).toBeVisible();
+  await expect(spinner).toHaveText('Loading the voice models');
+  await expect(spinner).toHaveAttribute('role', 'status');
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveCSS('animation-name', 'jp-dictation-spin');
+  await expect(ring).toHaveCSS('width', '14px');
+  // The step and the profile name show whole: the spinner never cuts them.
+  const whole = (locator: Locator) =>
+    locator.evaluate(el => el.scrollWidth <= el.clientWidth);
+  const words = spinner.locator('.jp-Dictation-spinnerText');
+  expect(await whole(words)).toBe(true);
+  expect(await whole(profiled.locator('.jp-Dictation-profileName'))).toBe(true);
+  await expect(
+    page.locator(
+      `${PROFILE_ROW}[data-profile="setrakian"] .jp-Dictation-spinner`
+    )
+  ).toBeHidden();
+  await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'true');
+  // force: Playwright waits for an aria-disabled button to become enabled before a click.
+  await page.locator(PLAY).click({ force: true });
+  await page.waitForTimeout(500);
+  expect(voice.spoken).toEqual([]);
+
+  voice.prepare('avasarala', 'failed', null, 'the voice worker exited');
+  await expect(spinner).toHaveText(
+    'Voice preparation failed: the voice worker exited'
+  );
+  expect(await whole(words)).toBe(true);
+  await expect(ring).toBeHidden();
+  await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'false');
+
+  // A new Save prepares again; once ready the spinner goes and Play speaks the profile.
+  await speed.fill('1.6');
+  await save.click();
+  await expect(spinner).toHaveText('Loading the voice models');
+  await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'true');
+  voice.prepare('avasarala', 'ready', null);
+  await expect(spinner).toBeHidden();
+  await expect(page.locator(PLAY)).toHaveAttribute('aria-disabled', 'false');
+  await page.locator(PLAY).click();
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'avasarala',
+        preset: 'alba',
+        speed: 1.6,
+        pitch: 1,
+        enhance: false,
+        normalise: false
+      }
+    ]);
 });
 
 test('ACC-VOICE-166-ALWAYS-DEFAULT: deleting the marked default marks the next row default without a reload', async ({
@@ -2165,7 +2868,37 @@ test('ACC-VOICE-124-PROFILE-ROWS: Delete arms to Confirm and removes the profile
   );
 });
 
-test('ACC-VOICE-124-PROFILE-ROWS: a long profile name ellipsises clear of the row actions at 320 px', async ({
+test('ACC-VOICE-213-DELETE-ICON: Delete is a 24px ghost icon button showing the stock delete icon at rest and the word Confirm when armed', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const remove = page.locator(
+    `${PROFILE_ROW}[data-profile="dijkstra"] .jp-Dictation-profileDelete`
+  );
+  await expect(remove.locator('svg')).toHaveCount(1);
+  await expect(remove).toHaveAttribute('aria-label', 'Delete profile dijkstra');
+  const [width, height, background, border] = await remove.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [
+      style.width,
+      style.height,
+      style.backgroundColor,
+      style.borderTopWidth
+    ];
+  });
+  expect(width).toBe('24px');
+  expect(height).toBe('24px');
+  expect(background).toBe('rgba(0, 0, 0, 0)');
+  expect(border).toBe('0px');
+
+  await remove.click();
+  await expect(remove).toHaveText('Confirm');
+  await expect(remove.locator('svg')).toHaveCount(0);
+});
+
+test('ACC-VOICE-124-PROFILE-ROWS: a long profile name ellipsises inside the row at 320 px and the actions wrap below it', async ({
   page,
   baseURL
 }) => {
@@ -2188,17 +2921,104 @@ test('ACC-VOICE-124-PROFILE-ROWS: a long profile name ellipsises clear of the ro
 
   const profiled = page.locator(`${PROFILE_ROW}[data-profile="${longName}"]`);
   await profiled.scrollIntoViewIfNeeded();
-  const [name, actions] = await Promise.all([
+  const [name, actions, select] = await Promise.all([
     profiled.locator('.jp-Dictation-profileName').boundingBox(),
-    profiled.locator('.jp-Dictation-profileActions').boundingBox()
+    profiled.locator('.jp-Dictation-profileActions').boundingBox(),
+    profiled.locator('.jp-Dictation-profileSelect').boundingBox()
   ]);
   expect(name).not.toBeNull();
   expect(actions).not.toBeNull();
-  // The name shrinks and ellipsises; it stops at or before the actions, and the row holds.
-  expect(name!.x + name!.width).toBeLessThanOrEqual(actions!.x + 1);
+  // The name is cut inside its select; the actions sit on the second line under it.
+  expect(name!.x + name!.width).toBeLessThanOrEqual(
+    select!.x + select!.width + 1
+  );
+  expect(actions!.y).toBeGreaterThanOrEqual(select!.y + select!.height - 1);
   expect(
     await profiled.evaluate(node => node.scrollWidth - node.clientWidth)
   ).toBeLessThanOrEqual(1);
+});
+
+test('ACC-VOICE-179-NARROW-ROWS: at the 320 px card minimum every name keeps its first 8 characters, the actions move to a second line and no chip overlaps a radio', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles['a-very-long-profile-name-that-does-not-fit-the-row'] = {
+    source: 'predefined',
+    preset: 'anna',
+    speed: 1,
+    enhance: true,
+    normalise: true
+  };
+  voice.profiles.partless = {
+    source: 'clone',
+    clip: 'partless-clip',
+    speed: 1,
+    enhance: true,
+    normalise: true,
+    ref_enhance: false
+  };
+  await open(page, baseURL, voice);
+  await page.locator(BOARD).evaluate(node => {
+    (node as HTMLElement).style.width = '320px';
+  });
+
+  const rows = page.locator(PROFILE_ROW);
+  const count = await rows.count();
+  expect(count).toBe(5);
+  for (let index = 0; index < count; index++) {
+    const profiled = rows.nth(index);
+    await profiled.scrollIntoViewIfNeeded();
+    const layout = await profiled.evaluate(row => {
+      const name = row.querySelector<HTMLElement>('.jp-Dictation-profileName')!;
+      const actions = row.querySelector<HTMLElement>(
+        '.jp-Dictation-profileActions'
+      )!;
+      const select = row.querySelector<HTMLElement>(
+        '.jp-Dictation-profileSelect'
+      )!;
+      const chip = row.querySelector<HTMLElement>(
+        '.jp-Dictation-profileStatus'
+      )!;
+      // The readable width of the first 8 characters, in the name's own rendered font.
+      const text = name.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, Math.min(8, text.length));
+      const first8 = range.getBoundingClientRect().width;
+      // No status chip of any row may cover any Default radio.
+      const chipBox = chip.getBoundingClientRect();
+      const overlaps = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.jp-Dictation-profileDefault input'
+        )
+      ).some(radio => {
+        const box = radio.getBoundingClientRect();
+        return !(
+          chipBox.right <= box.left ||
+          chipBox.left >= box.right ||
+          chipBox.bottom <= box.top ||
+          chipBox.top >= box.bottom
+        );
+      });
+      return {
+        whole: name.scrollWidth <= name.clientWidth + 1,
+        width: name.getBoundingClientRect().width,
+        first8,
+        wrapped:
+          actions.getBoundingClientRect().top >=
+          select.getBoundingClientRect().bottom - 1,
+        overlaps,
+        overflow: row.scrollWidth - row.clientWidth
+      };
+    });
+    // The name is whole, or cut no shorter than its first 8 characters.
+    expect(layout.whole || layout.width >= layout.first8).toBe(true);
+    // The actions are on a second line under the name instead of squeezing it.
+    expect(layout.wrapped).toBe(true);
+    expect(layout.overlaps).toBe(false);
+    expect(layout.overflow).toBeLessThanOrEqual(1);
+  }
 });
 
 test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the editor settings under the typed name and adds its row', async ({
@@ -2311,7 +3131,7 @@ test('ACC-VOICE-128-REFENHANCE ACC-VOICE-129-OPTIONS-SAVE: Enhance reference sho
   await expect(option).toBeHidden();
 });
 
-test('ACC-VOICE-130-REFENHANCE-GATE: Play on a profile with reference enhancement and no VoiceFixer opens its licence dialog, speaks nothing, and Accept sends the reference enhancer acceptance', async ({
+test('ACC-VOICE-130-REFENHANCE-GATE: Play on a profile with reference enhancement and no VoiceFixer opens its licence dialog and speaks nothing until Accept and the download finish', async ({
   page,
   baseURL
 }) => {
@@ -2328,7 +3148,7 @@ test('ACC-VOICE-130-REFENHANCE-GATE: Play on a profile with reference enhancemen
   ).toHaveText('Not downloaded');
 
   await page.locator(PLAY).click();
-  const dialog = page.locator(`${CARD} .jp-Dictation-voiceDialog`);
+  const dialog = page.locator('.jp-Dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.jp-Dictation-voiceDialogModel')).toHaveText(
     'VoiceFixer reference enhancer by Haohe Liu'
@@ -2341,14 +3161,29 @@ test('ACC-VOICE-130-REFENHANCE-GATE: Play on a profile with reference enhancemen
   expect(voice.configured).toEqual([]);
   expect(voice.spoken).toEqual([]);
 
-  const accept = dialog.locator('.jp-Dictation-voicePlay');
+  const accept = dialog.locator('.jp-mod-accept');
   await expect(accept).toBeDisabled();
   await dialog.locator('.jp-Dictation-voiceAgree input').check();
   await accept.click();
   await expect
     .poll(() => voice.configured)
     .toEqual([{ model: 'refenhancer', accept_licence: true }]);
-  expect(voice.spoken).toEqual([]);
+  // The download finishes and the Play speaks, with no second press (ACC-VOICE-180).
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'setrakian',
+        clip: 'setrakian-clip',
+        candidate: 1,
+        ref_enhance: true,
+        speed: 1,
+        pitch: 1,
+        enhance: true,
+        normalise: true
+      }
+    ]);
 });
 
 test('ACC-VOICE-131-DISCARD-PROMPT: a row switch with unsaved edits asks first; Keep editing keeps the edits and the selection, Discard changes loads the other row', async ({
@@ -2422,7 +3257,18 @@ test('ACC-VOICE-132-EMPTY-STATE: with no profiles the editor is live on the save
     .locator(`${EDITOR} textarea[aria-label="Description"]`)
     .fill('a calm narrator');
   await page.locator(PLAY).click();
-  await expect.poll(() => voice.spoken).toEqual([{ text: SAMPLE }]);
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        describe: 'a calm narrator',
+        speed: 1,
+        pitch: 1,
+        enhance: true,
+        normalise: true
+      }
+    ]);
 
   await page.locator(`${CARD} .jp-Dictation-profileNew`).click();
   const addRow = page.locator(`${CARD} .jp-Dictation-profileAdd`);
@@ -2453,4 +3299,417 @@ test('ACC-VOICE-132-EMPTY-STATE: with no profiles the editor is live on the save
     page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
   ).toHaveText('Editing naomi');
   await expect(save).toBeVisible();
+});
+
+test('ACC-VOICE-184-CALM-STATES: in both themes Unsaved changes uses the normal text colour at 4.5:1, the discard prompt the warn colour and the needed Upload clip mark the brand colour, and the aria-invalid mark stays', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  // A described profile with no clip makes the switch to Cloned clip the marked next step.
+  voice.profiles = { ...voice.profiles, narrator: { ...NARRATOR } };
+  voice.defaults = { ...voice.defaults, default_profile: 'narrator' };
+  await open(page, baseURL, voice);
+  const dirty = page.locator(`${EDITOR} .jp-Dictation-profileDirty`);
+  const prompt = page.locator(`${CARD} .jp-Dictation-profilePrompt`);
+  const upload = page
+    .locator(`${EDITOR} [data-source-field="clone"] button`)
+    .filter({ hasText: 'Upload clip' });
+
+  // A normal edit, and the next-step mark of a Cloned clip with no clip.
+  await page.locator(`${EDITOR} .jp-Dictation-voiceEnhance input`).uncheck();
+  await page.locator(`${SOURCE}[value="clone"]`).check();
+  await expect(dirty).toBeVisible();
+  await expect(upload).toHaveAttribute('aria-invalid', 'true');
+
+  for (const theme of ['JupyterLab Dark', 'JupyterLab Light']) {
+    await page.theme.setTheme(theme);
+    await expect(dirty).toBeVisible();
+
+    // The label's colour, and its contrast against the first painted surface behind it.
+    const label = await dirty.evaluate(element => {
+      const probe = (variable: string) => {
+        const span = document.createElement('span');
+        span.style.color = `var(${variable})`;
+        element.parentElement!.appendChild(span);
+        const colour = getComputedStyle(span).color;
+        span.remove();
+        return colour;
+      };
+      const rgb = (colour: string) =>
+        colour
+          .match(/[\d.]+/g)!
+          .slice(0, 3)
+          .map(Number);
+      const luminance = (colour: number[]) => {
+        const [r, g, b] = colour.map(value => {
+          const channel = value / 255;
+          return channel <= 0.03928
+            ? channel / 12.92
+            : Math.pow((channel + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      let node: Element | null = element;
+      let surface = 'rgba(0, 0, 0, 0)';
+      while (node && surface === 'rgba(0, 0, 0, 0)') {
+        surface = getComputedStyle(node).backgroundColor;
+        node = node.parentElement;
+      }
+      const [light, dark] = [
+        luminance(rgb(getComputedStyle(element).color)),
+        luminance(rgb(surface))
+      ].sort((a, b) => b - a);
+      return {
+        colour: getComputedStyle(element).color,
+        normal: probe('--jp-ui-font-color1'),
+        contrast: (light + 0.05) / (dark + 0.05)
+      };
+    });
+    expect(label.colour, theme).toBe(label.normal);
+    expect(label.contrast, theme).toBeGreaterThanOrEqual(4.5);
+
+    // A row switch with unsaved edits asks first; the prompt warns.
+    await page
+      .locator(
+        `${PROFILE_ROW}[data-profile="avasarala"] .jp-Dictation-profileSelect`
+      )
+      .click();
+    await expect(prompt).toBeVisible();
+    const warning = await prompt.evaluate(element => {
+      const probe = (variable: string) => {
+        const span = document.createElement('span');
+        span.style.color = `var(${variable})`;
+        element.parentElement!.appendChild(span);
+        const colour = getComputedStyle(span).color;
+        span.remove();
+        return colour;
+      };
+      return {
+        border: getComputedStyle(element).borderLeftColor,
+        warn: probe('--jp-warn-color1')
+      };
+    });
+    expect(warning.border, theme).toBe(warning.warn);
+    await prompt.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(prompt).toBeHidden();
+
+    const mark = await upload.evaluate(element => {
+      const probe = (variable: string) => {
+        const span = document.createElement('span');
+        span.style.color = `var(${variable})`;
+        element.parentElement!.appendChild(span);
+        const colour = getComputedStyle(span).color;
+        span.remove();
+        return colour;
+      };
+      return {
+        border: getComputedStyle(element).borderTopColor,
+        brand: probe('--jp-brand-color1')
+      };
+    });
+    expect(mark.border, theme).toBe(mark.brand);
+  }
+});
+
+test('ACC-VOICE-185-ONE-PRIMARY: Save is outlined like New profile while Play alone is filled with the brand colour, in both themes', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const save = page.locator(`${EDITOR} .jp-Dictation-profileSave`);
+  const play = page.locator(PLAY);
+  const newProfile = page.locator(`${CARD} .jp-Dictation-profileNew`);
+  const read = (locator: typeof save) =>
+    locator.evaluate(element => {
+      const probe = (variable: string) => {
+        const span = document.createElement('span');
+        span.style.color = `var(${variable})`;
+        element.parentElement!.appendChild(span);
+        const colour = getComputedStyle(span).color;
+        span.remove();
+        return colour;
+      };
+      return {
+        background: getComputedStyle(element).backgroundColor,
+        brand: probe('--jp-brand-color1')
+      };
+    });
+
+  for (const theme of ['JupyterLab Dark', 'JupyterLab Light']) {
+    await page.theme.setTheme(theme);
+    const [saveStyle, playStyle, newStyle] = await Promise.all([
+      read(save),
+      read(play),
+      read(newProfile)
+    ]);
+    expect(saveStyle.background, theme).toBe(newStyle.background);
+    expect(saveStyle.background, theme).not.toBe(saveStyle.brand);
+    expect(playStyle.background, theme).toBe(playStyle.brand);
+  }
+});
+
+test('ACC-VOICE-186-PRESET-WORDS: the Anna and Alba picker entries read female and carry no history words', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const preset = page.locator(`${EDITOR} select[aria-label="Preset"]`);
+
+  await expect(preset.locator('option[value="anna"]')).toHaveText(
+    'Anna - female - female'
+  );
+  await expect(preset.locator('option[value="alba"]')).toHaveText(
+    'Alba - female - female'
+  );
+});
+
+test('ACC-VOICE-187-MODEL-FACTS: each row reads licence and size in the transcription form, and LavaSR and VoiceFixer name the option that needs them', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+
+  await expect(
+    row(page, 'core').locator('.jp-Dictation-voiceModelFacts')
+  ).toHaveText('CC BY 4.0 weights · 615.0 MB');
+  await expect(
+    row(page, 'enhancer').locator('.jp-Dictation-voiceModelFacts')
+  ).toHaveText('CC BY 4.0 weights · 56.5 MB · Enable enhancer');
+  await expect(
+    row(page, 'refenhancer').locator('.jp-Dictation-voiceModelFacts')
+  ).toHaveText('CC BY 4.0 weights · 415.5 MB · Enhance reference clip');
+});
+
+test('ACC-VOICE-189-DARK-DIVIDERS: the row dividers and the line above the editor use the layout step that stays visible in both themes', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+
+  for (const theme of ['JupyterLab Dark', 'JupyterLab Light']) {
+    await page.theme.setTheme(theme);
+    const divider = await page.evaluate(
+      ({ card, editor }) => {
+        const probe = (element: Element, variable: string) => {
+          const span = document.createElement('span');
+          span.style.color = `var(${variable})`;
+          element.parentElement!.appendChild(span);
+          const colour = getComputedStyle(span).color;
+          span.remove();
+          return colour;
+        };
+        const surface = document.querySelector(card)!;
+        const row = document.querySelector(
+          `${card} .jp-Dictation-voiceModel[data-group="enhancer"]`
+        )!;
+        const line = document.querySelector(editor)!;
+        return {
+          row: getComputedStyle(row).borderTopColor,
+          editor: getComputedStyle(line).borderTopColor,
+          layout2: probe(surface, '--jp-layout-color2'),
+          border3: probe(surface, '--jp-border-color3'),
+          background: getComputedStyle(surface).backgroundColor
+        };
+      },
+      { card: CARD, editor: EDITOR }
+    );
+    expect(divider.row, theme).toBe(divider.layout2);
+    expect(divider.editor, theme).toBe(divider.layout2);
+    if (theme === 'JupyterLab Dark') {
+      expect(divider.layout2, theme).not.toBe(divider.background);
+    } else {
+      // Light keeps the previous colour.
+      expect(divider.layout2, theme).toBe(divider.border3);
+    }
+  }
+});
+
+test('ACC-VOICE-190-CANDIDATE-TIP: each candidate square shows its time range on hover as the title, equal to its accessible label', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  await page
+    .locator(`${EDITOR} input.jp-Dictation-voiceFile`)
+    .setInputFiles(WAV);
+  const squares = page.locator(
+    `${EDITOR} [data-source-field="clone"] [role="group"][aria-label="Reference candidate"] button`
+  );
+  await expect(squares).toHaveCount(3);
+
+  const pairs = await squares.evaluateAll(elements =>
+    elements.map(element => ({
+      title: element.getAttribute('title'),
+      label: element.getAttribute('aria-label')
+    }))
+  );
+  for (const pair of pairs) {
+    expect(pair.title).toMatch(/^Candidate \d, [\d.]+-[\d.]+ s$/);
+    expect(pair.title).toBe(pair.label);
+  }
+});
+
+test('ACC-VOICE-192-DOWNLOAD-BARS: each bar is a labelled progressbar with its value, and parallel bars start at the same x', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.status = downloading();
+  voice.status.enhancer = {
+    ...group('running', ENHANCER_TOTAL),
+    done: 42400017
+  };
+  await open(page, baseURL, voice);
+
+  const core = row(page, 'core').locator('.jp-Dictation-voiceTrack');
+  const enhancer = row(page, 'enhancer').locator('.jp-Dictation-voiceTrack');
+  await expect(core).toHaveAttribute('role', 'progressbar');
+  await expect(core).toHaveAttribute(
+    'aria-label',
+    'VelvetVoice small download'
+  );
+  await expect(core).toHaveAttribute('aria-valuenow', '33');
+  await expect(enhancer).toHaveAttribute(
+    'aria-label',
+    'LavaSR enhancer download'
+  );
+  await expect(enhancer).toHaveAttribute('aria-valuenow', '75');
+
+  const [one, other] = await Promise.all([
+    core.boundingBox(),
+    enhancer.boundingBox()
+  ]);
+  expect(one).not.toBeNull();
+  expect(other).not.toBeNull();
+  expect(Math.abs(one!.x - other!.x)).toBeLessThanOrEqual(1);
+});
+
+test('ACC-VOICE-193-SAMPLE-LINE: the standard speech line is neutral, and the field returns to it when emptied', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const text = page.locator(`${CARD} textarea[aria-label="Text to speak"]`);
+  await expect(text).toHaveValue('This is a sample of the selected voice.');
+
+  await text.fill('   ');
+  await page.locator(`${CARD} .jp-AudioSettings-cardHeader`).click();
+  await expect(text).toHaveValue('This is a sample of the selected voice.');
+});
+
+test('ACC-VOICE-194-NEW-VOICE: with no profile the editor caption reads Editing new voice', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles = {};
+  await open(page, baseURL, voice);
+
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
+  ).toHaveText('Editing new voice');
+});
+
+test('ACC-VOICE-195-STYLE-PROFILE: the editor shows the style hint with a live word count, blocks Save over 100 words, and a saved hint reads back after a reload', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const style = page.locator(`${EDITOR} textarea[aria-label="Style hint"]`);
+  const count = page.locator(`${EDITOR} .jp-Dictation-styleCount`);
+  const save = page.locator(`${EDITOR} .jp-Dictation-profileSave`);
+  await expect(style).toHaveValue('');
+  await expect(count).toHaveText('0 / 100 words');
+
+  await style.fill('warm, measured and slow');
+  await expect(count).toHaveText('4 / 100 words');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect
+    .poll(() => voice.profileSaves)
+    .toEqual([
+      {
+        name: 'setrakian',
+        config: {
+          source: 'clone',
+          clip: 'setrakian-clip',
+          candidate: 1,
+          speed: 1,
+          pitch: 1,
+          enhance: true,
+          normalise: true,
+          ref_enhance: false,
+          style: 'warm, measured and slow'
+        }
+      }
+    ]);
+
+  await page.reload();
+  await expect(page.locator(MIC)).toBeVisible();
+  await page.locator(GEAR).click();
+  await expect(page.locator(`${CARD} .jp-Dictation-voiceBody`)).toBeVisible();
+  await expect(style).toHaveValue('warm, measured and slow');
+  await expect(count).toHaveText('4 / 100 words');
+
+  await style.fill(
+    Array.from({ length: 101 }, (_, index) => `w${index}`).join(' ')
+  );
+  await expect(count).toHaveText('101 / 100 words');
+  await expect(style).toHaveAttribute('aria-invalid', 'true');
+  await expect(save).toBeDisabled();
+  expect(voice.profileSaves).toHaveLength(1);
+});
+
+test('ACC-VOICE-196-STYLE-SPEAK: the card recommends the selected profile style, neutral when none, and Play sends it', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles.avasarala.style = 'dry and precise';
+  await open(page, baseURL, voice);
+  const recommended = page.locator(`${EDITOR} .jp-Dictation-styleApplied`);
+
+  // The default selection, setrakian, stores no hint: neutral.
+  await expect(recommended).toHaveText('Recommended style: neutral');
+
+  await page
+    .locator(
+      `${PROFILE_ROW}[data-profile="avasarala"] .jp-Dictation-profileSelect`
+    )
+    .click();
+  await expect(recommended).toHaveText('Recommended style: dry and precise');
+
+  // Play sends the stored hint with the speak request.
+  await page.locator(PLAY).click();
+  await expect
+    .poll(() => voice.spoken)
+    .toEqual([
+      {
+        text: SAMPLE,
+        profile: 'avasarala',
+        preset: 'alba',
+        speed: 1.2,
+        pitch: 1,
+        enhance: false,
+        normalise: false,
+        style: 'dry and precise'
+      }
+    ]);
+
+  // An unsaved hint is the style the next Play carries.
+  await page
+    .locator(`${EDITOR} textarea[aria-label="Style hint"]`)
+    .fill('warm and measured');
+  await expect(recommended).toHaveText('Recommended style: warm and measured');
+  await page.locator(PLAY).click();
+  await expect.poll(() => voice.spoken.length).toBe(2);
+  expect(voice.spoken[1].style).toBe('warm and measured');
 });

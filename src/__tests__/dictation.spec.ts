@@ -34,8 +34,7 @@ jest.mock('@jupyterlab/apputils', () => ({
     dismiss: jest.fn(),
     error: jest.fn(),
     info: jest.fn()
-  },
-  Clipboard: { copyToSystem: jest.fn() }
+  }
 }));
 jest.mock('@jupyterlab/fileeditor', () => ({ IEditorTracker: {} }));
 jest.mock('@jupyterlab/notebook', () => ({ INotebookTracker: {} }));
@@ -1204,6 +1203,31 @@ describe('ACC-TEXT-70-DRAFT: the draft frame', () => {
     expect(labels()).toEqual([]);
     expect(Notification.info).not.toHaveBeenCalled();
     await end();
+  });
+
+  it('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, two segments and a draft show one no-active-input message, never the dictated text; a new dictation shows it again', async () => {
+    const { commands, socket, end } = await dictate();
+    input.blur();
+    socket.receive({ type: 'text', text: 'remember the milk' });
+    socket.receive({ type: 'draft', text: 'the' });
+    socket.receive({ type: 'text', text: 'and eggs' });
+    expect((Notification.info as jest.Mock).mock.calls).toEqual([
+      ['No active input']
+    ]);
+    await end();
+
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const next = FakeSocket.last!;
+    next.open();
+    next.receive({ type: 'status', state: 'listening' });
+    next.receive({ type: 'text', text: 'again' });
+    expect((Notification.info as jest.Mock).mock.calls).toEqual([
+      ['No active input'],
+      ['No active input']
+    ]);
+    await commands.execute(TOGGLE_COMMAND);
+    next.receive({ type: 'status', state: 'stopped' });
   });
 
   it('a draft shows in the label at the focused terminal, and nothing goes to the shell', async () => {

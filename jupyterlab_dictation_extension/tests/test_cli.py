@@ -8,8 +8,12 @@ import json
 import os
 import re
 import shutil
+import socket
+import subprocess
 import sys
+import time
 import tomllib
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -827,11 +831,13 @@ def voice_download(voice_data, monkeypatch):
 
 @pytest.fixture
 def voice_runner(voice_ready, monkeypatch):
-    """Stand in for the worker: record each request and answer with a WAV path; patched before the server starts."""
+    """Stand in for the worker: record each speak request and answer with a WAV path, the preparation requests a
+    save starts unrecorded; patched before the server starts."""
     requests = []
 
     def run(self, request):
-        requests.append(request)
+        if request["action"] == "speak":
+            requests.append(request)
         return {"id": request["id"], "ok": True, "path": str(voice_ready / "voice.wav"), "seconds": 1.0}
 
     monkeypatch.setattr(VoiceManager, "_run_worker", run)
@@ -933,7 +939,7 @@ async def test_voice_speak_uses_the_profile_and_the_flag_overrides_acc_voice_117
     code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--json")
 
     assert code == 0, err
-    assert json.loads(out) == {"path": str(voice_ready / "voice.wav"), "seconds": 1.0}
+    assert json.loads(out) == {"path": str(voice_ready / "voice.wav"), "seconds": 1.0, "style": "neutral"}
     assert voice_runner[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (voice_runner[0]["speed"], voice_runner[0]["enhance"]) == (1.2, False)
 
@@ -981,7 +987,7 @@ async def test_voice_profile_voices_are_a_preset_a_description_or_a_clip_acc_voi
         if path == f"{cli.API}/voice/clips?name=voice.wav":
             return 200, {"clip_id": "uploaded-1", "duration": 3.0, "candidates": [{"index": 1}, {"index": 2}]}
         if path == f"{cli.API}/voice/speak":
-            return 200, {"path": "voice.wav", "seconds": 1.0}
+            return 200, {"path": "voice.wav", "seconds": 1.0, "style": "neutral"}
         return 200, {**body, "status": "ready"}
 
     monkeypatch.setattr(cli, "_call", record)
@@ -1024,7 +1030,9 @@ async def test_voice_normalise_flags_are_sent_on_speak_and_profile_add_acc_voice
 
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         calls.append((method, path, body))
-        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a speak and a profile answer
+        if path == f"{cli.API}/voice/speak":
+            return 200, {"path": "voice.wav", "seconds": 1.0, "style": "neutral"}
+        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a profile answer
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1047,7 +1055,9 @@ async def test_voice_ref_enhance_flags_are_sent_on_speak_and_profile_add_acc_voi
 
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         calls.append((method, path, body))
-        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a speak and a profile answer
+        if path == f"{cli.API}/voice/speak":
+            return 200, {"path": "voice.wav", "seconds": 1.0, "style": "neutral"}
+        return 200, {"path": "voice.wav", "seconds": 1.0, "status": "unconfigured"}  # a profile answer
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1068,7 +1078,7 @@ async def test_voice_speak_without_a_profile_sends_none_acc_voice_125_default_pr
 
     def record(method, path, body=None, timeout=10, refusals=(), raw=None):
         sent.append(body)
-        return 200, {"path": "voice.wav", "seconds": 1.0}
+        return 200, {"path": "voice.wav", "seconds": 1.0, "style": "neutral"}
 
     monkeypatch.setattr(cli, "_call", record)
 
@@ -1383,3 +1393,353 @@ def test_the_new_help_texts_name_their_flags(capsys):
         text = capsys.readouterr().out
         assert done.value.code == 0
         assert all(flag in text for flag in flags), argv
+
+
+# ---- ACC-VOICE-197-STYLE-CLI ----
+
+
+async def test_voice_style_is_sent_on_speak_and_profile_add_and_set_acc_voice_197_style_cli(capsys, monkeypatch):
+    calls = []
+
+    def record(method, path, body=None, timeout=10, refusals=(), raw=None):
+        calls.append((method, path, body))
+        if method == "GET":
+            return 200, {"chat-9": {}}  # voice profile set reads the saved profile first
+        return 200, {"path": "voice.wav", "seconds": 1.0, "style": "warm", "status": "ready"}
+
+    monkeypatch.setattr(cli, "_call", record)
+
+    for argv, sent in [
+        (("voice", "speak", "--text", "Hello", "--style", " warm "), {"text": "Hello", "style": "warm"}),
+        (("voice", "profile", "add", "chat-9", "--style", "warm"), {"name": "chat-9", "style": "warm"}),
+        (("voice", "profile", "set", "chat-9", "--style", "warm"), {"name": "chat-9", "style": "warm"}),
+    ]:
+        code, out, err = await run(capsys, *argv)
+        assert code == 0, (argv, err)
+        assert calls[-1][2] == sent, argv
+
+    # The effective style is printed in the answer line and carried by --json; the flags are in each help.
+    code, out, err = await run(capsys, "voice", "speak", "--text", "Hello", "--style", "warm")
+    assert code == 0 and "style: warm" in out, err
+    code, out, err = await run(capsys, "voice", "speak", "--text", "Hello", "--json")
+    assert code == 0 and json.loads(out)["style"] == "warm", err
+    for argv in (["voice", "speak", "--help"], ["voice", "profile", "add", "--help"], ["voice", "profile", "set", "--help"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+        text = capsys.readouterr().out
+        assert "--style" in text and "at most 100 words" in text, argv
+
+    # Exactly the cap is accepted; one word more is refused before any request, on all three commands.
+    cap = " ".join(["word"] * 100)
+    assert (await run(capsys, "voice", "speak", "--text", "Hello", "--style", cap))[0] == 0
+    sent = len(calls)
+    for argv in (
+        ("voice", "speak", "--text", "Hello", "--style", cap + " word"),
+        ("voice", "profile", "add", "chat-9", "--style", cap + " word"),
+        ("voice", "profile", "set", "chat-9", "--style", cap + " word"),
+    ):
+        code, out, err = await run(capsys, *argv)
+        assert code == 1 and "at most 100 words" in err and "101" in err, argv
+    assert len(calls) == sent
+
+
+async def test_voice_style_is_stored_and_names_the_speech_style_acc_voice_197_style_cli(
+    voice_ready, voice_runner, voice_player, lab, capsys
+):
+    code, out, err = await run(capsys, "voice", "profile", "add", "chat-42", "--voice", "anna", "--style", "warm and slow")
+    assert code == 0 and '"style": "warm and slow"' in out, err
+
+    # The profile's stored hint applies, the request's hint overrides it, and the worker never hears either.
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello")
+    assert code == 0 and "style: warm and slow" in out, err
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--style", "urgent")
+    assert code == 0 and "style: urgent" in out, err
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--json")
+    assert code == 0 and json.loads(out)["style"] == "warm and slow", err
+    assert all("style" not in request for request in voice_runner)
+
+
+# ---- ACC-VOICE-199-PROFILE-EXPORT ----
+
+
+async def test_export_writes_the_profile_and_its_clip_as_a_zip_acc_voice_199_profile_export(voice_data, lab, capsys):
+    source = two_part_wav(voice_data)
+    clip = await upload(capsys, source)
+    code, out, err = await run(
+        capsys, "voice", "profile", "add", "chat-42", "--clip-id", clip["clip_id"], "--candidate", "2",
+        "--speed", "1.2", "--pitch", "0.9", "--no-enhancer", "--no-normalise", "--ref-enhance",
+        "--style", "warm and slow",
+    )
+    assert code == 0, err
+    output = voice_data / "chat-42.zip"
+
+    code, out, err = await run(capsys, "voice", "profile", "export", "chat-42", "--output", str(output))
+
+    assert code == 0, err
+    with zipfile.ZipFile(output) as archive:
+        assert sorted(archive.namelist()) == ["clip", "profile.json"]
+        assert json.loads(archive.read("profile.json")) == {
+            "name": "chat-42", "source": "clone", "speed": 1.2, "pitch": 0.9, "enhance": False,
+            "normalise": False, "ref_enhance": True, "candidate": 2, "style": "warm and slow",
+        }
+        assert archive.read("clip") == source.read_bytes()
+    assert f"voice profile chat-42 exported to {output}" in out
+
+
+async def test_a_preset_profile_exports_without_a_clip_acc_voice_199_profile_export(voice_data, lab, capsys):
+    code, out, err = await run(capsys, "voice", "profile", "add", "narrator", "--voice", "anna")
+    assert code == 0, err
+    output = voice_data / "narrator.zip"
+
+    code, out, err = await run(capsys, "voice", "profile", "export", "narrator", "--output", str(output))
+
+    assert code == 0, err
+    with zipfile.ZipFile(output) as archive:
+        assert archive.namelist() == ["profile.json"]
+        assert json.loads(archive.read("profile.json")) == {
+            "name": "narrator", "source": "predefined", "preset": "anna", "speed": 1.0, "pitch": 1.0,
+            "enhance": True, "normalise": True,
+        }
+
+
+async def test_export_refuses_an_unknown_profile_acc_voice_199_profile_export(voice_data, lab, capsys):
+    output = voice_data / "missing.zip"
+
+    code, out, err = await run(capsys, "voice", "profile", "export", "missing", "--output", str(output))
+
+    assert code == 1
+    assert "there is no voice profile 'missing'" in err
+    assert not output.exists()
+
+
+# ---- ACC-VOICE-200-PROFILE-IMPORT ----
+
+
+async def test_import_creates_the_profile_and_uploads_its_clip_again_acc_voice_200_profile_import(
+    voice_data, lab, capsys, jp_fetch
+):
+    source = two_part_wav(voice_data)
+    clip = await upload(capsys, source)
+    code, out, err = await run(
+        capsys, "voice", "profile", "add", "chat-42", "--clip-id", clip["clip_id"], "--candidate", "2",
+        "--speed", "1.2", "--pitch", "0.9", "--no-enhancer", "--no-normalise", "--ref-enhance",
+        "--style", "warm and slow",
+    )
+    assert code == 0, err
+    archive = voice_data / "chat-42.zip"
+    assert (await run(capsys, "voice", "profile", "export", "chat-42", "--output", str(archive)))[0] == 0
+    assert (await run(capsys, "voice", "profile", "delete", "chat-42"))[0] == 0
+
+    code, out, err = await run(capsys, "voice", "profile", "import", str(archive))
+
+    assert code == 0, err
+    assert out.startswith("voice profile chat-42: ready - ")
+    profile = (await profile_list(capsys))["chat-42"]
+    assert re.fullmatch(r"[0-9a-f]{32}", profile["clip"]) and profile["clip"] != clip["clip_id"]
+    assert {key: profile[key] for key in (
+        "source", "speed", "pitch", "enhance", "normalise", "ref_enhance", "candidate", "style", "status",
+    )} == {
+        "source": "clone", "speed": 1.2, "pitch": 0.9, "enhance": False, "normalise": False,
+        "ref_enhance": True, "candidate": 2, "style": "warm and slow", "status": "ready",
+    }
+    answer = await jp_fetch(cli.API, "voice", "clips", profile["clip"], "audio")
+    assert answer.body == source.read_bytes()
+
+
+async def test_import_refuses_an_existing_name_and_force_replaces_it_acc_voice_200_profile_import(
+    voice_data, lab, capsys
+):
+    await run(capsys, "voice", "profile", "add", "chat-42", "--voice", "anna")
+    archive = voice_data / "chat-42.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr(
+            "profile.json",
+            json.dumps({"name": "chat-42", "source": "predefined", "preset": "alba", "speed": 1.3}),
+        )
+
+    code, out, err = await run(capsys, "voice", "profile", "import", str(archive))
+
+    assert code == 1 and "there is already a voice profile 'chat-42'" in err and "--force" in err
+    assert (await profile_list(capsys))["chat-42"]["preset"] == "anna"
+
+    code, out, err = await run(capsys, "voice", "profile", "import", str(archive), "--force", "--json")
+
+    assert code == 0, err
+    created = json.loads(out)
+    assert (created["name"], created["preset"], created["speed"], created["status"]) == (
+        "chat-42", "alba", 1.3, "ready",
+    )
+    assert (await profile_list(capsys))["chat-42"]["preset"] == "alba"
+
+
+async def test_a_malformed_zip_is_refused_before_any_request_acc_voice_200_profile_import(
+    capsys, tmp_path, monkeypatch
+):
+    calls = []
+
+    def record(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("a malformed zip sent a request")
+
+    monkeypatch.setattr(cli, "_call", record)
+    not_zip = tmp_path / "notes.zip"
+    not_zip.write_text("not a zip")
+    without_profile = tmp_path / "other.zip"
+    with zipfile.ZipFile(without_profile, "w") as archive:
+        archive.writestr("other", b"x")
+    bad_json = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad_json, "w") as archive:
+        archive.writestr("profile.json", "{")
+    without_name = tmp_path / "nameless.zip"
+    with zipfile.ZipFile(without_name, "w") as archive:
+        archive.writestr("profile.json", json.dumps({"source": "predefined"}))
+    clone_without_clip = tmp_path / "clone.zip"
+    with zipfile.ZipFile(clone_without_clip, "w") as archive:
+        archive.writestr("profile.json", json.dumps({"name": "clone", "source": "clone", "candidate": 1}))
+
+    for path, refusal in [
+        (not_zip, "not a voice profile zip"),
+        (without_profile, "holds no profile.json"),
+        (bad_json, "not JSON"),
+        (without_name, "no name"),
+        (clone_without_clip, "no clip entry"),
+    ]:
+        code, out, err = await run(capsys, "voice", "profile", "import", str(path))
+        assert code == 1 and refusal in err, (path, err)
+    assert calls == []
+
+
+# ---- ACC-VOICE-202-PORTABILITY-DOCS ----
+
+
+def test_profile_export_help_names_the_flags_and_an_example_acc_voice_202_portability_docs(capsys):
+    with pytest.raises(SystemExit) as done:
+        cli.main(["voice", "profile", "export", "--help"])
+
+    text = capsys.readouterr().out
+    assert done.value.code == 0
+    for term in ("NAME", "--output", "backup", "example", "voice profile export chat-42 --output chat-42.zip"):
+        assert term in text, term
+
+
+def test_profile_import_help_names_the_flags_the_force_meaning_and_an_example(capsys):
+    with pytest.raises(SystemExit) as done:
+        cli.main(["voice", "profile", "import", "--help"])
+
+    text = capsys.readouterr().out
+    assert done.value.code == 0
+    for term in ("FILE.zip", "--force", "--json", "replace", "example", "voice profile import chat-42.zip --force",
+                 "voice profile import chat-42.zip --json"):
+        assert term in text, term
+
+
+# ---- ACC-VOICE-201-PROFILE-ROUNDTRIP ----
+
+
+def second_lab(store):
+    """A second live Jupyter server over a voice store of its own, with its log.
+
+    The pytest-jupyter fixtures start one server, so the round trip's store without the profile is a second
+    server: JUPYTERLAB_DICTATION_VOICE_DIR points it at that store, and the CLI names it in its own environment
+    with JUPYTER_PORT. Never the live voice data directory."""
+    root = store / "root"
+    root.mkdir(parents=True)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    token = os.urandom(16).hex()
+    env = {key: value for key, value in os.environ.items() if key not in VARIABLES}
+    env.update(
+        JUPYTERLAB_DICTATION_VOICE_DIR=str(store / "voice"),
+        JUPYTER_CONFIG_DIR=str(store / "config"),
+        JUPYTER_RUNTIME_DIR=str(store / "runtime"),
+        # the working tree's extension plus the parent's import paths, for the vendored declared-but-uninstalled libraries
+        PYTHONPATH=os.pathsep.join(filter(None, (env.get("PYTHONPATH"), str(PROJECT)))),
+    )
+    log = (store / "server.log").open("wb")
+    server = subprocess.Popen(
+        [sys.executable, "-m", "jupyter", "server", "--no-browser", f"--ServerApp.port={port}",
+         "--ServerApp.port_retries=0", f"--ServerApp.token={token}", f"--ServerApp.root_dir={root}",
+         "--ServerApp.password="],
+        cwd=str(PROJECT), env=env, stdout=log, stderr=subprocess.STDOUT,
+    )
+    return server, log, {"port": port, "base_url": "/", "token": token, "root_dir": str(root)}
+
+
+def wait_for_store(record, log, deadline=60):
+    """The second store's profiles once its server answers, else the last failure and the log path; the CLI
+    environment must already name that server."""
+    end = time.time() + deadline
+    error = None
+    while time.time() < end:
+        try:
+            return cli._call("GET", f"{cli.API}/voice/profiles")[1]
+        except cli.Fail as failure:
+            error = failure
+            time.sleep(0.2)
+    raise AssertionError(f"the second server did not answer in {deadline} s: {error}; its log is {log.name}")
+
+
+async def test_an_exported_clone_imports_into_a_second_store_unchanged_acc_voice_201_profile_roundtrip(
+    voice_data, lab, servers, jp_fetch, capsys, monkeypatch
+):
+    source = two_part_wav(voice_data)
+    clip = await upload(capsys, source)
+    code, out, err = await run(
+        capsys, "voice", "profile", "add", "chat-42", "--clip-id", clip["clip_id"], "--candidate", "2",
+        "--speed", "1.2", "--pitch", "0.9", "--no-enhancer", "--no-normalise", "--ref-enhance",
+        "--style", "warm and slow",
+    )
+    assert code == 0, err
+    code, out, err = await run(
+        capsys, "voice", "profile", "add", "chat-whole", "--clip-id", clip["clip_id"], "--full-ref",
+        "--speed", "0.8", "--pitch", "1.1", "--style", "brisk",
+    )
+    assert code == 0, err
+    archives = {}
+    for name in ("chat-42", "chat-whole"):
+        archives[name] = voice_data / f"{name}.zip"
+        code, out, err = await run(capsys, "voice", "profile", "export", name, "--output", str(archives[name]))
+        assert code == 0, err
+    audio_a = (await jp_fetch(cli.API, "voice", "clips", clip["clip_id"], "audio")).body
+    assert audio_a == source.read_bytes()
+
+    server, log, record = second_lab(voice_data / "second")
+    try:
+        records = [json.loads(line) for line in (voice_data / "records.jsonl").read_text().splitlines()]
+        servers(*records, record)
+        monkeypatch.delenv("JUPYTERHUB_SERVICE_PREFIX")
+        monkeypatch.setenv("JUPYTER_PORT", str(record["port"]))
+        cli._server.cache_clear()  # the CLI cached the first server; name the second
+        assert await asyncio.to_thread(wait_for_store, record, log) == {}
+
+        for name, archive in archives.items():
+            code, out, err = await run(capsys, "voice", "profile", "import", str(archive))
+            assert code == 0, err
+            assert out.startswith(f"voice profile {name}: ready - "), out
+
+        status, profiles = await asyncio.to_thread(cli._call, "GET", f"{cli.API}/voice/profiles")
+        assert status == 200 and set(profiles) == set(archives)
+        part, whole = profiles["chat-42"], profiles["chat-whole"]
+        assert {key: part[key] for key in (
+            "source", "speed", "pitch", "enhance", "normalise", "ref_enhance", "candidate", "style", "status",
+        )} == {
+            "source": "clone", "speed": 1.2, "pitch": 0.9, "enhance": False, "normalise": False,
+            "ref_enhance": True, "candidate": 2, "style": "warm and slow", "status": "ready",
+        }
+        assert "full" not in part
+        assert {key: whole[key] for key in ("source", "speed", "pitch", "full", "style", "status")} == {
+            "source": "clone", "speed": 0.8, "pitch": 1.1, "full": True, "style": "brisk", "status": "ready",
+        }
+        assert "candidate" not in whole
+        for profile in (part, whole):
+            assert re.fullmatch(r"[0-9a-f]{32}", profile["clip"]) and profile["clip"] != clip["clip_id"]
+            status, audio_b = await asyncio.to_thread(
+                cli._call, "GET", f"{cli.API}/voice/clips/{profile['clip']}/audio", binary=True
+            )
+            assert (status, audio_b) == (200, audio_a)
+    finally:
+        server.terminate()
+        server.wait(timeout=30)
+        log.close()
+

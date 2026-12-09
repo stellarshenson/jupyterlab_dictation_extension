@@ -37,7 +37,7 @@ def worker(data, monkeypatch):
 
 
 class Player:
-    def play(self, path, mode):
+    def play(self, path, mode="queue"):
         pass
 
 
@@ -89,7 +89,13 @@ def test_a_profile_with_ref_enhance_enhances_once_and_clones_from_the_cache_acc_
     runtime.accept_licence()
     runtime.accept_licence("refenhancer")
     clip_id = clip(data, worker)
-    manager = VoiceManager(data, runner=lambda request: {"id": request["id"], "ok": True, **worker.speak(request)})
+    # Speak only: the preparation a save starts is ACC-VOICE-173's test, so here it does nothing.
+    manager = VoiceManager(
+        data,
+        runner=lambda request: {
+            "id": request["id"], "ok": True, **(worker.speak(request) if request["action"] == "speak" else {})
+        },
+    )
     manager.save_profile(
         "setrakian", {"source": "clone", "clip": clip_id, "candidate": 1, "enhance": False, "ref_enhance": True}
     )

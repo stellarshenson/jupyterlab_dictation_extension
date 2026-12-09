@@ -6,7 +6,6 @@ import {
 } from '@jupyterlab/application';
 
 import {
-  Clipboard,
   IToolbarWidgetRegistry,
   MainAreaWidget,
   Notification
@@ -87,6 +86,8 @@ interface ISession {
   last: string;
   /** The id of the progress notification; empty when none shows. */
   progress: string;
+  /** The no-active-input notification has shown in this dictation. */
+  noTarget: boolean;
   /** The server reported status listening; the floating panel shows from then. */
   listening: boolean;
   done: boolean;
@@ -257,7 +258,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     const focusedTerminal = (active: Element | null) =>
       terminals?.find(widget => widget.node.contains(active));
 
-    // Writes a segment where the focus is: an editor, a terminal, a text field, else a notification.
+    // Writes a segment where the focus is: an editor, a terminal, a text field; nowhere else,
+    // where one no-active-input message per dictation shows instead (ACC-TEXT-31-NOTARGET).
     const write = (current: ISession, text: string) => {
       const active = focused();
       // One space before a segment, unless the text before the caret ends in whitespace or an opener (text.ts).
@@ -308,16 +310,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
       if (written) {
         current.last = text;
         lastWritten = (lastWritten + text).slice(-2);
-      } else {
-        Notification.info(text, {
-          autoClose: false,
-          actions: [
-            {
-              label: trans.__('Copy'),
-              callback: () => Clipboard.copyToSystem(text)
-            }
-          ]
-        });
+      } else if (!current.noTarget) {
+        // One message per dictation, and no dictated text in it (ACC-TEXT-31-NOTARGET).
+        current.noTarget = true;
+        Notification.info('No active input');
       }
     };
 
@@ -536,6 +532,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         model,
         last: lastWritten,
         progress: '',
+        noTarget: false,
         listening: false,
         done: false,
         replay: null

@@ -297,6 +297,11 @@
   fill: currentcolor;
 }
 
+.jp-Dictation-profileDelete svg {
+  width: 14px;
+  height: 14px;
+}
+
 /* V07 draws the microphone at 12px too; the stopped panel keeps its 18px glyph */
 .jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped) svg {
   width: 12px;
@@ -353,6 +358,9 @@
   min-height: 26px;
   padding: 3px 10px;
   white-space: nowrap;
+
+  /* A facts text that wraps keeps the row compact (ACC-VOICE-103's one line). */
+  line-height: normal;
 }
 
 /* State and Download wrap as one unit and stay right-aligned */
@@ -364,7 +372,7 @@
 }
 
 .jp-Dictation-voiceModel + .jp-Dictation-voiceModel {
-  border-top: 1px solid var(--jp-border-color3);
+  border-top: 1px solid var(--jp-layout-color2);
 }
 
 .jp-Dictation-voiceModelName {
@@ -372,9 +380,15 @@
   font-weight: 600;
 }
 
+/* The facts fill the space between the name and the right group, so a longer facts text
+   wraps inside the row instead of pushing state and Download onto a second line
+   (ACC-VOICE-187 keeps ACC-VOICE-103's one line at the default width). */
 .jp-Dictation-voiceModelFacts {
+  flex: 1 1 8em;
+  min-width: 0;
   color: var(--jp-ui-font-color2);
   font-size: var(--jp-ui-font-size0);
+  white-space: normal;
 }
 
 .jp-Dictation-voiceModelState {
@@ -420,6 +434,20 @@
   padding: 0 10px 4px;
   color: var(--jp-ui-font-color2);
   font-size: var(--jp-ui-font-size0);
+}
+
+/* The card's own failure line under the Save row: a failed Save or Play shows here (DEF-VOICE-37). */
+.jp-Dictation-voiceFailure {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--jp-error-color1);
+  background: color-mix(
+    in srgb,
+    var(--jp-error-color1) 8%,
+    var(--jp-layout-color1)
+  );
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size1);
 }
 
 .jp-Dictation-voiceField {
@@ -496,13 +524,20 @@
   appearance: none;
 }
 
-/* The invalid edit: the control that blocks Save carries the error outline. */
+/* The invalid edit: the control that blocks Save carries the error outline. The Upload clip
+   mark is the next step, not an error, so it takes the brand colour (ACC-VOICE-184); its
+   aria-invalid attribute keeps the ACC-VOICE-164 marking. */
 .jp-Dictation-voiceSpeedInput[aria-invalid='true'],
 .jp-Dictation-voicePitchInput[aria-invalid='true'],
-.jp-Dictation-voiceTextarea[aria-invalid='true'],
-.jp-Dictation-profileAction[aria-invalid='true'] {
+.jp-Dictation-voiceTextarea[aria-invalid='true'] {
   border-color: var(--jp-error-color1);
   outline: 1px solid var(--jp-error-color1);
+  outline-offset: -1px;
+}
+
+.jp-Dictation-profileAction[aria-invalid='true'] {
+  border-color: var(--jp-brand-color1);
+  outline: 1px solid var(--jp-brand-color1);
   outline-offset: -1px;
 }
 
@@ -529,8 +564,9 @@
   white-space: nowrap;
 }
 
-.jp-Dictation-voicePlay,
-.jp-Dictation-profileSave {
+/* Play is the card's one filled button; Save is outlined like New profile
+   (ACC-VOICE-185). */
+.jp-Dictation-voicePlay {
   height: 24px;
   padding: 0 14px;
   border: 1px solid var(--jp-brand-color1);
@@ -544,20 +580,17 @@
 }
 
 .jp-Dictation-voicePlay[aria-disabled='true'],
-.jp-Dictation-voicePlay:disabled,
-.jp-Dictation-profileSave:disabled {
+.jp-Dictation-voicePlay:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.jp-Dictation-voicePlay:focus-visible,
-.jp-Dictation-profileSave:focus-visible {
+.jp-Dictation-voicePlay:focus-visible {
   outline: 1px solid var(--jp-brand-color1);
   outline-offset: 2px;
 }
 
-.jp-Dictation-voicePlay:hover:not(:disabled, [aria-disabled='true']),
-.jp-Dictation-profileSave:hover:not(:disabled) {
+.jp-Dictation-voicePlay:hover:not(:disabled, [aria-disabled='true']) {
   box-shadow: inset 0 0 0 1px var(--jp-layout-color0);
 }
 
@@ -671,6 +704,7 @@
 
 .jp-Dictation-profileHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding-right: 10px;
@@ -678,7 +712,7 @@
 
 .jp-Dictation-profileSelect {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 14em;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -693,9 +727,10 @@
   cursor: pointer;
 }
 
+/* The name keeps its first 8 characters when a long one has to be cut (ACC-VOICE-179). */
 .jp-Dictation-profileName {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 8ch;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -711,22 +746,90 @@
   white-space: nowrap;
 }
 
-/* The design system's state tag: outline in the state colour, uppercase text in font colour 1. */
+/* The design system's soft status chip: state-colour text on the same colour at 15%, with a
+   6px dot of the colour; no uppercase and no border (ACC-VOICE-212). */
 .jp-Dictation-profileStatus {
+  display: inline-flex;
   flex: none;
-  padding: 1px 7px;
-  border: 1px solid var(--jp-success-color1);
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border: 0;
   border-radius: 2px;
-  color: var(--jp-ui-font-color1);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  background: color-mix(in srgb, var(--jp-success-color1) 15%, transparent);
+  color: var(--jp-success-color1);
+  font-size: 11px;
   line-height: normal;
-  text-transform: uppercase;
 }
 
 .jp-Dictation-profileStatus[data-status='unconfigured'] {
-  border-color: var(--jp-warn-color1);
+  background: color-mix(in srgb, var(--jp-warn-color1) 15%, transparent);
+  color: var(--jp-warn-color1);
+}
+
+.jp-Dictation-profileStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+/* The design system's inline spinner: a 14px ring in the border colour with a brand-coloured arc,
+   turning every 0.8 s, beside the words of what runs (ACC-VOICE-174). */
+.jp-Dictation-spinner {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-spinner[hidden] {
+  display: none;
+}
+
+.jp-Dictation-spinnerRing {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--jp-border-color2);
+  border-top-color: var(--jp-brand-color1);
+  border-radius: 50%;
+  animation: jp-dictation-spin 0.8s linear infinite;
+}
+
+.jp-Dictation-spinnerText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-Dictation-spinner.jp-mod-error {
+  color: var(--jp-error-color1);
+}
+
+/* Under the profile row head, aligned with the profile name. */
+.jp-Dictation-profileRow > .jp-Dictation-spinner {
+  max-width: calc(100% - 20px);
+  margin: 0 10px 8px;
+}
+
+@keyframes jp-dictation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The actions and the status wrap together as one unit under a narrow name. */
+.jp-Dictation-profileTail {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
 
 .jp-Dictation-profileActions {
@@ -735,7 +838,6 @@
   align-items: center;
   gap: 10px;
   min-height: 24px;
-  margin-left: auto;
 }
 
 .jp-Dictation-profileDefault {
@@ -753,13 +855,38 @@
   cursor: pointer;
 }
 
-.jp-Dictation-profileDelete,
+/* Discard stays an outlined action; a row's Delete is a ghost icon button (ACC-VOICE-213). */
 .jp-Dictation-profileDiscard {
   min-width: 70px;
   border-color: var(--jp-error-color1);
 }
 
-/* The prompt before a row switch drops unsaved edits (ACC-VOICE-131), inline above the editor */
+.jp-Dictation-profileDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--jp-inverse-layout-color3);
+}
+
+.jp-Dictation-profileDelete:hover {
+  background: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-Dictation-profileDelete:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+/* The prompt before a row switch drops unsaved edits (ACC-VOICE-131), inline above the
+   editor; it warns, it does not report an error (ACC-VOICE-184). */
 .jp-Dictation-profilePrompt {
   display: flex;
   flex-wrap: wrap;
@@ -767,10 +894,10 @@
   gap: 8px;
   margin-top: 8px;
   padding: 6px 10px;
-  border-left: 2px solid var(--jp-error-color1);
+  border-left: 2px solid var(--jp-warn-color1);
   background: color-mix(
     in srgb,
-    var(--jp-error-color1) 8%,
+    var(--jp-warn-color1) 8%,
     var(--jp-layout-color1)
   );
   color: var(--jp-ui-font-color1);
@@ -782,6 +909,8 @@
 }
 
 .jp-Dictation-profileDelete.jp-mod-confirm {
+  width: auto;
+  padding: 0 8px;
   background: var(--jp-error-color1);
   color: var(--jp-layout-color0);
   font-weight: 600;
@@ -790,7 +919,7 @@
 .jp-Dictation-profileEditor {
   margin-top: 8px;
   padding: 2px 10px 10px;
-  border-top: 1px solid var(--jp-border-color3);
+  border-top: 1px solid var(--jp-layout-color2);
 }
 
 .jp-Dictation-profileEditorHead {
@@ -808,9 +937,10 @@
   font-weight: 650;
 }
 
+/* Normal editing state, not a failure: the words carry it in the text colour (ACC-VOICE-184). */
 .jp-Dictation-profileDirty {
   margin-left: auto;
-  color: var(--jp-error-color1);
+  color: var(--jp-ui-font-color1);
   font-size: var(--jp-ui-font-size0);
 }
 
@@ -929,34 +1059,9 @@
   padding-top: 4px;
 }
 
-/* The licence gate (ACC-VOICE-109), a dialog inside the card. */
-.jp-Dictation-voiceDialog {
-  position: absolute;
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  inset: 0;
-  padding: 16px;
-}
-
-.jp-Dictation-voiceScrim {
-  position: absolute;
-  inset: 0;
-  background: light-dark(rgb(0 0 0 / 45%), rgb(0 0 0 / 55%));
-}
-
-.jp-Dictation-voiceDialogCard {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+/* The licence gate (ACC-VOICE-188), a JupyterLab dialog like the Transcription card's. */
+.jp-Dictation-voiceLicenceBody {
   gap: 8px;
-  box-sizing: border-box;
-  width: min(430px, 100%);
-  padding: 12px 14px;
-  border: 1px solid var(--jp-border-color2);
-  border-radius: 2px;
-  background: var(--jp-layout-color1);
-  box-shadow: var(--jp-elevation-z8);
 }
 
 .jp-Dictation-voiceDialogHead {
@@ -999,7 +1104,7 @@
   color: var(--jp-error-color1);
 }
 
-.jp-Dictation-voiceDialogCard .jp-Dictation-voiceNote {
+.jp-Dictation-voiceLicenceBody .jp-Dictation-voiceNote {
   padding: 0;
 }
 
@@ -1014,29 +1119,6 @@
 .jp-Dictation-voiceAgree input {
   margin: 0;
   accent-color: var(--jp-brand-color1);
-}
-
-.jp-Dictation-voiceButtons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.jp-Dictation-voiceCancel {
-  height: 24px;
-  padding: 0 12px;
-  border: 1px solid var(--jp-border-color2);
-  border-radius: 2px;
-  background: var(--jp-layout-color1);
-  color: var(--jp-ui-font-color0);
-  font-family: inherit;
-  font-size: var(--jp-ui-font-size1);
-  cursor: pointer;
-}
-
-.jp-Dictation-voiceCancel:focus-visible {
-  outline: 1px solid var(--jp-brand-color1);
-  outline-offset: 1px;
 }
 
 /* Keyboard focus rings last, after every base control rule they refine. */

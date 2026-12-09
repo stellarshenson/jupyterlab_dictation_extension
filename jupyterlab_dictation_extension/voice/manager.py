@@ -7,7 +7,11 @@ part, is unconfigured: it speaks only with an inline voice and cannot be made th
 profile exists one is the default. A clip folder stays while a profile or the saved defaults name its
 clip; once a write drops the last reference, and at server start for uploads never saved and
 unchanged for SWEEP_AGE seconds, the folder goes to the trash or is deleted, by the server's
-delete_to_trash setting.
+delete_to_trash setting. A save of a configured profile, whose model groups are ready, prepares its
+voice in the worker in the background, so its next speak prepares nothing (ACC-VOICE-173). A profile
+also carries an optional style hint, trimmed and at most STYLE_WORDS words; it is metadata, stored and
+listed but never sent to the worker (ACC-VOICE-195). A speak request names the style that applies: its
+own hint, else the profile's, else "neutral", and the answer carries it (ACC-VOICE-196).
 """
 
 import io
@@ -36,12 +40,15 @@ KEEP = 20  # generated WAVs kept under OUTPUTS
 RECEIVED = "received"  # the uploaded file as received, in its clip folder
 CANDIDATES = "candidates.json"  # the candidate list of an upload, in its clip folder
 SWEEP_AGE = 3600  # seconds; the start sweep keeps a younger unsaved upload, which another server's user may be editing
+STYLE_WORDS = 100  # the cap of a profile's style hint
 log = logging.getLogger(__name__)
 SOURCES = ("predefined", "clone", "describe")
 PRESET_NAMES = {preset["name"] for preset in PRESETS}
 DEFAULT_VOICE = {
     "source": "predefined", "preset": DEFAULT_PRESET, "speed": 1.0, "pitch": 1.0, "enhance": True, "normalise": True,
 }
+# The steps of a voice preparation, in order, as the status names them.
+STEPS = {"load": "Loading the voice models", "clean": "Cleaning the reference clip"}
 
 
 class VoiceManager:
@@ -55,17 +62,21 @@ class VoiceManager:
         self.runner = runner or self._run_worker
         self._worker = None
         self._lock = threading.Lock()  # one worker request at a time
+        self._preparation = {}  # profile name to its voice preparation since the server started, kept in memory only
 
     def status(self):
-        return runtime.status()
+        """The runtime status and each saved profile's voice preparation since the server started: preparing with
+        the step that runs, ready, or failed with the error; a profile with no entry counts as ready."""
+        return {**runtime.status(), "preparation": {name: dict(entry) for name, entry in self._preparation.items()}}
 
     def configure(self, model, accept_licence=False):
         return runtime.configure(model, accept_licence)
 
     def reset(self, model):
-        """Delete one group's files and keep its licence acceptance; refused while a speech holds the worker."""
+        """Delete one group's files and keep its licence acceptance; refused while a speech or a voice preparation
+        holds the worker."""
         if not self._lock.acquire(blocking=False):
-            raise runtime.AlreadyRunning("a speech runs; reset the voice model after it ends")
+            raise runtime.AlreadyRunning("a speech or a voice preparation runs; reset the voice model after it ends")
         try:
             runtime.reset(model)
         finally:
@@ -125,7 +136,8 @@ class VoiceManager:
         return {**config, "pitch": config.get("pitch", 1.0), "status": "unconfigured" if self.lacks(config) else "ready"}
 
     def save_profile(self, name, payload):
-        """Save a profile; one with no voice, or a clip with no part, is kept and lists as unconfigured."""
+        """Save a profile; one with no voice, or a clip with no part, is kept and lists as unconfigured. A
+        configured one starts its voice preparation."""
         if not isinstance(name, str) or not name.strip():
             raise ValueError("a profile needs a name")
         config = self._config(payload, partial=True)
@@ -134,7 +146,37 @@ class VoiceManager:
         profiles[name] = config
         self._write(self.data / PROFILES, profiles)
         self._remove_clips(before - self._referenced())
+        self._prepare(name)
         return config
+
+    def _prepare(self, name):
+        """Start preparing a saved profile's voice in a background thread (ACC-VOICE-173). An unconfigured profile,
+        or one whose model groups are not ready, gets no entry: Play downloads the groups first. A newer save or a
+        delete replaces or drops the entry, and the older thread then stops before its next step."""
+        self._preparation.pop(name, None)
+        try:
+            resolved = self.resolve({"profile": name})
+            self._check(resolved)
+            resolved.pop("style")  # a prepare request carries no style either
+        except RuntimeError:
+            return
+        steps = ["load", "clean"] if resolved["voice"].get("ref_enhance") else ["load"]
+        entry = self._preparation[name] = {"state": "preparing", "step": STEPS[steps[0]], "error": None}
+        threading.Thread(target=self._run_preparation, args=(name, entry, steps, resolved), daemon=True).start()
+
+    def _run_preparation(self, name, entry, steps, resolved):
+        """The thread: one worker request per step; each holds the worker as a speech does, so a speech waits."""
+        try:
+            for step in steps:
+                if self._preparation.get(name) is not entry:
+                    return
+                entry.update(step=STEPS[step])
+                answer = self.runner({"id": uuid.uuid4().hex, "action": "prepare", "step": step, **resolved})
+                if not answer.get("ok"):
+                    raise RuntimeError(answer.get("error") or "the voice worker failed")
+            entry.update(state="ready", step=None)
+        except Exception as error:  # the thread has no caller to raise to; status reports the error
+            entry.update(state="failed", step=None, error=str(error))
 
     def delete_profile(self, name):
         """Delete a profile; a deleted default passes to the next profile in the list, or the previous one when it
@@ -147,6 +189,7 @@ class VoiceManager:
         names = list(profiles)
         del profiles[name]
         self._write(self.data / PROFILES, profiles)
+        self._preparation.pop(name, None)
         if saved.get("default_profile") == name:
             index = names.index(name)
             if len(names) > 1:
@@ -184,9 +227,10 @@ class VoiceManager:
                     log.warning("voice clip %s not removed: %s", folder, error)
 
     def save_clip(self, body, name=None):
-        """Decode an uploaded clip and keep the bytes as received beside its decoded copy and its silence-bounded
-        candidates. The received file is named received, with the extension of the client's file name only when
-        that extension is 1 to 5 ASCII letters or digits; the answer's path is its absolute path."""
+        """Decode an uploaded clip and keep the bytes as received beside its decoded copy and its
+        candidates cut in gaps between words. The received file is named received, with the extension of
+        the client's file name only when that extension is 1 to 5 ASCII letters or digits; the answer's
+        path is its absolute path."""
         pcm = decode(io.BytesIO(body))
         clip_id = uuid.uuid4().hex
         folder = self.clips_dir / clip_id
@@ -224,7 +268,9 @@ class VoiceManager:
         return {"clip_id": clip_id, "duration": duration, "candidates": candidates, "path": str(received.absolute())}
 
     def resolve(self, payload):
-        """The worker voice, speed and flags: inline, then the named profile, the default profile and the saved default."""
+        """The worker voice, speed and flags: inline, then the named profile, the default profile and the saved
+        default; and the style the speech is rephrased in: the request's hint over the profile's, else "neutral".
+        The style is metadata: no worker request carries it (ACC-VOICE-196)."""
         saved = self.defaults()
         name = payload.get("profile") or saved.get("default_profile")
         profile = {}
@@ -258,47 +304,59 @@ class VoiceManager:
             voice = {"type": "reference", "path": str(path), "ref_enhance": config["ref_enhance"]}
         else:
             voice = {"type": "describe", "description": config["description"]}
+        hint = str(payload.get("style") or "").strip()
+        style = hint or profile.get("style") or "neutral"
         return {
             "voice": voice, "speed": config["speed"], "pitch": config["pitch"], "enhance": config["enhance"],
-            "normalise": config["normalise"],
+            "normalise": config["normalise"], "style": style,
         }
 
     def speak(self, payload, player):
-        """Generate the text in the resolved voice and hand the WAV to the audio extension's player."""
+        """Generate the text in the resolved voice and hand the WAV to the audio extension's player; the answer
+        carries the style the speech is rephrased in (ACC-VOICE-196)."""
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("the text to speak is empty")
         resolved = self.resolve(payload)  # an unconfigured profile is refused whatever the model's state
+        self._check(resolved)
+        style = resolved.pop("style")  # for the caller, never for the worker
+        answer = self.runner({"id": uuid.uuid4().hex, "action": "speak", "text": text, **resolved})
+        if not answer.get("ok"):
+            raise RuntimeError(answer.get("error") or "the voice worker failed")
+        path = answer["path"]
+        state = player.play(path)
+        self._keep(state)
+        return {"path": path, "seconds": answer.get("seconds"), "style": style}
+
+    @staticmethod
+    def _check(resolved):
+        """Raise RuntimeError while a model group the resolved voice needs is not ready."""
         state = runtime.status()
         if not state["usable"]:
             raise RuntimeError("the voice model is not ready; configure it first")
-        request = {"id": uuid.uuid4().hex, "action": "speak", "text": text, **resolved}
-        if request["enhance"] and not state["enhancer"]["usable"]:
+        if resolved["enhance"] and not state["enhancer"]["usable"]:
             raise RuntimeError("the voice enhancer is not ready; configure it first")
-        if request["voice"].get("ref_enhance") and not (
+        if resolved["voice"].get("ref_enhance") and not (
             state["refenhancer"]["usable"] and state["refenhancer_licence_accepted"]
         ):
             raise RuntimeError(
                 f"reference enhancement needs the {REFENHANCER['name']}; download it and accept its licence, "
                 "or turn reference enhancement off"
             )
-        answer = self.runner(request)
-        if not answer.get("ok"):
-            raise RuntimeError(answer.get("error") or "the voice worker failed")
-        path = answer["path"]
-        player.play(path, mode="now")
-        self._keep()
-        return {"path": path, "seconds": answer.get("seconds")}
 
     def outputs(self):
         """The contents-root directory whose WAVs the audio extension plays."""
         return self.root_dir / OUTPUTS
 
-    def _keep(self):
-        """Drop all but the last generated WAVs."""
+    def _keep(self, state=None):
+        """Drop all but the last generated WAVs, except the ones the player's state still holds."""
+        held = set()
+        if state is not None:
+            held = {os.path.realpath(entry["path"]) for entry in state["playing"] + state["queue"]}
         files = sorted(self.outputs().glob("*.wav"), key=lambda path: path.stat().st_mtime, reverse=True)
         for path in files[KEEP:]:
-            path.unlink()
+            if os.path.realpath(path) not in held:
+                path.unlink()
 
     @staticmethod
     def _write(path, value):
@@ -320,7 +378,7 @@ class VoiceManager:
     def _config(self, payload, partial=False):
         """A stored voice config: the source, that source's fields, a positive speed and pitch, 1.0 when missing,
         and the enhancer and normalisation flags. partial, for a profile, keeps a config with no voice or a clip
-        with no part."""
+        with no part, and keeps its style hint trimmed, absent when empty and refused over STYLE_WORDS words."""
         if not isinstance(payload, dict):
             raise ValueError("a voice config must be an object")
         enhance = payload.get("enhance", True)
@@ -373,14 +431,33 @@ class VoiceManager:
                     raise ValueError("a candidate number starts at 1")
                 config["candidate"] = candidate
             # a clip with no part yet must exist all the same
+            folder = self.clips_dir / clip
             wav = f"candidate-{config['candidate']}.wav" if "candidate" in config else "full.wav"
-            if not (self.clips_dir / clip / wav).is_file():
-                raise ValueError(f"the clip file {wav} is missing; upload the clip again or use the Full clip (--full)")
+            if not (folder / wav).is_file():
+                listed = (
+                    json.loads((folder / CANDIDATES).read_text("utf-8"))
+                    if (folder / CANDIDATES).is_file() else None
+                )
+                if listed is not None and "candidate" in config:
+                    if not listed:
+                        raise ValueError("the clip has no part cut at silence; use the Full clip instead")
+                    raise ValueError(
+                        f"the clip has no part {config['candidate']}; it has {len(listed)} part"
+                        f"{'' if len(listed) == 1 else 's'}; use the Full clip instead"
+                    )
+                raise ValueError(f"the clip file {wav} is missing; choose the Full clip or upload the clip again")
         else:
             description = str(payload.get("description") or "").strip()
             if not description:
                 raise ValueError("a described voice needs a description")
             config["description"] = description
+        if partial:  # a profile's style hint; the saved defaults carry none
+            hint = str(payload.get("style") or "").strip()
+            words = len(hint.split())
+            if words > STYLE_WORDS:
+                raise ValueError(f"a style hint holds at most {STYLE_WORDS} words; this one has {words}")
+            if hint:
+                config["style"] = hint
         return config
 
     @staticmethod

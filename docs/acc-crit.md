@@ -560,11 +560,15 @@ Where the transcribed text is written
   - test: galata text.spec.ts: focus the file browser filter input, deliver a transcript, assert the input value holds it
   - log: 2026-11-22T11:19:02Z @kj added
   - log: 2026-11-24T00:16:37Z @kj closed
-- [x] `ACC-TEXT-31-NOTARGET` **No text target keeps the text** - MEDIUM; when nothing that takes text has focus, the text shows in a notification with a Copy action
-  - evidence: Jest src/__tests__/text.spec.ts 1 test with ACC-TEXT-31-NOTARGET in the title passed (suite 70 of 70 passed); Galata ui-tests/tests/text.spec.ts:148 passed (suite 46 of 46 passed); build dictation 0.1.28 with audio 1.0.29 in the runner; log /home/lab/workspace/private/jupyterlab/jupyterlab_dictation_extension/tmp/workflows/closeout/logs/dictation-jest-junit.xml /home/lab/workspace/private/jupyterlab/jupyterlab_dictation_extension/tmp/workflows/review3/round-1/logs/galata-run-1.log
-  - test: galata text.spec.ts: focus nothing that takes text, deliver a transcript, assert a notification with the text and a Copy action
+- [x] `ACC-TEXT-31-NOTARGET` **Dictated text never shows in a notification** - MEDIUM; dictated text and draft words never appear in a notification; with nothing that takes text in focus, one notification per dictation session says 'no active input'; it carries no dictated text
+  - evidence: Jest ACC-TEXT-31-NOTARGET (two no-target segments give one 'No active input', a draft gives none, a new session repeats it) and Galata text.spec.ts:253 (two transcripts, exactly one message, no dictated text); Jest 212/212, Galata 160/160, build and lint green
+  - test-tags: UNIT, FUNCTIONAL
+  - test: galata text.spec.ts: focus nothing that takes text, deliver two transcripts, assert no notification carries the text and exactly one 'no active input' message appears
   - log: 2026-11-22T11:19:02Z @kj added
   - log: 2026-11-24T00:16:37Z @kj closed
+  - log: 2026-12-08T14:20:37Z @kj reopened: reopened: owner changed the no-target rule 2026-12-08 - no dictated text in notifications; evidence retired: Jest src/__tests__/text.spec.ts 1 test with ACC-TEXT-31-NOTARGET in the title passed (suite 70 of 70 passed); Galata ui-tests/tests/text.spec.ts:148 passed (suite 46 of 46 passed); build dictation 0.1.28 with audio 1.0.29 in the runner; log /home/lab/workspace/private/jupyterlab/jupyterlab_dictation_extension/tmp/workflows/closeout/logs/dictation-jest-junit.xml /home/lab/workspace/private/jupyterlab/jupyterlab_dictation_extension/tmp/workflows/review3/round-1/logs/galata-run-1.log
+  - log: 2026-12-08T14:20:38Z @kj edited title "No text target keeps the text" -> "Dictated text never shows in a notification"; text "when nothing that takes text has focus, the text shows in a notification with a Copy action" -> "dictated text and draft words never appear in a notification; with nothing that takes text in focus, one notification per dictation session says 'no active input'; it carries no dictated text"; test "galata text.spec.ts: focus nothing that takes text, deliver a transcript, assert a notification with the text and a Copy action" -> "galata text.spec.ts: focus nothing that takes text, deliver two transcripts, assert no notification carries the text and exactly one 'no active input' message appears"; test-tags added "UNIT, FUNCTIONAL"
+  - log: 2026-12-08T14:58:05Z @kj closed
 - [x] `ACC-TEXT-48-OPENER` **No space after an opening bracket or quote** - MEDIUM; a dictated segment gets no leading space when the character before the caret is ( [ { " or '; a double quote preceded by a word character is a closing one and gives the segment its space; after any other character that is not whitespace it gets one space
   - evidence: Jest src/__tests__/text.spec.ts 1 test with ACC-TEXT-48-OPENER in the title passed (suite 70 of 70 passed); build dictation 0.1.28; log /home/lab/workspace/private/jupyterlab/jupyterlab_dictation_extension/tmp/workflows/closeout/logs/dictation-jest-junit.xml
   - mechanism: 2026-11-26T15:39:12Z @kj spaced() adds one space only when the text before the caret ends in a character outside whitespace and ( [ { " ', or in a double quote preceded by a word character, a closing one that gives the segment its space
@@ -639,6 +643,28 @@ Where the transcribed text is written
   - log: 2026-12-01T21:17:42Z @kj added
   - log: 2026-12-01T21:30:56Z @kj edited text "when the active model writes no terminal mark and an installed Bark model's terminal mark for the same speech is '?', the dictation ends with '?'; otherwise the end mark is a full stop" -> "when the active model infers a terminal mark for the speech, the dictation ends with that mark; otherwise the end mark is a full stop; the rule never loads a second model"
   - log: 2026-12-01T22:27:35Z @kj closed
+- [x] `ACC-TEXT-208-SPOKEN-NUMBER` **A spoken number is written as digits** - MEDIUM; a dictated number spoken as words is written as digits: five thousand two hundred becomes 5200 and one hundred forty two becomes 142; a number word outside a count, as one of them, stays a word; the conversion uses a standard number-words library, never a hand-built word table
+  - evidence: text-processing-rs 0.5.0 ITN with use_fst_engine=True: five thousand two hundred -> 5200, one hundred forty two -> 142, idioms unchanged, draft untouched; 7 named tests, test_transcriber.py 72 passed; suite 313 passed
+  - mechanism: 2026-12-08T14:41:47Z @kj standard ITN grammar: WeTextProcessing ITN (Apache-2.0, pynini/OpenFst) or NVIDIA NeMo text processing converts a complete spoken number phrase to digits; idioms and bare counts stay words
+  - test: pytest transcript text cases: five thousand two hundred becomes 5200, one hundred forty two becomes 142, one of them unchanged; the parser is a standard library
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T14:32:37Z @kj added
+  - log: 2026-12-08T16:45:42Z @kj closed
+- [x] `ACC-TEXT-209-SPOKEN-LETTERS` **Spoken letters join into an acronym** - MEDIUM; a dictated run of three or more single spoken letters is written as one uppercase word without spaces: R T X becomes RTX; the letter I and the article a are never joined; a shorter run stays as spoken
+  - evidence: whole-audio and streaming both write R T X as RTX, I and a break a run, 11 named tests; the other ITN engines were probed and none joins a general run; suite 318 passed
+  - mechanism: 2026-12-08T16:45:42Z @kj standard letter handling: a run of spelled letters joins into one uppercase token, as Qwen ASR turns A S R into ASR; the letter I and the article a are excluded
+  - mechanism: 2026-12-08T14:41:47Z @kj standard letter handling: a run of spelled letters joins into one uppercase token as Azure x l to XL and Qwen ASR A S R to ASR; the letter I and the article a are excluded
+  - test: pytest transcript text cases: R T X becomes RTX, R T stays as spoken, I and a are never joined
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T14:32:37Z @kj added
+  - log: 2026-12-08T17:28:53Z @kj closed
+- [x] `ACC-TEXT-214-CORPUS` **The text behaviours are pinned in one corpus** - MEDIUM; The dictation final text and the TTS spoken text are pinned in one data file, jupyterlab_dictation_extension/tests/data/text-cases.jsonl, with its provenance and licences beside it; a parametrized pytest case runs every entry.
+  - evidence: pytest test_text_cases.py 65/65 passed (6 sentence-case rows added in round 3); independent verifier re-derived the original 59/59 without the code under test; NeMo-text-processing sha f884147 Apache-2.0 cardinal slice of 6 rows plus curated campaign cases under tests/data/
+  - test: pytest test_text_cases.py: every row of tests/data/text-cases.jsonl runs through normalized() for dictation rows and through _rewrite_math then _expand_cardinals for tts rows
+  - test-tags: UNIT
+  - log: 2026-12-08T20:35:22Z @kj added
+  - log: 2026-12-08T20:46:56Z @kj closed
+  - log: 2026-12-09T09:04:56Z @kj edited evidence "pytest test_text_cases.py 59/59 passed; independent verifier re-derived 59/59 without the code under test; NeMo-text-processing sha f884147 Apache-2.0 cardinal slice of 6 rows plus curated campaign cases under tests/data/" -> "pytest test_text_cases.py 65/65 passed (6 sentence-case rows added in round 3); independent verifier re-derived the original 59/59 without the code under test; NeMo-text-processing sha f884147 Apache-2.0 cardinal slice of 6 rows plus curated campaign cases under tests/data/"
 
 ## Audio status bar control `STATUS`
 
@@ -961,7 +987,7 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-06T13:24:20Z @kj edited text "Download starts from the model row and from Play on first use. The row shows done bytes, total bytes and percent while downloading, Play is disabled then, and the row shows the model ready when the download finishes." -> "Download starts from each model row and from Play on first use of a required model. A row shows done bytes, total bytes and percent while its download runs, Play is disabled while a required download runs, and the row shows the model ready when its download finishes."; test "jest src/__tests__/voice.spec.ts: a downloading status shows done, total and percent and disables Play; a ready status enables Play; pytest test_voice_routes.py: the status reports the job steps" -> "jest src/__tests__/voice.spec.ts: each model row shows its own progress and disables Play while required; pytest test_voice_routes.py: the status reports each model's state and job"
   - log: 2026-12-07T11:58:50Z @kj amended text "Download starts from each model row and from Play on first use of a required model. A row shows done bytes, total bytes and percent while its download runs, Play is disabled while a required download runs, and the row shows the model ready when its download finishes." -> "HIGH; Download starts from each model row and from Play on first use of a required model. A row shows done bytes, total bytes and percent while its download runs, Play is disabled while a required download runs, and the row reads Downloaded when its download finishes."
   - log: 2026-12-07T13:58:12Z @kj closed
-- [x] `ACC-VOICE-111-PLAYBACK` **Playback through the audio extension** - HIGH; The playback row reads Audio extension player. A speak call hands the generated WAV to the audio extension player with mode now. The card opens no audio stream of its own.
+- [x] `ACC-VOICE-111-PLAYBACK` **Playback through the audio extension** - HIGH; The playback row reads Audio extension player. A speak call enqueues the generated WAV on the audio extension player's queue, so it never mixes with audio already playing. The card opens no audio stream of its own.
   - evidence: pytest test_speak_plays_the_generated_wav_through_the_audio_player_acc_voice_111_playback and two more 111 tests passed, 214/214; Jest and Galata ACC-VOICE-111-PLAYBACK passed, 175/175 and 108/108; ship-full run 2026-12-07.
   - test: pytest test_voice_routes.py: speak calls the audio extension player with the generated path; jest: the card creates no audio element or AudioContext and shows the default entry; galata voice.spec.ts: the row shows Audio extension player - default
   - test-tags: UNIT, FUNCTIONAL
@@ -969,6 +995,7 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-06T13:45:09Z @kj edited test "pytest test_voice_routes.py: speak calls the audio extension player with the generated path; jest: the card creates no audio element or AudioContext and shows the default entry" -> "pytest test_voice_routes.py: speak calls the audio extension player with the generated path; jest: the card creates no audio element or AudioContext and shows the default entry; galata voice.spec.ts: the row shows Audio extension player - default"; test-tags "UNIT" -> "UNIT, FUNCTIONAL"
   - log: 2026-12-07T12:34:39Z @kj amended text "The playback row offers one entry, Audio extension player - default. A speak call hands the generated WAV to the audio extension player with mode now. The card opens no audio stream of its own." -> "HIGH; The playback row reads Audio extension player. A speak call hands the generated WAV to the audio extension player with mode now. The card opens no audio stream of its own."
   - log: 2026-12-07T13:58:13Z @kj closed
+  - log: 2026-12-08T21:49:01Z @kj amended text "The playback row reads Audio extension player. A speak call hands the generated WAV to the audio extension player with mode now. The card opens no audio stream of its own." -> "HIGH; The playback row reads Audio extension player. A speak call enqueues the generated WAV on the audio extension player's queue, so it never mixes with audio already playing. The card opens no audio stream of its own."
 - [x] `ACC-VOICE-112-TEXT` **Text to speak with Play below** - HIGH; The text to speak textarea holds the sample text. The Play button is the next row directly under the textarea, right-aligned. There is no separate footer and no help line under the textarea.
   - evidence: Jest ACC-VOICE-112-TEXT passed, 175/175; Galata ACC-VOICE-112-TEXT (textarea, Play row directly under it, right-aligned, no help line or footer) passed, 108/108; ship-full run 2026-12-07.
   - test: jest src/__tests__/voice.spec.ts: assert the textarea, then its immediate following play row, the right alignment and the absence of a help line and footer; galata voice.spec.ts: the same geometry in the open panel
@@ -1074,14 +1101,15 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-06T17:10:43Z @kj edited text "The card marks one saved profile as the default. A speak request that names no profile uses the default profile, and the CLI voice speak without --profile does the same. With no default profile the saved card defaults apply." -> "The card marks one saved profile as the default; the first saved profile, setrakian, starts as the default. A speak request that names no profile uses the default profile, and the CLI voice speak without --profile does the same. With no default profile the saved card defaults apply."; test "pytest test_voice_routes.py: a speak request without a profile uses the default_profile; test_cli.py: voice speak without --profile sends none and the server resolves the default; galata voice.spec.ts: the default marker" -> "pytest test_voice_routes.py: a speak request without a profile uses the default_profile; test_cli.py: voice speak without --profile sends none and the server resolves the default; galata voice.spec.ts: the first profile row is marked default"
   - log: 2026-12-07T09:53:22Z @kj edited text "The card marks one saved profile as the default; the first saved profile, setrakian, starts as the default. A speak request that names no profile uses the default profile, and the CLI voice speak without --profile does the same. With no default profile the saved card defaults apply." -> "The card marks one saved profile as the default; the first profile saved becomes it when none is set, and setrakian-clean is the default. A speak request naming no profile uses the default profile, as does CLI voice speak without --profile. With no default profile the saved defaults apply."
   - log: 2026-12-07T13:58:14Z @kj closed
-- [x] `ACC-VOICE-126-PROFILE-EDIT` **A saved profile can be edited** - HIGH; A saved profile is edited through an Edit action on its row, which loads it into the card's voice editor; selecting the row does the same. Source, speed, enhancer and normalisation save under the same name, and the API and CLI save an existing name in place.
+- [x] `ACC-VOICE-126-PROFILE-EDIT` **A saved profile can be edited** - HIGH; A saved profile is edited by selecting its row, which loads it into the card's voice editor. Source, speed, enhancer and normalisation save under the same name, and the API and CLI save an existing name in place.
   - evidence: pytest test_a_profile_re_saved_under_its_name_replaces_its_settings_acc_voice_126_profile_edit passed, 214/214; five Jest and two Galata ACC-VOICE-126-PROFILE-EDIT cases passed, 175/175 and 108/108; ship-full run 2026-12-07.
-  - test: galata voice.spec.ts: each row has an Edit action that loads the editor, and Save updates the row summary; jest: the Edit action, dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings
+  - test: galata voice.spec.ts: a row click loads the editor and Save updates the row summary; jest: the row click, dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-06T17:10:43Z @kj added
   - log: 2026-12-06T17:26:25Z @kj edited text "A saved profile can be edited in place: its voice source, clip or description, speed and enhancer can be changed and saved under the same name. The card offers Edit on each profile row; the API and the CLI save an existing name in place." -> "A saved profile can be edited: selecting its row loads it into the card's voice editor, where its source, speed, enhancer and normalisation can be changed and saved under the same name. The API and the CLI save an existing name in place."; test "pytest test_voice_routes.py: a profile re-saved under its name replaces its settings and keeps its name; test_cli.py: voice profile add with an existing name updates it; galata voice.spec.ts: Edit changes a row and it survives reload" -> "galata voice.spec.ts: selecting a profile row loads the editor and Save updates the row summary; jest: the dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings"
   - log: 2026-12-06T17:33:43Z @kj edited text "A saved profile can be edited: selecting its row loads it into the card's voice editor, where its source, speed, enhancer and normalisation can be changed and saved under the same name. The API and the CLI save an existing name in place." -> "A saved profile is edited through an Edit action on its row, which loads it into the card's voice editor; selecting the row does the same. Source, speed, enhancer and normalisation save under the same name, and the API and CLI save an existing name in place."; test "galata voice.spec.ts: selecting a profile row loads the editor and Save updates the row summary; jest: the dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings" -> "galata voice.spec.ts: each row has an Edit action that loads the editor, and Save updates the row summary; jest: the Edit action, dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings"
   - log: 2026-12-07T13:58:14Z @kj closed
+  - log: 2026-12-08T18:43:23Z @kj edited text "A saved profile is edited through an Edit action on its row, which loads it into the card's voice editor; selecting the row does the same. Source, speed, enhancer and normalisation save under the same name, and the API and CLI save an existing name in place." -> "A saved profile is edited by selecting its row, which loads it into the card's voice editor. Source, speed, enhancer and normalisation save under the same name, and the API and CLI save an existing name in place."; test "galata voice.spec.ts: each row has an Edit action that loads the editor, and Save updates the row summary; jest: the Edit action, dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings" -> "galata voice.spec.ts: a row click loads the editor and Save updates the row summary; jest: the row click, dirty state and Save; pytest test_voice_routes.py: re-saving a name replaces its settings"
 - [x] `ACC-VOICE-127-PROFILE-AUDIO` **Profiles carry audio settings** - HIGH; A profile carries its own audio settings: the enhancer flag, the speed and a normalisation flag, saved with the profile and applied whenever it speaks. The card's edit state shows them; normalisation brings the generated speech to a consistent level.
   - evidence: pytest test_a_quiet_sine_and_a_loud_burst_land_at_the_level_and_the_cap, test_the_normalise_flag_is_reported_from_the_saved_defaults_acc_voice_127_profile_audio and the CLI normalise test passed, 214/214; Jest ACC-VOICE-127-PROFILE-AUDIO passed, 175/175; ship-full run 2026-12-07.
   - test: pytest test_voice_routes.py: a profile with normalise true speaks with normalisation applied and one without keeps its raw level; jest: the edit state shows the three controls and saves them
@@ -1330,13 +1358,15 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-07T15:31:45Z @kj added
   - log: 2026-12-07T20:15:52Z @kj closed
-- [x] `ACC-VOICE-165-CANDIDATES-READY` **Candidate squares show only for a processed clip** - MEDIUM; the Candidate squares and their label show only after an uploaded clip is processed and its candidates are listed; with no clip, while the upload or its processing runs, and after a failed upload, no Candidate label or square shows
+- [x] `ACC-VOICE-165-CANDIDATES-READY` **Candidate squares show only for a processed clip** - MEDIUM; the Candidate squares show only after an uploaded clip is processed and its candidates are listed; while the upload or its processing runs the Candidate line shows the spinner and no square; with no clip, and after a failed upload, no Candidate label or square shows
   - evidence: its Jest and Galata cases pass and fail on the pre copies (tmp/workflows/voice-onnx-integrate/followups/ring-verify.json); still passing after the clip change (tmp/workflows/voice-onnx-integrate/followups/clip-verify.json); full suite 2026-12-07: pytest 243/243, Jest 189/189, lint and build:prod clean, Galata 135/135 one worker (tmp/workflows/voice-onnx-integrate/followups/suite.json)
   - related: ACC-VOICE-164-NO-CLIP, ACC-VOICE-137-CANDIDATE-SQUARES
-  - test: jest voice.spec.ts: no clip, a pending upload and a failed upload render no Candidate label or square, a processed upload renders the squares; galata voice.spec.ts: the squares appear only after the upload response
+  - test: jest voice.spec.ts: no clip and a failed upload render no Candidate label or square; a pending upload shows the spinner and no square; a processed upload renders the squares; galata voice.spec.ts: the squares appear only after the upload response
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-07T15:38:27Z @kj added
   - log: 2026-12-07T20:15:53Z @kj closed
+  - log: 2026-12-08T10:40:59Z @kj amended text "the Candidate squares and their label show only after an uploaded clip is processed and its candidates are listed; with no clip, while the upload or its processing runs, and after a failed upload, no Candidate label or square shows" -> "the Candidate squares show only after an uploaded clip is processed and its candidates are listed; while the upload or its processing runs the Candidate line shows the spinner and no square; with no clip, and after a failed upload, no Candidate label or square shows"
+  - log: 2026-12-08T10:40:59Z @kj edited test "jest voice.spec.ts: no clip, a pending upload and a failed upload render no Candidate label or square, a processed upload renders the squares; galata voice.spec.ts: the squares appear only after the upload response" -> "jest voice.spec.ts: no clip and a failed upload render no Candidate label or square; a pending upload shows the spinner and no square; a processed upload renders the squares; galata voice.spec.ts: the squares appear only after the upload response"
 - [x] `ACC-VOICE-166-ALWAYS-DEFAULT` **There is always a default profile** - HIGH; while any profile exists, exactly one is the default: the first profile saved becomes it; deleting the default makes the next profile in the list the default, or the previous one when it was last; clearing the default is refused; stored profiles with no default read the first as it
   - evidence: its pytest, Jest and Galata cases pass and fail on the pre copies (tmp/workflows/voice-onnx-integrate/followups/profiles-verify.json); full suite 2026-12-07: pytest 243/243, Jest 189/189, lint and build:prod clean, Galata 135/135 one worker (tmp/workflows/voice-onnx-integrate/followups/suite.json)
   - related: ACC-VOICE-125-DEFAULT-PROFILE, ACC-VOICE-155-CLI-DEFAULT
@@ -1387,4 +1417,270 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - test-tags: FUNCTIONAL
   - log: 2026-12-07T19:22:38Z @kj added; reason: owner, on the clip block screenshot where the frameless Reference dropdown looked like loose text: hm let's try that
   - log: 2026-12-07T20:15:56Z @kj closed
+- [x] `ACC-VOICE-173-SAVE-PREPARE` **Save prepares the voice for immediate playback** - HIGH; saving a configured profile starts preparing its voice in the voice worker: the voice models load and a cloned clip with reference cleaning on is cleaned; the voice status reports the profile as preparing with the step that runs, then ready, or failed with the error; a speak after ready does no preparation work
+  - evidence: pytest -k acc_voice_173 4 passed and 4 failed on pre; full pytest 252, Jest 195, Galata 142; logs save-prepare-verify2-pytest.log and save-prepare-verify2-jest.log
+  - test: pytest test_voice_routes.py: saving a clone profile with ref_enhance reports preparing then ready, the cleaned reference exists afterwards and the next speak does not clean it again; a failing preparation reports failed with its error
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-07T20:34:58Z @kj added; reason: owner: also upon save - make the spinner that shows how the new voice is processed until ready for immediate playback; today Save only writes the profile and the first Play loads the models and cleans the clip
+  - log: 2026-12-08T10:41:07Z @kj closed: save_profile starts a background prepare in the worker; voice/status reports voice.preparation; a speak after ready repeats no work
+- [x] `ACC-VOICE-174-SAVE-SPINNER` **A spinner shows the voice being prepared after Save** - HIGH; after Save, the saved profile's row shows a spinner with the name of the preparation step that runs until its voice is ready; Play for that profile is disabled while the spinner shows; when preparation fails the spinner gives way to the error
+  - evidence: Galata ACC-VOICE-174-SAVE-SPINNER 1 passed on the current build and failed on pre; Jest 2 passed and 2 failed on pre; screenshots logs/save-prepare-dark.png and save-prepare-light.png
+  - blocked-by: ACC-VOICE-173-SAVE-PREPARE
+  - test: jest voice.spec.ts: a status reporting preparing shows the spinner and step on the row and disables Play, ready removes both; galata voice.spec.ts: with a mocked slow preparation, Save shows the spinner and step, then the spinner goes and Play enables
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-07T20:34:58Z @kj added; reason: owner: also upon save - make the spinner that shows how the new voice is processed until ready for immediate playback
+  - log: 2026-12-08T10:41:07Z @kj closed: the saved row shows the spinner and its step until ready; Play is disabled while preparing; a failure turns the spinner into the error
+- [x] `ACC-VOICE-175-UPLOAD-SPINNER` **A spinner shows while an uploaded clip is split into parts** - MEDIUM; while an uploaded clip is processed and Reference reads Part at silence, the Candidate line shows a spinner with the text Finding parts at silence; when the upload answer arrives the numbered squares replace it; a failed upload removes the spinner and shows the error
+  - evidence: Jest ACC-VOICE-175 2 passed and 2 failed on clips.pre; Galata ACC-VOICE-175-UPLOAD-SPINNER passes; full Galata 142/142; log save-prepare-clips-verify-jest-new.log
+  - related: ACC-VOICE-165-CANDIDATES-READY
+  - related: ACC-VOICE-174-SAVE-SPINNER
+  - test: jest voice.spec.ts: a pending clip upload shows the spinner and text on the Candidate line and no square, the answer replaces it with the squares, a rejected upload removes it; galata voice.spec.ts: with a delayed mocked upload, the spinner and text show, then squares 1 2 3
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-07T20:36:40Z @kj added; reason: owner: also upon upload - if option selected to choose fragments - the selection will be rendered to select the sub-clip; owner chose spinner, then squares over a timeline or a waveform of the parts
+  - log: 2026-12-08T10:41:07Z @kj closed: the Candidate line shows the spinner with 'Finding parts at silence' until the upload answer, then the squares; a failed upload removes it
+- [x] `ACC-VOICE-176-DEFAULT-TEXT` **An empty Text to speak field gets its standard line back** - MEDIUM; when the Text to speak field holds no text but spaces and the focus leaves it, the field shows the standard speech line again, and Play speaks that line
+  - evidence: Jest ACC-VOICE-176-DEFAULT-TEXT passes and fails on card.pre; Galata ACC-VOICE-176-DEFAULT-TEXT passes current and fails on pre; full Jest 195/195
+  - test: galata voice.spec.ts ACC-VOICE-176-DEFAULT-TEXT: clear the field, move the focus away, the field value equals the standard line
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:44:25Z @kj added
+  - log: 2026-12-08T10:40:59Z @kj edited test "galata voice.spec.ts ACC-VOICE-177-DEFAULT-TEXT: clear the field, move the focus away, the field value equals the standard line" -> "galata voice.spec.ts ACC-VOICE-176-DEFAULT-TEXT: clear the field, move the focus away, the field value equals the standard line"
+  - log: 2026-12-08T10:41:07Z @kj closed: an empty or spaces-only Text to speak field restores SAMPLE on blur, and Play speaks it
+- [x] `ACC-VOICE-177-LONG-CLIPS` **A long clip gives parts cut between words** - HIGH; an uploaded clip of several minutes in MP3, WAV or another format the decoder reads is accepted; the split returns numbered parts of 4 to 10 s whose ends fall in gaps between words, also in a clip with no silence, such as speech over music or a loud recording
+  - evidence: pytest 3 min MP3 case passes and fails on pre; route test 180.0 s with 1 to 10 parts; Galata ACC-VOICE-177-LONG-CLIPS passes; full suite pytest 252, Jest 195, Galata 142
+  - test: pytest test_voice_media.py: a 3 min synthetic clip of speech bursts with 150-300 ms gaps over a constant -30 dBFS bed yields parts, each end inside a gap; galata voice.spec.ts ACC-VOICE-177-LONG-CLIPS: a several-minute MP3 upload shows numbered squares
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-07T20:44:40Z @kj added
+  - log: 2026-12-08T10:41:08Z @kj closed: segment() cuts at gaps found relative to the clip; a several-minute MP3 upload yields numbered parts; the Full reference trims to the flow capacity
+- [x] `ACC-VOICE-178-PLAY-EDITOR` **Play speaks what the editor shows** - HIGH; Play speaks the text with the editor's current settings, saved or not: source, preset, clip and candidate or full, description, speed, pitch and the three options; nothing is saved by Play, the saved profile changes only on Save
+  - evidence: named ACC-VOICE-178-PLAY-EDITOR tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-129-OPTIONS-SAVE
+  - test: galata voice.spec.ts ACC-VOICE-178-PLAY-EDITOR: change Speed without Save, Play; the speak request carries the new speed and profiles.json is unchanged
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:47:59Z @kj added
+  - log: 2026-12-08T13:04:31Z @kj closed
+- [x] `ACC-VOICE-179-NARROW-ROWS` **Profile names stay readable at 320 px** - HIGH; at the 320 px card minimum every profile row shows its full name or a name cut no shorter than its first 8 characters; the row actions move to a second line instead of squeezing the name; the status chip never overlaps the Default radio
+  - evidence: named ACC-VOICE-179-NARROW-ROWS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-179-NARROW-ROWS: at 320 px each name element is at least 8 characters wide or whole, and no chip box intersects a radio box
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:47:59Z @kj added
+  - log: 2026-12-08T13:04:31Z @kj closed
+- [x] `ACC-VOICE-180-PLAY-DOWNLOADS` **One Play starts every download the voice needs** - MEDIUM; the first Play of a voice whose model groups are missing starts every missing group it needs at once, after one licence dialog per licensor; Play then speaks once the downloads finish, with no further press
+  - evidence: named ACC-VOICE-180-PLAY-DOWNLOADS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-180-PLAY-DOWNLOADS: with core and enhancer missing and Enable enhancer on, one Play and one Accept start both downloads
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:00Z @kj added
+  - log: 2026-12-08T13:04:31Z @kj closed
+- [x] `ACC-VOICE-181-PLAY-REASON` **A disabled Play says why** - MEDIUM; while Play is disabled the Selected profile line names the reason after the profile name: unconfigured, generating speech, preparing, or downloading with the model name
+  - evidence: named ACC-VOICE-181-PLAY-REASON tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-146-SELECTED-LINE
+  - related: ACC-VOICE-174-SAVE-SPINNER
+  - test: galata voice.spec.ts ACC-VOICE-181-PLAY-REASON: an unconfigured profile, a pending speak and a running download each put their reason on the line
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:00Z @kj added
+  - log: 2026-12-08T13:04:31Z @kj closed
+- [x] `ACC-VOICE-182-SUMMARY-PITCH` **The row summary shows the pitch** - MEDIUM; a profile row summary names the pitch when it is not 1.0, the way it names the speed
+  - evidence: named ACC-VOICE-182-SUMMARY-PITCH tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: jest voice summaryOf: pitch 0.95 appears in the summary, pitch 1.0 does not
+  - test-tags: UNIT
+  - log: 2026-12-07T20:48:00Z @kj added
+  - log: 2026-12-08T13:04:32Z @kj closed
+- [x] `ACC-VOICE-183-DEFAULT-READY` **Default is offered only on a configured profile** - MEDIUM; the Default radio of an unconfigured profile is disabled, so the card never offers a default the server refuses
+  - evidence: named ACC-VOICE-183-DEFAULT-READY tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-183-DEFAULT-READY: the unconfigured row's radio is disabled and a click sends no request
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:00Z @kj added
+  - log: 2026-12-08T13:04:32Z @kj closed
+- [x] `ACC-VOICE-184-CALM-STATES` **Normal editing states are not painted as errors** - MEDIUM; the Unsaved changes label uses the normal text colour and the discard prompt the warning colour; the Upload clip needed mark uses the brand colour, not the error red of Delete and Reset; text contrast meets 4.5:1 in both themes
+  - evidence: named ACC-VOICE-184-CALM-STATES tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-164-NO-CLIP
+  - test: galata voice.spec.ts ACC-VOICE-184-CALM-STATES: computed colours of the label, the prompt border and the needed Upload clip border in both themes
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:00Z @kj added
+  - log: 2026-12-08T13:04:32Z @kj closed
+- [x] `ACC-VOICE-185-ONE-PRIMARY` **Play is the card's one filled button** - MEDIUM; Play is the only filled brand button of the card; Save is an outlined button like New profile
+  - evidence: named ACC-VOICE-185-ONE-PRIMARY tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-185-ONE-PRIMARY: Save's computed background is not the brand colour, Play's is
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:01Z @kj added
+  - log: 2026-12-08T13:04:32Z @kj closed
+  - log: 2026-12-08T18:43:24Z @kj edited text "Play is the only filled brand button of the card; Save is an outlined button like New profile and Edit" -> "Play is the only filled brand button of the card; Save is an outlined button like New profile"
+- [x] `ACC-VOICE-186-PRESET-WORDS` **Preset descriptions describe the voice** - LOW; the presets Anna and Alba read female, with no history words such as the voice tried first or default preset
+  - evidence: named ACC-VOICE-186-PRESET-WORDS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-161-ALL-PRESETS
+  - test: jest voice presets: the Anna and Alba entries read female; pytest presets list matches
+  - test-tags: UNIT
+  - log: 2026-12-07T20:48:01Z @kj added
+  - log: 2026-12-08T13:04:32Z @kj closed
+- [x] `ACC-VOICE-187-MODEL-FACTS` **Model rows say licence, size and what needs them** - MEDIUM; each voice model row reads its licence and size in the transcription card's form, such as CC BY 4.0 weights · 615.0 MB, and LavaSR and VoiceFixer name the option that needs them: Enable enhancer, Enhance reference clip
+  - evidence: named ACC-VOICE-187-MODEL-FACTS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-187-MODEL-FACTS: the facts text of each row
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:01Z @kj added
+  - log: 2026-12-08T13:04:33Z @kj closed
+- [x] `ACC-VOICE-188-LICENCE-DIALOG` **The voice licence gate is a JupyterLab dialog** - LOW; the voice licence gate opens as a JupyterLab dialog like the transcription card's, with the same body and the acceptance tick of ACC-VOICE-109; the in-card overlay, its scrim and its key trap are gone
+  - evidence: named ACC-VOICE-188-LICENCE-DIALOG tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-109-LICENCE
+  - test: galata voice.spec.ts ACC-VOICE-188-LICENCE-DIALOG: Download opens a .jp-Dialog with the tick and Accept
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:01Z @kj added
+  - log: 2026-12-08T13:04:33Z @kj closed
+- [x] `ACC-VOICE-189-DARK-DIVIDERS` **Dividers show in the Dark theme** - LOW; the lines between model rows and above the editor are visible in the Dark theme and unchanged in Light
+  - evidence: named ACC-VOICE-189-DARK-DIVIDERS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-189-DARK-DIVIDERS: the divider colour differs from the card background in Dark
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:02Z @kj added
+  - log: 2026-12-08T13:04:33Z @kj closed
+- [x] `ACC-VOICE-190-CANDIDATE-TIP` **A candidate square shows its time range on hover** - LOW; each Candidate square has a tooltip with its time range, the same text as its accessible label
+  - evidence: named ACC-VOICE-190-CANDIDATE-TIP tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: jest or galata voice.spec.ts ACC-VOICE-190-CANDIDATE-TIP: each square's title equals its aria-label
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:02Z @kj added
+  - log: 2026-12-08T13:04:33Z @kj closed
+- [-] `ACC-VOICE-191-EDIT-FOCUS` **Edit focuses the checked source** - LOW; Edit puts the keyboard focus on the profile's checked source button, never on an unchecked one
+  - overridden-by: ACC-VOICE-210-ROW-SELECT
+  - test: galata voice.spec.ts ACC-VOICE-191-EDIT-FOCUS: Edit on a described profile focuses Described voice
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:02Z @kj added
+  - log: 2026-12-08T13:04:33Z @kj closed
+  - log: 2026-12-08T18:43:24Z @kj rejected: replaced by ACC-VOICE-210-ROW-SELECT: the Edit action is removed; a row click selects the profile and focuses its checked source control; evidence retired: named ACC-VOICE-191-EDIT-FOCUS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+- [x] `ACC-VOICE-192-DOWNLOAD-BARS` **Download bars are accessible and aligned** - LOW; each download bar has role progressbar with its label and value, and bars of parallel downloads start at the same x on every row
+  - evidence: named ACC-VOICE-192-DOWNLOAD-BARS tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-192-DOWNLOAD-BARS: role and aria-valuenow set; the bars' left edges are equal
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:02Z @kj added
+  - log: 2026-12-08T13:04:34Z @kj closed
+- [x] `ACC-VOICE-193-SAMPLE-LINE` **The standard speech line is neutral** - MEDIUM; the standard Text to speak line names no person: This is a sample of the selected voice.
+  - evidence: named ACC-VOICE-193-SAMPLE-LINE tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - related: ACC-VOICE-176-DEFAULT-TEXT
+  - test: jest voice: SAMPLE equals the neutral line; galata ACC-VOICE-176 uses it
+  - test-tags: UNIT
+  - log: 2026-12-07T20:48:02Z @kj added
+  - log: 2026-12-07T20:48:15Z @kj owner: the default must be neutral, something generic, no lore
+  - log: 2026-12-08T13:04:34Z @kj closed
+- [x] `ACC-VOICE-194-NEW-VOICE` **The first-run caption reads Editing new voice** - LOW; with no profile, the editor caption reads Editing new voice instead of Editing no profile
+  - evidence: named ACC-VOICE-194-NEW-VOICE tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0; fingerprint 5e49a27
+  - test: galata voice.spec.ts ACC-VOICE-194-NEW-VOICE: first run caption text
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-07T20:48:03Z @kj added
+  - log: 2026-12-08T13:04:34Z @kj closed
+- [x] `ACC-VOICE-195-STYLE-PROFILE` **A profile carries an optional style hint** - HIGH; a voice profile carries an optional style hint of at most 100 words; the profile editor shows and edits it, the profile API saves and returns it, and a save with more than 100 words is refused with a clear message; an empty hint means no style
+  - evidence: test_a_profile_saved_with_a_style_hint_returns_it_and_101_words_is_refused_acc_voice_195_style_profile, two ACC-VOICE-195 Jest cases and the Galata case green; suite pytest 276, Jest 211, Galata 160/160
+  - test: pytest test_voice_routes.py: a profile saved with a style hint returns it, 101 words is refused; jest voice.spec.ts: the field shows, counts the words and blocks Save over 100; galata voice.spec.ts: save a hint and read it back
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T11:48:56Z @kj added
+  - log: 2026-12-08T14:32:32Z @kj closed
+- [x] `ACC-VOICE-196-STYLE-SPEAK` **The system recommends the style before speaking** - HIGH; a speak request names the style that applies: the request's hint, else the profile's stored hint, else neutral; the card shows it for the selected profile and the CLI reports it, so the agent rephrases the text in that style before speaking
+  - evidence: pytest 426, Jest 212, Galata 163/163 green; manual two-sample check 2026-12-09 passed - one message rephrased in Avasarala and Grimaldus styles, spoken through the default profile, both samples carried the named style
+  - test: pytest test_voice_routes.py: the speak request carries the profile's style and a request style overrides it; jest voice.spec.ts: Play sends the hint; galata voice.spec.ts: the speak body carries it; manual: two listening samples of the same text in two styles
+  - test-tags: UNIT, FUNCTIONAL, MANUAL
+  - log: 2026-12-08T11:48:56Z @kj added
+  - log: 2026-12-08T11:50:37Z @kj amended title "The style hint shapes the speech" -> "The system recommends the style before speaking"; text "when a profile carries a style hint it reaches the speech model and the text is said in that style; Play and the CLI apply it to every speak with the profile; a request's own hint overrides the profile's; with no hint the speech is unchanged" -> "a speak request names the style that applies: the request's hint, else the profile's stored hint, else neutral; the card shows it for the selected profile and the CLI reports it, so the agent rephrases the text in that style before speaking"
+  - log: 2026-12-08T14:32:33Z @kj automated gates green (pytest 276, Jest 211, Galata 160/160); the manual two-sample listening check stays pending
+  - log: 2026-12-09T10:40:23Z @kj closed
+- [x] `ACC-VOICE-197-STYLE-CLI` **The CLI takes an optional style hint** - MEDIUM; voice speak takes --style TEXT and voice profile add and set take --style; each is optional and capped at 100 words; the profile setup stores the style and the speech uses the request's hint, else the profile's
+  - evidence: test_voice_style_is_sent_on_speak_and_profile_add_and_set_acc_voice_197_style_cli green; 30-check probe 30/30; pytest test_cli 64 and test_voice_routes 35; suite pytest 276, Jest 211, Galata 160/160
+  - test: pytest test_cli.py: --style parses on speak, add and set, the spoken request carries it, and 101 words is refused
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T11:48:56Z @kj added
+  - log: 2026-12-08T11:50:38Z @kj amended text "voice speak takes --style TEXT and voice profile add and set take --style; each is optional and capped at 100 words, refused above it; the speech uses the request's hint, else the profile's" -> "voice speak takes --style TEXT and voice profile add and set take --style; each is optional and capped at 100 words; the profile setup stores the style and the speech uses the request's hint, else the profile's"
+  - log: 2026-12-08T14:32:32Z @kj closed
+- [x] `ACC-VOICE-198-STYLE-SKILL` **The shipped skill rephrases in the recommended style** - MEDIUM; the shipped skill tells the agent to take the user's optional style hint or the profile's recommended style, rephrase the speech in it, pass the rephrased text with --style, and keep the hint at or under 100 words
+  - evidence: test_the_skill_rephrases_in_the_recommended_style_acc_voice_198_style_skill green; skill 29 lines names --style, the profile rule and the 100-word cap; suite pytest 276, Jest 211, Galata 160/160
+  - test: pytest test_skill.py: the skill text names --style and the 100-word cap
+  - test-tags: UNIT
+  - log: 2026-12-08T11:48:56Z @kj added
+  - log: 2026-12-08T11:50:38Z @kj amended title "The shipped skill passes a style hint" -> "The shipped skill rephrases in the recommended style"; text "the shipped jupyterlab-dictation-extension skill tells the agent to take the user's optional style hint, pass it with the speak command and keep it at or under 100 words" -> "the shipped skill tells the agent to take the user's optional style hint or the profile's recommended style, rephrase the speech in it, pass the rephrased text with --style, and keep the hint at or under 100 words"
+  - log: 2026-12-08T14:32:32Z @kj closed
+- [x] `ACC-VOICE-199-PROFILE-EXPORT` **A profile exports with its clip as a zip** - MEDIUM; voice profile export NAME --output FILE.zip writes a self-contained zip: the profile's settings and, for a cloned voice, the original clip bytes; a preset or described profile exports without a clip; an unknown profile is refused
+  - evidence: test_the_clip_audio_route_answers_the_received_bytes_acc_voice_199_profile_export plus three test_cli.py export tests; pytest 288 passed; lint green after the generated graphify-out was removed
+  - test: pytest test_cli.py: export builds a zip holding profile.json and the clip bytes; an unknown profile is refused; pytest test_voice_routes.py: the clip audio route answers the uploaded bytes
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T12:06:28Z @kj added
+  - log: 2026-12-08T15:15:59Z @kj closed
+- [x] `ACC-VOICE-200-PROFILE-IMPORT` **A profile imports from a zip** - MEDIUM; voice profile import FILE.zip creates the profile it carries; a cloned voice's clip is uploaded again and the profile points at the new clip; a name that already exists is refused unless --force; a malformed zip is refused
+  - evidence: four ACC-VOICE-200 tests plus a 74-check hand exercise (new clip id, bytes equal, --force replacement, malformed refusals); pytest 288 passed; lint green after the generated dir was removed
+  - test: pytest test_cli.py: import creates the profile and re-uploads its clip; an existing name is refused without --force; a malformed zip is refused
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T12:06:28Z @kj added
+  - log: 2026-12-08T15:15:59Z @kj closed
+- [x] `ACC-VOICE-201-PROFILE-ROUNDTRIP` **An exported profile imports elsewhere unchanged** - MEDIUM; an exported zip imported into a store without the profile yields the same settings: speed, pitch, enhancer, normalise, ref-enhance, full and the chosen part, with the clip in place
+  - evidence: test_an_exported_clone_imports_into_a_second_store_unchanged_acc_voice_201_profile_roundtrip, two real servers, every setting and clip bytes equal; mutation makes it fail; pytest 288 passed
+  - test: pytest test_cli.py: export from one server and import into a store without the profile, then every setting and the clip match
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T12:06:29Z @kj added
+  - log: 2026-12-08T15:15:59Z @kj closed
+- [x] `ACC-VOICE-202-PORTABILITY-DOCS` **The help and the shipped skill document export and import** - MEDIUM; the --help texts of voice profile export and import name their flags and an example, and the shipped skill tells the agent to export a profile to a zip to back it up or move it to another machine and to import it there
+  - evidence: help texts name the flags and examples; skill names both commands and backup/move within 29 lines; test_skill.py and test_cli.py 79 passed; pytest 288 passed
+  - test: pytest test_cli.py: both help texts name their flags and the skill names both commands
+  - test-tags: UNIT
+  - log: 2026-12-08T12:06:29Z @kj added
+  - log: 2026-12-08T12:09:41Z @kj amended text "the --help texts of voice profile export and import name their flags and an example, and the shipped skill documents both commands" -> "the --help texts of voice profile export and import name their flags and an example, and the shipped skill tells the agent to export a profile to a zip to back it up or move it to another machine and to import it there"
+  - log: 2026-12-08T15:15:59Z @kj closed
+- [x] `ACC-VOICE-203-NUMBER-WORDS` **A digit run is spoken as its cardinal words** - MEDIUM; a run of digits in the speech text is spoken as the whole cardinal value in English words - 142 as one hundred forty two, not fourteen two; comma-grouped digits expand the same; no number is split across the text chunks the synthesis uses
+  - evidence: test_voice_text.py 18 passed on the fix; full suite 270 passed, Jest 207/207, build:prod and lint:check exit 0; refutation: without the expansion the chunk test raises AssertionError and the tokenizer receives digits
+  - test: pytest test_voice_text.py: 0, 7, 13, 42, 142, 158, 202, 999, 1000, 1001, 12345, 1000000 and 1,000,000 expand to words with no digits left, and the chunker never cuts a number
+  - test-tags: UNIT
+  - log: 2026-12-08T12:19:58Z @kj added
+  - log: 2026-12-08T13:23:39Z @kj closed
+- [x] `ACC-VOICE-204-NUMBER-SPEECH` **The spoken controls transcribe back as whole numbers** - MEDIUM; speaking 142, 158 and 202 through the default voice and transcribing the audio back finds them as whole cardinal words, not split or wrong values
+  - evidence: silent round trip on fresh roots: 142, 158 and 202 transcribed as One hundred forty-two., One hundred fifty-eight., Two hundred two., plus the sentence control; suite green
+  - test: silent VoiceManager synthesis plus jupyterlab-dictation transcribe round trip for the three controls; the transcript carries the whole cardinals
+  - test-tags: INTEGRATION
+  - log: 2026-12-08T12:19:58Z @kj added
+  - log: 2026-12-08T13:23:39Z @kj closed
+- [x] `ACC-VOICE-205-MATH-WORDS` **A LaTeX equation is rewritten as natural-language words** - MEDIUM; math written as LaTeX in the speech text is rewritten to natural-language words before tokenising - $x^2 + y^2 = z^2$ becomes x squared plus y squared equals z squared; math is rewritten before numbers so no digit expands twice; an unrewritable fragment stays as written
+  - evidence: mathra 1.12.0 rewrites $...$ spans before numbers; the probe strings match exactly, 6 ACC-205 items and test_voice_text.py 29 passed; suite 307 passed
+  - test: pytest test_voice_text.py: the rewrite turns $x^2 + y^2 = z^2$, \frac{a}{b} and \int_0^1 x^2 dx into natural-language words; math runs before numbers; an unsupported fragment stays as written
+  - test-tags: UNIT
+  - log: 2026-12-08T12:54:50Z @kj added
+  - log: 2026-12-08T16:04:23Z @kj closed
+- [x] `ACC-VOICE-206-MATH-SPEECH` **Spoken equations come back as the rewritten words** - MEDIUM; speaking a sentence carrying a LaTeX equation through the default voice and transcribing the audio back finds the natural-language words, not the raw LaTeX markers
+  - evidence: silent round trip transcribed x squared plus y squared equals z squared, independently rerun with an identical WAV; suite 307 passed
+  - test: silent VoiceManager synthesis plus jupyterlab-dictation transcribe round trip for one equation sentence
+  - test-tags: INTEGRATION
+  - log: 2026-12-08T12:54:51Z @kj added
+  - log: 2026-12-08T16:04:23Z @kj closed
+- [x] `ACC-VOICE-207-MATH-SKILL` **The shipped skill writes mathematics in LaTeX delimiters** - MEDIUM; the shipped skill tells the agent to write mathematics in LaTeX inside dollar delimiters, so the rewrite step can find it; math outside the delimiters is spoken as written
+  - evidence: the skill names LaTeX and the dollar delimiters with an example in 29 lines; test_skill.py 7 of 7, the new test fails against the pre-edit skill; suite 307 passed
+  - test: pytest test_skill.py: the skill names LaTeX and the dollar delimiters for mathematics, with an example
+  - test-tags: UNIT
+  - log: 2026-12-08T13:04:50Z @kj added
+  - log: 2026-12-08T16:04:23Z @kj closed
+- [x] `ACC-VOICE-210-ROW-SELECT` **The profile row selects the profile** - MEDIUM; Clicking a profile row loads that profile into the editor and puts keyboard focus on its checked source control; a row has no Edit action. A switch with unsaved edits still asks first (ACC-VOICE-131).
+  - evidence: Jest ACC-VOICE-210-ROW-SELECT and Galata ACC-VOICE-210-ROW-SELECT pass in the full gates (Jest 212/212; Galata 163/163 on port 40843); the row has no Edit action and a click focuses the checked source
+  - overrides: ACC-VOICE-191-EDIT-FOCUS
+  - test: jest voice.spec.ts ACC-VOICE-210-ROW-SELECT: a row has no Edit action, a row click selects it and focuses the checked source radio; galata voice.spec.ts does the same
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T18:43:18Z @kj added
+  - log: 2026-12-08T19:57:34Z @kj closed
+- [x] `ACC-VOICE-211-STATUS-RIGHT` **The status sits at the row's right end** - LOW; A profile row shows its ready or unconfigured status at the right end of the row head, after the row's actions; the name, summary and actions sit left of it.
+  - evidence: Jest and Galata ACC-VOICE-211-STATUS-RIGHT pass in the full gates; the chip is the tail's last element right of the actions and the tail wraps as one unit at 320 px
+  - test: galata voice.spec.ts ACC-VOICE-211-STATUS-RIGHT: the chip is the last element of the row head's tail group, right of the actions, and the tail wraps as a unit at 320 px
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-08T18:43:18Z @kj added
+  - log: 2026-12-08T19:14:33Z @kj edited test "galata voice.spec.ts ACC-VOICE-211-STATUS-RIGHT: the chip is the last child of the row head, right of the actions" -> "galata voice.spec.ts ACC-VOICE-211-STATUS-RIGHT: the chip is the last element of the row head's tail group, right of the actions, and the tail wraps as a unit at 320 px"
+  - log: 2026-12-08T19:57:34Z @kj closed
+- [x] `ACC-VOICE-212-SOFT-CHIP` **The status chip is subtle** - LOW; The profile status is the design system's soft status chip: 11px text, 1px 8px padding, 2px radius, a 6px dot, state-colour text on the state colour at 15% as the fill; no uppercase, no outline.
+  - evidence: Galata ACC-VOICE-212-SOFT-CHIP passes in the full run; computed chip is 11px, 2px radius, 6px dot, state colour at 15 percent, no uppercase, no outline
+  - test: galata voice.spec.ts ACC-VOICE-212-SOFT-CHIP: the computed background is a 15% color-mix of the state colour, the text is not uppercase, and the dot shows
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-08T18:43:20Z @kj added
+  - log: 2026-12-08T19:57:35Z @kj closed
+- [x] `ACC-VOICE-213-DELETE-ICON` **Delete is a trash icon** - MEDIUM; A profile row's Delete is a ghost icon button with the stock delete icon and an aria-label naming the profile; the first press arms Confirm in the error colour and the second removes the profile (ACC-VOICE-124).
+  - evidence: Jest and Galata ACC-VOICE-213-DELETE-ICON pass in the full gates; the delete control renders the stock trash icon, arms Confirm and restores the icon on disarm
+  - test: jest voice.spec.ts ACC-VOICE-213-DELETE-ICON: the delete control carries the delete icon and an aria-label; galata ACC-VOICE-213-DELETE-ICON: the armed state shows Confirm
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-08T18:43:21Z @kj added
+  - log: 2026-12-08T19:57:35Z @kj closed
+- [-] `ACC-VOICE-215-STREAM-PLAY` **Speech starts before generation ends** - MEDIUM; a speak call plays the first chunk as soon as it is generated and keeps generating while the earlier chunks play; each chunk enqueues on the audio player, so speech never mixes and chunk boundaries carry no click or crackle; a later chunk's failure stops playback and reports the error
+  - test: pytest tests/test_voice_state.py: with two text chunks the player starts before the second chunk renders and the chunk WAVs enqueue in order
+  - test-tags: UNIT
+  - log: 2026-12-08T21:54:43Z @kj added
+  - log: 2026-12-08T21:58:26Z @kj amended text "a speak call plays the first chunk as soon as it is generated and keeps generating while the earlier chunks play; each chunk enqueues on the audio player, so speech never mixes; a later chunk's failure stops playback and reports the error" -> "a speak call plays the first chunk as soon as it is generated and keeps generating while the earlier chunks play; each chunk enqueues on the audio player, so speech never mixes and chunk boundaries carry no click or crackle; a later chunk's failure stops playback and reports the error"
+  - log: 2026-12-09T10:37:47Z @kj rejected: deferred to the separate streaming experiment the owner directed; the experiment reopens this item when it starts
+- [-] `ACC-VOICE-216-CONDITIONING` **Speech is conditioned at chunk seams** - MEDIUM; the engine conditions each chunk's edges before the join (an edge treatment such as a short fade or crossfade) so the generated WAV carries no click, crackle or level jump at a chunk seam, whether played whole or in chunks; the speech inside each chunk is untouched
+  - test: pytest tests/test_voice_engine.py: a two-chunk render has no step at the seam larger than the local step distribution, and the edge samples are conditioned toward zero
+  - test-tags: UNIT
+  - log: 2026-12-08T21:59:00Z @kj added
+  - log: 2026-12-09T10:37:47Z @kj rejected: deferred to the separate streaming experiment the owner directed; the experiment reopens this item when it starts
 

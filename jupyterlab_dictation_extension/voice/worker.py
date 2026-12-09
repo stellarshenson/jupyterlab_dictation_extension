@@ -100,6 +100,24 @@ def speak(request):
     return {"path": str(path), "seconds": round(len(audio) / rate, 3)}
 
 
+def prepare(request):
+    """One step of a voice's preparation, so its next speak prepares nothing: load the models the voice uses, or
+    clean its reference clip into the cache enhanced() reads."""
+    voice = request["voice"]
+    if request["step"] == "clean":
+        enhanced(voice["path"])
+    else:
+        engine().load(
+            clone=voice["type"] == "reference",
+            enhance=bool(request.get("enhance", True)),
+            description=voice.get("description"),
+        )
+    return {}
+
+
+ACTIONS = {"speak": speak, "prepare": prepare}
+
+
 def main():
     # A print on stdout would corrupt the protocol, so the replies keep the real stdout.
     sys.stdout = sys.stderr
@@ -108,9 +126,10 @@ def main():
         request = {}
         try:
             request = json.loads(line)
-            if request.get("action") != "speak":
+            action = ACTIONS.get(request.get("action"))
+            if action is None:
                 raise ValueError(f"unknown action {request.get('action')!r}")
-            answer = {"id": request.get("id"), "ok": True, **speak(request)}
+            answer = {"id": request.get("id"), "ok": True, **action(request)}
         except Exception as error:
             traceback.print_exc(file=sys.stderr)
             answer = {"id": request.get("id"), "ok": False, "error": str(error)}

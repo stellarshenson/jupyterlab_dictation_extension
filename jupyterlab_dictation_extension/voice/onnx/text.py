@@ -7,11 +7,56 @@ as the torch model.
 import math
 import re
 
+import inflect
+import mathra
+
 from . import config
 
 _TERMINAL_PUNCTUATION = ".!?…"
 _WEAK_PUNCTUATION = ",;:-–—"
 _CLOSERS = "\"'”’)]»"
+
+# The bundle ships no text normaliser and the pocket-tts model voices bare digit tokens badly,
+# so digit runs become the cardinal words the tokenizer was trained on.
+_ENGINE = inflect.engine()
+# shortcut: decimals, ordinals, signed numbers and alphanumerics stay as written; upgrade when a criterion defines their words.
+_CARDINAL_RUN = re.compile(r"(?<![\w-])(?<!\d\.)\d+(?:,\d{3})*(?!,\d)(?![\w-])(?!\.\d)")
+
+
+# Only dollar spans carrying LaTeX syntax go to mathra: prose passed through it is spelled letter by
+# letter, and a currency pair such as "$5 and $6" is not math.
+# The closing $ may be followed only by end, whitespace, or a character that cannot continue a formula.
+_MATH_SPAN = re.compile(
+    r"""\$\$[^$]+\$\$|\$[^$]*(?:[^\w\s$]|_)[^$]*(?<=\S)\$(?=$|\s|(?![^\W_]|[\\{(\[<>=+/^|])[^\s$])"""
+)
+
+
+def _rewrite_math(text):
+    """Rewrite each $...$ span carrying LaTeX syntax to words; a span mathra refuses or empties stays as written."""
+
+    def replace(match):
+        span = match.group(0)
+        try:
+            speech = mathra.render(span)["speech"]
+        except Exception:
+            return span
+        return speech or span
+
+    return _MATH_SPAN.sub(replace, text)
+
+
+def _expand_cardinals(text):
+    """Expand each ASCII digit run to American cardinal words, without hyphens or commas."""
+
+    def replace(match):
+        try:
+            number = int(match.group(0).replace(",", ""))
+            words = _ENGINE.number_to_words(number, andword="", comma="")
+        except (inflect.NumOutOfRangeError, ValueError):
+            return match.group(0)
+        return words.replace("-", " ").replace(",", " ")
+
+    return _CARDINAL_RUN.sub(replace, text)
 
 
 def _ensure_terminal_punctuation(text):
@@ -89,6 +134,9 @@ def split_text(tokenizer, text, max_tokens=config.MAX_TOKENS_PER_CHUNK):
     """Split text into the sentence chunks the model generates one at a time."""
     prepared, _ = prepare_text_prompt(text)
     prepared = prepared.strip()
+    # Math first: a cardinal pass inside LaTeX would expand \int_0^1 to \int_zero^one and break it.
+    prepared = _rewrite_math(prepared)
+    prepared = _expand_cardinals(prepared)
     tokens = tokenizer.encode(prepared)
     _, *sentence_tokens = tokenizer.encode(".!...?")
     boundaries = _find_boundary_indices(tokens, sentence_tokens, tokenizer, skip_decimal_periods=True)

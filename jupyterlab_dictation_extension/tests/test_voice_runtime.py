@@ -230,7 +230,7 @@ def test_speak_with_the_enhancer_off_needs_only_the_core_files(data):
         return {"id": request["id"], "ok": True, "path": "voice.wav", "seconds": 0.5}
 
     class Player:
-        def play(self, path, mode):
+        def play(self, path, mode="queue"):
             pass
 
     manager = VoiceManager(data, runner=runner)

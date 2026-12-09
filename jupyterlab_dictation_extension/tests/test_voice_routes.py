@@ -1,14 +1,18 @@
 """The voice API: status, configure, speak, defaults, profiles and the clip upload, against a pytest-jupyter server."""
 
 import asyncio
+import importlib
 import io
 import json
 import os
+import sys
 import threading
 import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import tornado.httpclient
 
@@ -76,11 +80,13 @@ def player(ready, jp_serverapp):
 
 @pytest.fixture
 def speaker(ready, monkeypatch):
-    """Stand in for the worker: record each request and answer with a WAV path."""
+    """Stand in for the worker: record each speak request and answer with a WAV path; the preparation requests a
+    save starts are answered and not recorded."""
     requests = []
 
     def run(self, request):
-        requests.append(request)
+        if request["action"] == "speak":
+            requests.append(request)
         return {"id": request["id"], "ok": True, "path": str(ready / "voice.wav"), "seconds": 1.5}
 
     monkeypatch.setattr(VoiceManager, "_run_worker", run)
@@ -226,11 +232,12 @@ async def test_speak_plays_the_generated_wav_through_the_audio_player_acc_voice_
     )
 
     answer = json.loads(response.body)
-    assert answer == {"path": str(voice_data / "voice.wav"), "seconds": 1.5}
-    assert player.played == [(answer["path"], "now")]
+    assert answer == {"path": str(voice_data / "voice.wav"), "seconds": 1.5, "style": "neutral"}
+    assert player.played == [(answer["path"], "queue")]
     assert (speaker[0]["action"], speaker[0]["text"]) == ("speak", "Hello")
     assert speaker[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (speaker[0]["speed"], speaker[0]["enhance"]) == (1.5, True)
+    assert "style" not in speaker[0]
 
 
 async def test_a_status_request_is_served_while_a_speak_runs_acc_voice_111_playback(
@@ -366,6 +373,58 @@ async def test_a_profile_re_saved_under_its_name_replaces_its_settings_acc_voice
     response = await jp_fetch(*API, "voice", "profiles", method="POST", body=json.dumps({"name": "war", **edited}))
     assert json.loads(response.body) == {"name": "war", **edited, "status": "ready"}
     assert json.loads((await jp_fetch(*API, "voice", "profiles")).body) == {"war": {**edited, "status": "ready"}}
+
+
+async def test_a_profile_saved_with_a_style_hint_returns_it_and_101_words_is_refused_acc_voice_195_style_profile(
+    voice_data, jp_fetch
+):
+    saved = await save_profile(jp_fetch, "narrator", preset="anna", style="  warm, measured and slow  ")
+    assert saved["style"] == "warm, measured and slow"
+    listed = json.loads((await jp_fetch(*API, "voice", "profiles")).body)
+    assert listed["narrator"]["style"] == "warm, measured and slow"
+
+    # An empty hint means no style: the save stores no style field.
+    await save_profile(jp_fetch, "neutral", preset="alba", style="   ")
+    listed = json.loads((await jp_fetch(*API, "voice", "profiles")).body)
+    assert "style" not in listed["neutral"]
+
+    # Exactly the cap is accepted; one word more is refused with the cap named and nothing saved.
+    exact = await save_profile(jp_fetch, "exact", preset="anna", style=" ".join(["word"] * 100))
+    assert exact["style"] == " ".join(["word"] * 100)
+    with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+        await save_profile(jp_fetch, "long", preset="anna", style=" ".join(["word"] * 101))
+    assert refused.value.code == 400
+    message = json.loads(refused.value.response.body)["message"]
+    assert "at most 100 words" in message and "101" in message
+    listed = json.loads((await jp_fetch(*API, "voice", "profiles")).body)
+    assert "long" not in listed
+
+
+async def test_a_speak_names_the_style_that_applies_acc_voice_196_style_speak(voice_data, speaker, player, jp_fetch):
+    # No profile and no hint: neutral. A request hint alone applies as given, trimmed.
+    response = await jp_fetch(
+        *API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "preset": "alba"})
+    )
+    assert json.loads(response.body)["style"] == "neutral"
+    response = await jp_fetch(
+        *API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "preset": "alba", "style": " bright "})
+    )
+    assert json.loads(response.body)["style"] == "bright"
+
+    await save_profile(jp_fetch, "narrator", preset="anna", style="warm and slow")
+    # The profile's stored hint applies; the request's hint overrides it.
+    response = await jp_fetch(
+        *API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "profile": "narrator"})
+    )
+    assert json.loads(response.body)["style"] == "warm and slow"
+    response = await jp_fetch(
+        *API, "voice", "speak", method="POST",
+        body=json.dumps({"text": "Hello", "profile": "narrator", "style": "urgent"}),
+    )
+    assert json.loads(response.body)["style"] == "urgent"
+
+    # The worker speaks the text as sent: no speak request carries the style.
+    assert all("style" not in request for request in speaker)
 
 
 async def test_a_speak_without_a_profile_uses_the_default_profile_acc_voice_125_default_profile(
@@ -578,6 +637,34 @@ async def test_a_clip_read_refuses_a_bad_id_and_answers_404_for_a_missing_clip_a
     assert refused.value.code == 404
 
 
+async def test_the_clip_audio_route_answers_the_received_bytes_acc_voice_199_profile_export(voice_data, jp_fetch):
+    body = wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5)))
+    response = await jp_fetch(
+        *API, "voice", "clips", method="POST", body=body, params={"name": "talk.mp3"},
+        headers={"Content-Type": "audio/wav"},
+    )
+    clip_id = json.loads(response.body)["clip_id"]
+
+    answer = await jp_fetch(*API, "voice", "clips", clip_id, "audio")
+
+    assert answer.code == 200
+    assert answer.body == body
+    assert answer.headers["Content-Type"] == "application/octet-stream"
+
+
+async def test_the_clip_audio_route_refuses_a_bad_id_and_answers_404_for_a_missing_clip_acc_voice_199_profile_export(
+    voice_data, jp_fetch
+):
+    for clip in ("setrakian-clip", "A" * 32, "a" * 31, "a" * 33, "g" * 32):
+        with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+            await jp_fetch(*API, "voice", "clips", clip, "audio")
+        assert refused.value.code == 400, clip
+
+    with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+        await jp_fetch(*API, "voice", "clips", "f" * 32, "audio")
+    assert refused.value.code == 404
+
+
 @pytest.fixture
 def stored_clips(voice_data, monkeypatch):
     """A saved clip and an upload never saved, both two hours old, on disk before the server starts; send2trash
@@ -739,6 +826,150 @@ async def test_a_model_reset_answers_409_while_a_download_or_a_speech_runs_acc_v
 
     voice = await voice_status(jp_fetch)
     assert all(voice[group]["usable"] for group in GROUPS)
+
+
+@pytest.fixture
+def worker(ready, monkeypatch):
+    """The worker module in this process behind the manager's own pipe protocol, over a stand-in engine and
+    VoiceFixer that record their work: the engine's load waits for loaded, a cleaning for cleaned, and a cleaning
+    raises fail when the test sets it. Both licences are accepted."""
+    outputs = ready / "outputs"
+    outputs.mkdir()
+    for name in ("VOICE_CORE_DIR", "VOICE_ENHANCER_DIR", "VOICE_OUTPUT_DIR"):
+        monkeypatch.setenv(name, str(outputs))
+    monkeypatch.setenv("VOICE_REFENHANCER_DIR", str(ready / "refenhancer"))
+    monkeypatch.delitem(sys.modules, "jupyterlab_dictation_extension.voice.worker", raising=False)
+    module = importlib.import_module("jupyterlab_dictation_extension.voice.worker")
+    work = SimpleNamespace(
+        engines=0, loads=[], cleans=0, clones=[], loaded=threading.Event(), cleaned=threading.Event(), fail=None
+    )
+
+    class Engine:
+        def __init__(self, models_dir, enhancer_path=None):
+            work.engines += 1
+
+        def load(self, clone=False, enhance=False, description=None):
+            work.loads.append((clone, enhance, description))
+            work.loaded.wait(5)
+
+        def clone(self, text, reference, enhance=True):
+            work.clones.append(reference)
+            return np.zeros(2400, dtype=np.float32)
+
+    class Enhancer:
+        def __init__(self, model_dir):
+            work.cleans += 1
+
+        def enhance_file(self, path):
+            work.cleaned.wait(5)
+            if work.fail:
+                raise RuntimeError(work.fail)
+            return np.zeros(4410, dtype=np.float32)
+
+    class Process:
+        """The worker process: each line written is answered through the worker's own actions."""
+
+        def __init__(self):
+            self.stdin = self.stdout = self
+
+        def write(self, line):
+            request = json.loads(line)
+            try:
+                self.answer = {"id": request["id"], "ok": True, **module.ACTIONS[request["action"]](request)}
+            except Exception as error:
+                self.answer = {"id": request["id"], "ok": False, "error": str(error)}
+
+        def flush(self):
+            pass
+
+        def readline(self):
+            return json.dumps(self.answer) + "\n"
+
+    monkeypatch.setattr(module, "Engine", Engine)
+    monkeypatch.setattr(module, "Enhancer", Enhancer)
+    monkeypatch.setattr(VoiceManager, "_start_worker", lambda self: Process())
+    runtime.accept_licence("refenhancer")
+    return work
+
+
+async def preparation(jp_fetch, name, done):
+    """The profile's preparation entry in the voice status once done(entry) holds."""
+    entry = None
+    for _ in range(100):
+        entry = (await voice_status(jp_fetch))["preparation"].get(name)
+        if entry and done(entry):
+            return entry
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"the preparation of {name} never reached the awaited state: {entry}")
+
+
+async def test_a_saved_clone_profile_with_ref_enhance_is_prepared_and_its_next_speak_prepares_nothing_acc_voice_173_save_prepare(
+    voice_data, worker, player, jp_fetch
+):
+    clip = await two_part_clip(jp_fetch)
+
+    saved = await save_profile(jp_fetch, "narrator", clip=clip, candidate=1, ref_enhance=True)
+
+    # The save answered while the models still load.
+    assert saved["status"] == "ready"
+    loading = await preparation(jp_fetch, "narrator", lambda entry: True)
+    assert loading == {"state": "preparing", "step": "Loading the voice models", "error": None}
+    worker.loaded.set()
+    cleaning = await preparation(jp_fetch, "narrator", lambda entry: entry["step"] != "Loading the voice models")
+    assert cleaning == {"state": "preparing", "step": "Cleaning the reference clip", "error": None}
+    worker.cleaned.set()
+    assert await preparation(jp_fetch, "narrator", lambda entry: entry["state"] != "preparing") == {
+        "state": "ready", "step": None, "error": None,
+    }
+    cleaned = voice_data / "voice" / "clips" / clip / "candidate-1.enhanced.wav"
+    assert cleaned.is_file()
+    # The engine with the clip encoder and the enhancer loaded once, and VoiceFixer ran once.
+    assert (worker.engines, worker.loads, worker.cleans) == (1, [(True, True, None)], 1)
+
+    await jp_fetch(*API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello", "profile": "narrator"}))
+
+    # The speak cloned from the cleaned clip and neither loaded nor cleaned anything again.
+    assert len(player.played) == 1 and worker.clones == [str(cleaned)]
+    assert (worker.engines, len(worker.loads), worker.cleans) == (1, 1, 1)
+
+
+async def test_a_failing_preparation_reports_failed_with_its_error_acc_voice_173_save_prepare(
+    worker, player, jp_fetch
+):
+    clip = await two_part_clip(jp_fetch)
+    worker.loaded.set()
+    worker.cleaned.set()
+    worker.fail = "the clip cannot be cleaned"
+
+    await save_profile(jp_fetch, "narrator", clip=clip, candidate=1, ref_enhance=True)
+
+    assert await preparation(jp_fetch, "narrator", lambda entry: entry["state"] != "preparing") == {
+        "state": "failed", "step": None, "error": "the clip cannot be cleaned",
+    }
+
+
+async def test_a_newer_save_supersedes_a_preparation_and_an_unconfigured_profile_gets_none_acc_voice_173_save_prepare(
+    worker, player, jp_fetch
+):
+    clip = await two_part_clip(jp_fetch)
+    await save_profile(jp_fetch, "narrator", clip=clip, candidate=1, ref_enhance=True)
+    for _ in range(100):
+        if worker.loads:  # the clip voice's models are loading
+            break
+        await asyncio.sleep(0.05)
+
+    # Saved again as a preset while its clip voice loads: the clip is never cleaned.
+    await save_profile(jp_fetch, "narrator", preset="anna")
+    worker.loaded.set()
+    assert await preparation(jp_fetch, "narrator", lambda entry: entry["state"] != "preparing") == {
+        "state": "ready", "step": None, "error": None,
+    }
+    assert worker.cleans == 0 and worker.loads == [(True, True, None), (False, True, None)]
+
+    # A profile with no voice is not prepared, and a delete drops the entry.
+    await save_profile(jp_fetch, "bare")
+    await jp_fetch(*API, "voice", "profiles", "narrator", method="DELETE")
+    assert (await voice_status(jp_fetch))["preparation"] == {}
 
 
 async def test_the_voice_routes_require_authentication(voice_data, jp_fetch):

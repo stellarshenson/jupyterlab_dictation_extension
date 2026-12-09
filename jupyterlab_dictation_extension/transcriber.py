@@ -12,6 +12,7 @@ from pathlib import Path
 import brotli
 import numpy as np
 import onnxruntime as ort
+from text_processing_rs import itn_normalize_sentence_lang
 
 from .spoken_punctuation import OPENING, PUNCTUATION, PREFIXES
 
@@ -243,6 +244,151 @@ def end_mark(text, before=""):
     return text + "."
 
 
+# ACC-TEXT-209: a run of three or more single spoken letters joins into an uppercase word. The letter I and the
+# article a are never joined, so they break a run; a mark, a hyphen or a longer word breaks it too.
+LETTER_RUN = re.compile(r"(?<![\w'-])[A-HJ-Zb-z](?: [A-HJ-Zb-z]){2,}(?![\w'-])")
+
+
+def letters(text):
+    """The final text with each run of three or more single spoken letters joined into one uppercase word."""
+    return LETTER_RUN.sub(lambda run: run.group().replace(" ", "").upper(), text)
+
+
+def _itn(text):
+    """The ITN grammar's written form of text.
+
+    use_fst_engine=True: the default rule engine turns "one of them" into "1 of them" (ACC-TEXT-208).
+    """
+    return itn_normalize_sentence_lang(text, "en", True)
+
+
+# ACC-TEXT-208: a span rewrite is kept only when it starts with a numeral and yields digits and the span's own
+# words, never an abbreviation ("five miles" -> "5 mi"), a currency symbol ("five dollars" -> "$5"), a partial
+# hybrid that keeps a word ("One million 156173") or any other word.
+NUMERAL = re.compile(r"\d[\d.,]*[" + re.escape(MARKS) + r"]*")
+
+
+def _converted(source):
+    """The ITN rewrite of source when it is a full conversion, else None: it differs from source, starts with a
+    numeral, and every token is a numeral or a word of source."""
+    rewritten = _itn(source)
+    known = {word.strip(MARKS).casefold() for word in source.split(" ")}
+    tokens = rewritten.split(" ")
+    if (
+        rewritten != source
+        and NUMERAL.fullmatch(tokens[0])
+        and all(NUMERAL.fullmatch(token) or token.strip(MARKS).casefold() in known for token in tokens)
+    ):
+        return rewritten
+    return None
+
+
+def _rewritten(span):
+    """The ITN rewrite of a number-word span, or the span itself when the rewrite is not a full conversion.
+
+    The models write sentence case, and the ITN reads a capitalised first word as noise ("One million 156173"),
+    so the span is converted from its lower-first form and keeps its own case when the conversion is rejected.
+    """
+    source = span[:1].lower() + span[1:] if span[:1].isupper() else span
+    rewritten = _converted(source)
+    if rewritten is not None:
+        return rewritten
+    if " and " in span:  # "five dollars and twenty five": rewrite the pieces, keep the join word
+        head = span.split(" and ")[0]
+        head = head[:1].lower() + head[1:] if head[:1].isupper() else head
+        if _converted(head) is not None:  # the head is one cardinal: the whole span stays words
+            return span
+        return " and ".join(_rewritten(piece) for piece in span.split(" and "))
+    return span
+
+
+def normalized(text):
+    """The final text as it is written: a spoken number phrase becomes digits, a run of spoken letters an acronym."""
+    lines = []
+    for line in text.split("\n"):
+        words = line.split(" ")
+        marked = [number_word(word) for word in words]
+        # A word between two number words continues the phrase: the "and" of "one hundred and forty two"
+        marked = [mark or (0 < i < len(words) - 1 and marked[i - 1] and marked[i + 1]) for i, mark in enumerate(marked)]
+        result = []
+        i = 0
+        while i < len(words):
+            j = i
+            while j < len(words) and marked[j]:
+                j += 1
+            if j > i:  # a marked span: its leading words that cannot start a number stay words (ACC-TEXT-208)
+                k = i
+                while k < j and not number_start(words[k]):
+                    k += 1
+                result += words[i:k]
+                if k < j:
+                    result.append(_rewritten(" ".join(words[k:j])))
+                i = j
+            else:
+                result.append(words[i])
+                i += 1
+        lines.append(" ".join(result))
+    return letters("\n".join(lines))
+
+
+def _number_probe(phrase):
+    """Whether the ITN rewrite of phrase writes a digit: "five dollars" -> "$5" does, "five mister" -> "five mr."
+    does not, so an abbreviation is no number."""
+    rewritten = _itn(phrase)
+    return rewritten != phrase and re.search(r"\d", rewritten) is not None
+
+
+def number_word(word):
+    """Whether the ITN grammar reads word as part of a number: "five <word>" or "<word> hundred" becomes digits."""
+    word = word.strip(MARKS).casefold()
+    if not word:
+        return False
+    return _number_probe(f"five {word}") or _number_probe(f"{word} hundred")
+
+
+def number_start(word):
+    """Whether the ITN reads word as the start of a number phrase: "five <word>" or "<word> hundred" converts whole.
+
+    number_word takes any word the ITN joins to a number, such as "five d" -> "5D" or "five dollars" -> "$5"; such a
+    word may continue a phrase but cannot start one, since the span's full conversion rejects the attached letter
+    and the symbol (ACC-TEXT-208).
+    """
+    word = word.strip(MARKS).casefold()
+    return _converted(f"five {word}") is not None or _converted(f"{word} hundred") is not None
+
+
+def number_tail(words):
+    """The index where the trailing words that may still grow into a number start; len(words) when there are none.
+
+    A number word may start one, and a word between two number words (such as "and") continues it. A membership
+    word that cannot start a phrase ("d", "won", "dollars") is passed over; when no start word remains there is
+    no number (ACC-TEXT-208).
+    """
+    i = len(words) - 1
+    while i >= 0 and (number_word(words[i]) or (i >= 1 and number_word(words[i - 1]))):
+        i -= 1
+    start = i + 1
+    while start < len(words) and not number_start(words[start]):
+        start += 1
+    return start
+
+
+def number_split(text):
+    """text split before its trailing number: (the text before it, the number's words).
+
+    The number waits for the word that ends it, so the ITN pass sees the whole phrase; a newline ends one.
+    """
+    head, newline, body = text.rpartition("\n")
+    line = body.strip(" ")
+    words = line.split()
+    start = number_tail(words)
+    if start == len(words):
+        return (head + newline + line).strip(" "), ""
+    if start == 0:
+        return (head + newline).strip(" "), " ".join(words)
+    return (head + newline + " ".join(words[:start])).strip(" "), " ".join(words[start:])
+
+
 def without_leading_marks(tokens):
     """tokens without the model-written marks at the front, which collapse with a spoken mark before them."""
     while True:
@@ -252,7 +398,19 @@ def without_leading_marks(tokens):
         tokens = tokens[1:]
 
 
-def settled(tokens, closed):
+def letter_run(tokens):
+    """The index where the trailing run of single spoken letters starts; len(tokens) when there is none.
+
+    A single letter is one character of the class LETTER_RUN joins, so the letter I and the article a end a
+    run; every other token ends it too.
+    """
+    i = len(tokens)
+    while i and re.fullmatch(r"[A-HJ-Zb-z]", tokens[i - 1][0].replace("▁", " ").strip()):
+        i -= 1
+    return i
+
+
+def settled(tokens, closed, limit=None):
     """The largest b from which pieces() converts tokens[b:] alone as it does after tokens[:b], whatever follows.
 
     pieces() is back in its start state at b when token b begins a new group of tokens (closed: the
@@ -261,7 +419,8 @@ def settled(tokens, closed):
     reads a token after b: the group is no filler, mark, opening mark or new line, a spoken phrase has
     at most two words, and an opening mark directly before the word has its word. The only decision after
     b that reads the word before it is the leading space of an opening mark, which every frame strips.
-    0 when there is no such b.
+    With limit, the largest b at or before limit: a trailing run of single letters waits whole for the
+    token, pause or stop that ends it. 0 when there is no such b.
     """
     # Token i begins a group unless pieces() adds it to the group before it
     bounds = [0] + [
@@ -270,6 +429,8 @@ def settled(tokens, closed):
         if tokens[i][0].startswith("▁") or not tokens[i][0].strip(MARKS) or not tokens[i - 1][0].strip(MARKS)
     ]
     bounds += [len(tokens)] if closed else []
+    if limit is not None:
+        bounds = [b for b in bounds if b <= limit]
     for start, b in reversed(list(zip(bounds, bounds[1:]))):
         done = _pieces(tokens[:b])
         if done and final_mark(done[-1]):
@@ -657,13 +818,15 @@ async def listen_stream(stream, model, send, draft, level, punctuation=True):
     can change what the tokens before it say, and final text is only appended. So after each feed
     the tokens are cut at settled(): the text of the tokens before the cut is final, the tokens
     after it stay, and their text is the draft, so a word shows as the draft on the feed of its
-    token. In order, the frames hold the pieces of all tokens converted in one call. After HOLD
-    chunks with no new token the trailing group counts as whole, so the cut may follow it, and a
-    whole spoken mark at the end is final at once. The end of the stream feeds NEMOTRON_TAIL
-    seconds of zeros and sends the rest, with a full stop when the final text carries no terminal
-    mark. One empty draft goes first, so a draft a dictation before left is removed. With
-    punctuation off the marks the model wrote are not sent or drafted, and no automatic end mark is
-    written; the spoken ones and the words stay.
+    token. A trailing number's words wait for the word that ends it, so the whole phrase is written
+    as digits, and a trailing run of single letters waits whole for the token, pause or stop that
+    ends it, so a spelled run joins as one word. In order, the frames hold the pieces of all tokens
+    converted in one call. After HOLD chunks with no new token the trailing group counts as whole,
+    so the cut may follow it, and a whole spoken mark at the end is final at once. The end of the
+    stream feeds NEMOTRON_TAIL seconds of zeros and sends the rest, with a full stop when the final
+    text carries no terminal mark. One empty draft goes first, so a draft a dictation before left is
+    removed. With punctuation off the marks the model wrote are not sent or drafted, and no automatic
+    end mark is written; the spoken ones and the words stay.
     """
     state = model.start()
     tokens = []  # the tokens after the last final text
@@ -672,9 +835,10 @@ async def listen_stream(stream, model, send, draft, level, punctuation=True):
     rest = b""
     sent = None  # the last final piece, while it is a spoken mark and no piece has followed it
     tail = ""  # the last two characters of the final text sent, which the end mark reads
+    holding = ""  # the words of a trailing number, which wait for the word that ends it
 
     async def decode(chunk=None):
-        nonlocal tokens, quiet, sent, tail
+        nonlocal tokens, quiet, sent, tail, holding
         if chunk is None:
             found = await model._run(state.finish)
         else:
@@ -685,11 +849,19 @@ async def listen_stream(stream, model, send, draft, level, punctuation=True):
             tokens = without_leading_marks(tokens)
             if _pieces(tokens):
                 sent = None
-        cut = len(tokens) if chunk is None else settled(tokens, quiet >= HOLD)
+        # ACC-TEXT-209: a trailing run of single letters waits whole for the token, pause or stop that ends it
+        limit = None if chunk is None or quiet >= HOLD else letter_run(tokens)
+        cut = len(tokens) if chunk is None else settled(tokens, quiet >= HOLD, limit)
         final = _pieces(tokens[:cut])
         if not punctuation:  # the model's marks go; the spoken ones and the words stay
             final = [piece for piece in final if piece[2] is not None or word_piece(piece[0])]
-        text = "".join(piece[0] for piece in final).strip(" ")
+        text = ""
+        if final:
+            text, holding = number_split(holding + "".join(piece[0] for piece in final))
+            text = normalized(text)
+        if holding and (chunk is None or quiet >= HOLD):  # the pause or the end of the stream ends the number
+            text = f"{text} {normalized(holding)}".strip()
+            holding = ""
         if chunk is None and punctuation:  # the final send ends the final text with a terminal mark
             if text:
                 text = end_mark(text, tail)
@@ -730,6 +902,8 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
     wait for the next word. The last word heard is held when it begins a two-word spoken mark: it waits for the word
     after it, and the marks before it wait with it. A decode that hears no word and no mark of its phrase near its
     place changes none of them. Final text is never taken back; what is left is final when the stream ends.
+    A trailing number's words wait for the word after them, or for the pause or the stop that ends the number,
+    so the whole phrase is written as digits.
     After each decode the draft holds the words not final yet whose start HEARD chunks
     of audio have followed, in place of the draft before it; it is empty when there is none. A word the draft shows
     that no chunk over the gate follows makes its first chunk speech, so the pause that is cut to QUIET chunks begins
@@ -749,9 +923,10 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
     new = 0  # chunks since the last decode
     rest = b""
     tail = ""  # the last two characters of the final text sent, which the end mark reads
+    holding = ""  # the words of a trailing number, which wait for the word that ends it
 
     async def decode(final):
-        nonlocal last, new, held, tail
+        nonlocal last, new, held, tail, holding
         new = 0
         if not any(loud):  # audio without speech, as before the first word: Bark hears "Okay" or "Yeah" in it
             return
@@ -817,16 +992,28 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
                 if end > settled:
                     settled = end
                     shown = max(shown, end)
+            # ACC-TEXT-209: a run of single letters waits whole for the word, pause or stop that ends it
+            run = letter_run(found)
+            if 0 < settled < len(found):
+                run = min(run, letter_run(found[: settled + 1]))
+            if run < settled:
+                settled = run
+        text = ""
         if settled:
-            text = "".join(text for text, _, _, _ in found[:settled]).strip(" ")
-            if final and punctuation:  # the final decode ends the final text with a terminal mark
+            text, holding = number_split(holding + "".join(text for text, _, _, _ in found[:settled]))
+            text = normalized(text)
+            last = found[settled - 1]
+        if final and holding:  # the end of the dictation ends the number
+            text = f"{text} {normalized(holding)}".strip()
+            holding = ""
+        if final and punctuation:  # the final decode ends the final text with a terminal mark
+            if text:
                 text = end_mark(text, tail)
+            elif end_mark("", tail):
+                text = "."
+        if text:
             send(text)
             tail = (tail + text)[-2:]
-            last = found[settled - 1]
-        elif final and punctuation and end_mark("", tail):
-            send(".")
-            tail = (tail + ".")[-2:]
         draft("".join(text for text, _, _, _ in found[settled:shown]).strip(" "))
 
     while data := await stream.read(1 << 16):  # what has arrived; it waits only while nothing has
@@ -839,6 +1026,11 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
             speech = bool(rms >= GATE)
             if not speech and len(loud) >= QUIET and not any(loud[-QUIET:]):
                 del audio[-QUIET * CHUNK : (1 - QUIET) * CHUNK], loud[-QUIET]  # a pause keeps its last QUIET chunks
+                if holding:  # the pause ends the number: write it now
+                    number = normalized(holding)
+                    send(number)
+                    tail = (tail + number)[-2:]
+                    holding = ""
             else:
                 new += 1
             audio += chunk

@@ -250,7 +250,7 @@ test('ACC-TEXT-30-INPUT: text goes into the focused file browser filter, and the
   await expect(items).toContainText('notes draft.txt');
 });
 
-test('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, the text shows in a notification with a Copy action', async ({
+test('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, no notification carries the text, and exactly one says no active input', async ({
   page,
   dictation
 }) => {
@@ -259,16 +259,21 @@ test('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, the text show
   await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
 
   dictation.send({ type: 'text', text: 'remember the milk' });
+  dictation.send({ type: 'text', text: 'and eggs' });
+
+  // Exactly one message for the whole dictation, and none carries the dictated text.
   await expect
-    .poll(async () =>
-      (await page.notifications)
-        .find(notification => notification.message === 'remember the milk')
-        ?.options.actions?.map(action => action.label)
-    )
-    .toEqual(['Copy']);
-  await expect(
-    page.locator('.jp-toast-button', { hasText: 'Copy' })
-  ).toBeVisible();
+    .poll(async () => {
+      const messages = (await page.notifications).map(entry => entry.message);
+      return {
+        noActiveInput: messages.filter(message => message === 'No active input')
+          .length,
+        dictated: messages.filter(message =>
+          /remember the milk|and eggs/.test(message)
+        ).length
+      };
+    })
+    .toEqual({ noActiveInput: 1, dictated: 0 });
 });
 
 test('ACC-MODEL-66-REALTIME: each text frame is written as it arrives while dictation runs, before any stop', async ({

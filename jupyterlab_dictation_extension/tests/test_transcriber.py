@@ -48,6 +48,9 @@ from jupyterlab_dictation_extension.transcriber import (
     end_mark,
     listen,
     listen_stream,
+    normalized,
+    number_start,
+    number_word,
     pieces,
     without_leading_marks,
     words,
@@ -1787,3 +1790,302 @@ def test_two_spoken_marks_both_stay():
     assert written("question mark question mark") == "??"
     assert written("comma comma") == ",,"
     assert written("comma question mark") == ",?"
+
+
+async def test_a_spoken_number_is_written_as_digits_acc_text_208_spoken_number(monkeypatch):
+    # One 100 ms chunk a word: the whole phrase is heard before any word settles, so one final text carries it.
+    model = Model(MODELS[0])
+
+    monkeypatch.setattr(Model, "_decode", hears_named(["five", "thousand", "two", "hundred"]))
+    assert joined(final(await dictate(said(1000, 2000, 3000, 4000), model))) == "5200."
+
+    monkeypatch.setattr(Model, "_decode", hears_named(["one", "hundred", "forty", "two"]))
+    assert joined(final(await dictate(said(1000, 2000, 3000, 4000), model))) == "142."
+
+
+async def test_a_number_word_outside_a_count_stays_a_word_acc_text_208_spoken_number(monkeypatch):
+    model = Model(MODELS[0])
+
+    monkeypatch.setattr(Model, "_decode", hears_named(["one", "of", "them"]))
+    assert joined(final(await dictate(said(1000, 2000, 3000), model))) == "one of them."
+
+    monkeypatch.setattr(Model, "_decode", hears_named(["one", "of", "the", "best"]))
+    assert joined(final(await dictate(said(1000, 2000, 3000, 4000), model))) == "one of the best."
+
+
+async def test_a_sentence_with_two_spoken_numbers_is_written_as_digits_acc_text_208_spoken_number(monkeypatch):
+    monkeypatch.setattr(
+        Model,
+        "_decode",
+        hears_named(["there", "are", "five", "thousand", "two", "hundred", "apples", "and", "forty", "two", "oranges"]),
+    )
+
+    events = await dictate(said(*[n * 1000 for n in range(1, 12)]), Model(MODELS[0]))
+
+    assert joined(final(events)) == "there are 5200 apples and 42 oranges."
+
+
+async def test_the_draft_is_not_normalized_acc_text_208_spoken_number(monkeypatch):
+    # The words stay in the draft until the stop: the draft shows them as spoken, the final text as digits.
+    monkeypatch.setattr(Model, "_decode", hears_named(["one", "hundred", "forty", "two"]))
+    events = await dictate(said(1000, 2000, 3000, 4000, *[0] * 8), Model(MODELS[0]))
+
+    drafts = [text for _, text, draft in events if draft]
+    assert "one hundred forty two" in drafts, drafts
+    assert not any(re.search(r"\d", text) for text in drafts), drafts
+    assert joined(final(events)) == "142."
+
+
+async def test_a_number_heard_a_word_at_a_time_is_written_whole_acc_text_208_spoken_number(monkeypatch):
+    # 300 ms a word: "five" leaves the final text before "hundred" is heard, so the number waits for its
+    # last word and the one frame written carries 5200, not "five thousand 200".
+    monkeypatch.setattr(Model, "_decode", hears_named(["five", "thousand", "two", "hundred"]))
+
+    events = await dictate(said(*word(1), *word(2), *word(3), *word(4)), Model(MODELS[0]))
+
+    assert joined(final(events)) == "5200."
+
+
+async def test_a_number_is_written_when_a_pause_ends_it_acc_text_208_spoken_number(monkeypatch):
+    # "twenty", then a pause: the pause ends the number, so the digits go out before the dictation ends.
+    monkeypatch.setattr(Model, "_decode", hears_named(["twenty"]))
+    events = await dictate(said(*word(1), *[0] * 30), Model(MODELS[0]))
+
+    assert [text for _, text in final(events)][0] == "20"
+    assert joined(final(events)) == "20."
+
+
+async def test_a_streamed_number_is_written_whole_acc_text_208_spoken_number():
+    # The streaming model emits its words one feed each; the number waits for the word that ends it.
+    assert await frames([[("▁five", 0)], [("▁thousand", 3200)], [("▁two", 6400)], [("▁hundred", 9600)]]) == ["5200."]
+
+
+def test_an_ordinal_or_a_verb_word_stays_a_word_acc_text_208_spoken_number():
+    # The ITN runs on number-word spans only: a word that is no part of a number is never rewritten.
+    assert normalized("I second the motion") == "I second the motion"
+    assert normalized("wait a second") == "wait a second"
+    assert normalized("first of all") == "first of all"
+
+
+def test_a_unit_a_currency_or_a_time_stays_spoken_acc_text_208_spoken_number():
+    # A rewrite that abbreviates the unit, writes a symbol or moves the time is rejected; the words stay.
+    assert normalized("I ran five miles") == "I ran five miles"
+    assert normalized("it costs five dollars") == "it costs five dollars"
+    assert normalized("the meeting is at two o'clock") == "the meeting is at two o'clock"
+    assert normalized("give me one second.") == "give me one second."
+
+
+def test_a_count_beside_spelled_letters_keeps_the_count_a_word_acc_text_209_spoken_letters():
+    # The count stays a word beside a spelled letter run, which still joins: not "5RTX", not "2USB".
+    assert normalized("I bought five R T X cards") == "I bought five RTX cards"
+    assert normalized("I need two U S B cables") == "I need two USB cables"
+    assert normalized("I have two I D cards") == "I have two I D cards"
+
+
+def test_a_count_before_a_kept_unit_is_written_as_digits_acc_text_208_spoken_number():
+    assert normalized("twenty five degrees") == "25 degrees"
+    assert normalized("twenty five US dollars") == "25 US dollars"
+    # A mixed sentence keeps the words of the phrase whose rewrite is rejected and converts the other count.
+    assert normalized("I have five dollars and twenty five apples") == "I have five dollars and 25 apples"
+
+
+def test_an_and_inside_a_cardinal_does_not_split_the_span_acc_text_208_spoken_number():
+    # The "and" belongs to the first cardinal, so the span is never split into "100 and five dollars".
+    assert normalized("I paid one hundred and five dollars.") == "I paid one hundred and five dollars."
+    assert normalized("one hundred and twenty five dollars") == "one hundred and twenty five dollars"
+    assert normalized("one hundred and five miles") == "one hundred and five miles"
+    assert normalized("one thousand two hundred and thirty four dollars") == "one thousand two hundred and thirty four dollars"
+    assert normalized("the budget is two hundred and fifty thousand dollars") == "the budget is two hundred and fifty thousand dollars"
+    assert normalized("five hundred and fifty dollars") == "five hundred and fifty dollars"
+    assert normalized("the one hundred and first customer") == "the one hundred and first customer"
+    # A head that is not itself convertible still splits: the currency phrase stays words, the count converts.
+    assert normalized("I have five dollars and twenty five apples") == "I have five dollars and 25 apples"
+    assert normalized("one hundred and five apples") == "105 apples"
+
+
+def test_a_capitalised_sentence_start_is_still_a_number_acc_text_208_spoken_number():
+    # The models write sentence case, and the ITN reads a capitalised first word as noise ("One million 156173"):
+    # the span converts from its lower-first form, while a word that is no number keeps its capital.
+    assert normalized("One million one hundred fifty six thousand one hundred seventy three") == "1156173"
+    assert normalized("One thousand twenty six") == "1026"
+    assert normalized("Eighteen million six hundred ninety thousand nine hundred sixteen") == "18690916"
+    assert normalized("Twenty one hundred and eleven") == "2111"
+    assert normalized("One hundred forty two apples and twenty five oranges") == "142 apples and 25 oranges"
+    assert normalized("One of them") == "One of them"
+    assert normalized("One hundred and five dollars") == "One hundred and five dollars"
+
+
+async def test_a_capitalised_number_heard_a_word_at_a_time_is_written_whole_acc_text_208_spoken_number(monkeypatch):
+    # 300 ms a word: the model's sentence case capitalises the first word, which must not hide the number.
+    names = ["One", "million", "one", "hundred", "fifty", "six", "thousand", "one", "hundred", "seventy", "three"]
+    monkeypatch.setattr(Model, "_decode", hears_named(names))
+    events = await dictate(
+        said(
+            *word(1), *word(2), *word(3), *word(4), *word(5), *word(6), *word(7), *word(8), *word(9), *word(10),
+            *word(11),
+        ),
+        Model(MODELS[0]),
+    )
+
+    assert joined(final(events)) == "1156173."
+
+
+async def test_a_streamed_capitalised_number_is_written_whole_acc_text_208_spoken_number():
+    # The streaming model writes sentence case too; the trailing number waits for its last token.
+    feeds = [
+        [("▁One", 0)],
+        [("▁million", 3200)],
+        [("▁one", 6400)],
+        [("▁hundred", 9600)],
+        [("▁fifty", 12800)],
+        [("▁six", 16000)],
+        [("▁thousand", 19200)],
+        [("▁one", 22400)],
+        [("▁hundred", 25600)],
+        [("▁seventy", 28800)],
+        [("▁three", 32000)],
+    ]
+    assert await frames(feeds) == ["1156173."]
+
+
+def test_a_run_of_spoken_letters_joins_into_an_acronym_acc_text_209_spoken_letters():
+    # The number pass leaves uppercase letters alone; the letter pass joins them.
+    assert normalized("R T X") == "RTX"
+
+
+def test_a_run_of_two_spoken_letters_stays_as_spoken_acc_text_209_spoken_letters():
+    assert normalized("R T") == "R T"
+
+
+def test_the_letter_i_and_the_article_a_are_never_joined_acc_text_209_spoken_letters():
+    assert normalized("I a I") == "I a I"
+
+
+def test_a_long_run_of_spoken_letters_joins_whole_acc_text_209_spoken_letters():
+    assert normalized("R T X Y") == "RTXY"
+
+
+def test_a_lowercase_run_of_spoken_letters_joins_uppercase_acc_text_209_spoken_letters():
+    assert normalized("r t x") == "RTX"
+
+
+def test_a_sentence_with_words_and_spoken_letters_keeps_its_words_acc_text_209_spoken_letters():
+    assert normalized("send the R T X file") == "send the RTX file"
+
+
+async def test_a_streamed_run_of_spoken_letters_joins_into_an_acronym_acc_text_209_spoken_letters():
+    # One letter token a feed: the run is held whole and written once, joined, at the stop.
+    assert await frames([[("▁R", 0)], [("▁T", 3200)], [("▁X", 6400)]]) == ["RTX."]
+
+
+async def test_a_streamed_run_of_spoken_letters_in_one_feed_joins_whole_acc_text_209_spoken_letters():
+    # Every letter arrives in one feed; the cut may not fall after the second letter.
+    assert await frames([[("▁R", 0), ("▁T", 3200), ("▁X", 6400)]]) == ["RTX."]
+
+
+async def test_a_streamed_run_of_two_spoken_letters_stays_as_spoken_acc_text_209_spoken_letters():
+    assert await frames([[("▁R", 0)], [("▁T", 3200)]]) == ["R T."]
+
+
+async def test_a_streamed_letter_i_and_article_a_break_a_run_acc_text_209_spoken_letters():
+    # The letter I is never part of a run, so the run after it joins on its own.
+    assert await frames([[("▁I", 0)], [("▁R", 3200)], [("▁T", 6400)], [("▁X", 9600)]]) == ["I", "RTX."]
+    assert await frames([[("▁a", 0)], [("▁R", 3200)], [("▁T", 6400)], [("▁X", 9600)]]) == ["a", "RTX."]
+
+
+async def test_a_streamed_letter_run_interrupted_by_a_word_emits_as_spoken_acc_text_209_spoken_letters():
+    # The word ends the R T run, which stays as spoken; the run after the word joins.
+    assert await frames(
+        [[("▁R", 0)], [("▁T", 3200)], [("▁word", 6400)], [("▁X", 9600)], [("▁Y", 12800)], [("▁Z", 16000)]]
+    ) == ["R T", "word", "XYZ."]
+
+
+async def test_a_letter_run_inside_a_sentence_is_held_whole_at_the_cut_acc_text_209_spoken_letters(monkeypatch):
+    # 300 ms words: the cut falls between the run's letters, which may not go out a letter at a time. The run
+    # waits for the word that ends it and goes out whole: "send the R T X file" is never written with spaced letters.
+    monkeypatch.setattr(Model, "_decode", hears_named(["send", "the", "R", "T", "X", "file"]))
+    events = await dictate(
+        said(*word(1), *word(2), *word(3), *word(4), *word(5), *word(6), *[0] * 20), Model(MODELS[0])
+    )
+
+    assert joined(final(events)) == "send the RTX file."
+
+
+async def test_an_earlier_letter_run_is_held_whole_beside_a_trailing_run_acc_text_209_spoken_letters(monkeypatch):
+    # 300 ms words: a later trailing run must not leave the cut inside an earlier run, whose letters then go out
+    # spaced. The first run is held too and "send the R T X file R T Y" writes both runs joined.
+    monkeypatch.setattr(Model, "_decode", hears_named(["send", "the", "R", "T", "X", "file", "R", "T", "Y"]))
+    events = await dictate(
+        said(*word(1), *word(2), *word(3), *word(4), *word(5), *word(6), *word(7), *word(8), *word(9), *[0] * 20),
+        Model(MODELS[0]),
+    )
+
+    assert joined(final(events)) == "send the RTX file RTY."
+
+
+async def test_a_run_before_a_trailing_run_is_held_whole_too_acc_text_209_spoken_letters(monkeypatch):
+    # Both runs join although the decode ends with the second: "set the U S B host to R T X" writes USB and RTX.
+    monkeypatch.setattr(Model, "_decode", hears_named(["set", "the", "U", "S", "B", "host", "to", "R", "T", "X"]))
+    events = await dictate(
+        said(
+            *word(1), *word(2), *word(3), *word(4), *word(5), *word(6), *word(7), *word(8), *word(9), *word(10),
+            *[0] * 20,
+        ),
+        Model(MODELS[0]),
+    )
+
+    assert joined(final(events)) == "set the USB host to RTX."
+
+
+def test_a_word_that_only_continues_a_number_starts_no_number_acc_text_208_spoken_number():
+    # The ITN joins these words to a number in some way ("five d" -> "5D", "five dollars" -> "$5", "five second"
+    # -> "5 s"), so the span scanner keeps them inside a number; the full conversion it applies rejects the attached
+    # letter, the symbol and the abbreviation, so none may start one.
+    for word in ("d", "g", "won", "dollars", "second"):
+        assert number_word(word) and not number_start(word)
+    for word in ("five", "twenty", "hundred", "thousand", "million", "one"):
+        assert number_word(word) and number_start(word)
+
+
+def test_a_number_word_that_cannot_start_a_number_stays_a_word_acc_text_208_spoken_number():
+    # "won" is a membership word only; the phrase starts at "twenty", so the words before it stay words.
+    assert normalized("the team won twenty five games") == "the team won 25 games"
+    assert normalized("won twenty five") == "won 25"
+
+
+async def test_a_spelled_run_after_a_number_word_is_written_whole_acc_text_208_spoken_number_acc_text_209_spoken_letters(
+    monkeypatch,
+):
+    # 300 ms words: "D" is a number word to the ITN ("five d" -> "5D"), so the trailing group started a hold on the
+    # word before the run and the listener cut settled text inside it: "S S D drive" went out spaced and "the team
+    # won twenty five games" stayed words. The hold now starts at a word that can start a number, so the whole
+    # phrase is normalised at once.
+    cases = {
+        ("S", "S", "D", "drive"): "SSD drive.",
+        ("H", "D", "D"): "HDD.",
+        ("A", "D", "D"): "ADD.",
+        ("C", "A", "D"): "CAD.",
+        ("A", "B", "C", "D"): "ABCD.",
+        ("R", "T", "X", "D"): "RTXD.",
+        ("send", "the", "C", "A", "D", "file"): "send the CAD file.",
+        ("the", "team", "won", "twenty", "five", "games"): "the team won 25 games.",
+    }
+    for names, expected in cases.items():
+        monkeypatch.setattr(Model, "_decode", hears_named(list(names)))
+        events = await dictate(
+            said(*[level for n in range(1, len(names) + 1) for level in word(n)], *[0] * 20), Model(MODELS[0])
+        )
+        assert joined(final(events)) == expected, names
+
+
+async def test_a_streamed_run_of_spoken_letters_after_a_number_word_joins_whole_acc_text_208_spoken_number_acc_text_209_spoken_letters():
+    # The streaming model emits one letter a feed: "D" is a number word to the ITN, so the run behind it used to
+    # wait in the number hold and reach the text as separate words; a membership-only word starts no hold.
+    assert await frames([[("▁C", 0)], [("▁A", 3200)], [("▁D", 6400)]]) == ["CAD."]
+    assert await frames([[("▁A", 0)], [("▁B", 3200)], [("▁C", 6400)], [("▁D", 9600)]]) == ["ABCD."]
+    assert await frames(
+        [
+            [("▁send", 0), ("▁the", 3200), ("▁C", 6400), ("▁A", 9600)],
+            [("▁D", 12800), ("▁file", 16000), (".", 19200)],
+        ]
+    ) == ["send the", "CAD file", "."]  # the mark goes with the final decode, as the client writes it

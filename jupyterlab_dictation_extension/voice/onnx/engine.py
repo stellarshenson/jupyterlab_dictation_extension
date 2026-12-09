@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from . import config
-from .clone import conditioning
+from .clone import MAX_REFERENCE_SECONDS, conditioning
 from .enhance import enhance
 from .library import VoiceLibrary
 from .noise import TorchNormal
@@ -44,7 +44,7 @@ class Engine:
         return waveform
 
     def clone(self, text, reference, seed=101, enhance=True):
-        """Generate text with a voice cloned from a WAV file."""
+        """Generate text with a voice cloned from a WAV file, its reference cut to the flow's limit."""
         state = self._clone_state(reference)
         waveform, _ = self._generate_from_state(state, text, seed, enhance)
         return waveform
@@ -62,6 +62,15 @@ class Engine:
             self._latent_state(library.latents_for(index)), text, seed, enhance)
         return waveform
 
+    def load(self, clone=False, enhance=False, description=None):
+        """Open now the sessions a first clone, enhanced output or described voice would open, so it opens none."""
+        if clone and self._encoder is None:
+            self._encoder = open_session(self.dir / "mimi_encoder.onnx")
+        if enhance and self._enhancer is None:
+            self._enhancer = open_session(self.enhancer_path)
+        if description:
+            self.match(description)
+
     def _voice_library(self):
         if self._library is None:
             self._library = VoiceLibrary(self.dir)
@@ -77,7 +86,7 @@ class Engine:
         if self._encoder is None:
             self._encoder = open_session(self.dir / "mimi_encoder.onnx")
         return self._state_from_audio(
-            conditioning(self._encoder, reference, self._speaker, self._bos))
+            conditioning(self._encoder, reference, self._speaker, self._bos, MAX_REFERENCE_SECONDS))
 
     def _state_from_audio(self, audio):
         return self._flow_step(

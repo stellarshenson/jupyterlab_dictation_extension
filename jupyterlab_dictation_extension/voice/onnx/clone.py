@@ -1,9 +1,9 @@
 """Reference audio to the flow speaker conditioning, torch-free.
 
-The 24 kHz waveform is end-gapped on a pause exactly like pocket_tts, encoded
-with mimi_encoder.onnx, projected with the bundle's speaker matrix and
-prefixed with the bundle's beginning-of-voice embedding. The flow graph turns
-that conditioning into a KV state in one call.
+The 24 kHz waveform is cut to the flow's reference limit in a gap between words, end-gapped on a
+pause exactly like pocket_tts, encoded with mimi_encoder.onnx, projected with the bundle's speaker
+matrix and prefixed with the bundle's beginning-of-voice embedding. The flow graph turns that
+conditioning into a KV state in one call.
 """
 import math
 import struct
@@ -11,7 +11,19 @@ from pathlib import Path
 
 import numpy as np
 
+from ..media import trim
 from . import config
+from .text import estimate_max_gen_len
+
+END_PAUSE = 0.08  # seconds of silence conditioning appends after the reference's last word
+# The flow's KV capacity is shared by the reference conditioning (one BOS frame plus the clip's
+# latents at 12.5 a second), a text chunk's tokens and that chunk's generation limit, plus one
+# step; a full 50-token chunk leaves 227 frames. One more frame stays free for the encoder's
+# rounding of the trailing pause, so a reference lasts at most 17.92 s.
+MAX_REFERENCE_SECONDS = (
+    config.FLOW_CAPACITY - config.MAX_TOKENS_PER_CHUNK
+    - estimate_max_gen_len(config.MAX_TOKENS_PER_CHUNK) - 3
+) / config.FRAME_RATE - END_PAUSE
 
 
 def read_wav(path):
@@ -107,7 +119,7 @@ def resample(audio, rate, target=config.MIMI_SAMPLE_RATE):
 
 
 def end_on_pause(audio, sample_rate=config.MIMI_SAMPLE_RATE,
-                 pause_sec=0.08, fade_sec=0.02, floor_db=35.0):
+                 pause_sec=END_PAUSE, fade_sec=0.02, floor_db=35.0):
     """Cut trailing silence, fade the last 20 ms and append 80 ms of silence."""
     frame = max(1, int(0.02 * sample_rate))
     count = audio.size // frame
@@ -124,9 +136,12 @@ def end_on_pause(audio, sample_rate=config.MIMI_SAMPLE_RATE,
     return np.concatenate([trimmed, np.zeros(int(pause_sec * sample_rate), dtype=np.float32)])
 
 
-def conditioning(encoder_session, reference, speaker, bos_before_voice):
-    """Speaker conditioning [1, frames, 512] with the beginning-of-voice prefix."""
+def conditioning(encoder_session, reference, speaker, bos_before_voice, max_seconds=None):
+    """Speaker conditioning [1, frames, 512] with the beginning-of-voice prefix; max_seconds cuts the
+    reference in a gap between words."""
     audio, rate = read_wav(reference)
+    if max_seconds is not None:
+        audio = trim(audio, rate, max_seconds)
     audio = end_on_pause(resample(audio, rate))
     waveform_input = encoder_session.get_inputs()[0].name
     latents = encoder_session.run(None, {waveform_input: audio[None].copy()})[0][0]

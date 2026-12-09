@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import av
@@ -30,6 +31,7 @@ from .models import MODELS, choices
 from .routes import WAIT
 from .transcriber import initialised, listen, model_for
 from .voice import GROUPS, PRESETS
+from .voice.manager import STYLE_WORDS
 
 API = "jupyterlab-dictation-extension"
 SETTINGS = "lab/api/settings/@stellarshenson/jupyterlab-dictation-extension:plugin"
@@ -150,9 +152,10 @@ def _server():
     return _base_url(info), _token(info)
 
 
-def _call(method, path, body=None, timeout=10, refusals=(), raw=None):
+def _call(method, path, body=None, timeout=10, refusals=(), raw=None, binary=False):
     """(HTTP status, parsed answer) of one request to the lab's server; a refusal in refusals answers
-    {"message": ...}, any other error answer fails. raw is sent as the body instead of the JSON body."""
+    {"message": ...}, any other error answer fails. raw is sent as the body instead of the JSON body;
+    binary answers the response bytes unparsed."""
     base, token = _server()
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
     request = urllib.request.Request(f"{base}/{path}", method=method, data=data)
@@ -163,6 +166,8 @@ def _call(method, path, body=None, timeout=10, refusals=(), raw=None):
     try:
         with _LOOPBACK.open(request, timeout=timeout) as response:
             data = response.read()
+            if binary:
+                return response.status, data
             return response.status, json.loads(data) if data else None
     except urllib.error.HTTPError as error:
         try:
@@ -574,6 +579,15 @@ def _candidates(clip_id):
     return [candidate["index"] for candidate in answer["candidates"]]
 
 
+def _style(hint):
+    """The style hint trimmed; a hint over STYLE_WORDS words is refused with its word count."""
+    text = hint.strip()
+    words = len(text.split())
+    if words > STYLE_WORDS:
+        raise Fail(f"a style hint holds at most {STYLE_WORDS} words; this one has {words}")
+    return text
+
+
 def _profile_body(a, saved):
     """The saved profile with the options given: a voice option replaces the saved voice, --candidate or
     --full-ref the part of the saved clip; every other field keeps its saved value."""
@@ -618,6 +632,8 @@ def _profile_body(a, saved):
     ):
         if value is not None:
             body[key] = value
+    if a.style is not None:
+        body["style"] = a.style
     return body
 
 
@@ -651,13 +667,15 @@ def cmd_voice_speak(a):
         payload["normalise"] = a.normalise
     if a.ref_enhance is not None:
         payload["ref_enhance"] = a.ref_enhance
+    if a.style is not None:
+        payload["style"] = a.style
     status, answer = _call("POST", f"{API}/voice/speak", payload, timeout=600, refusals=(400, 409, 503))
     if status in (400, 409, 503):
         raise Fail(answer["message"])
     if a.json:
         print(json.dumps(answer))
     else:
-        print(f"playing {answer['path']} ({answer['seconds']} s) through the audio extension player")
+        print(f"playing {answer['path']} ({answer['seconds']} s) through the audio extension player, style: {answer['style']}")
     return 0
 
 
@@ -739,6 +757,78 @@ def cmd_voice_profile_delete(a):
         print(json.dumps({"deleted": a.name}))
     else:
         print(f"voice profile {a.name} deleted")
+    return 0
+
+
+def cmd_voice_profile_export(a):
+    profiles = _call("GET", f"{API}/voice/profiles")[1]
+    if a.name not in profiles:
+        raise Fail(
+            f"there is no voice profile {a.name!r} - the profiles are: {', '.join(profiles) or 'none'}; "
+            "jupyterlab-dictation voice profile add NAME creates one"
+        )
+    config = {key: value for key, value in profiles[a.name].items() if key not in ("clip", "status")}
+    clip = None
+    if config.get("source") == "clone":
+        status, clip = _call(
+            "GET", f"{API}/voice/clips/{profiles[a.name]['clip']}/audio", refusals=(400, 404), binary=True
+        )
+        if status != 200:
+            raise Fail(
+                f"the clip of voice profile {a.name!r} is missing from the server - upload it again with "
+                "jupyterlab-dictation voice clip upload PATH, then save the profile with its new clip id"
+            )
+    with zipfile.ZipFile(a.output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("profile.json", json.dumps({"name": a.name, **config}, indent=2))
+        if clip is not None:
+            archive.writestr("clip", clip)
+    print(f"voice profile {a.name} exported to {a.output}")
+    return 0
+
+
+def cmd_voice_profile_import(a):
+    """Create the profile a zip carries: check the whole zip, upload its clip again, then save the profile with the
+    new clip id; --force replaces a profile of the same name."""
+    path = Path(a.path)
+    if not path.is_file():
+        raise Fail(f"{path} is not a file - pass the zip jupyterlab-dictation voice profile export wrote")
+    hint = "write one with: jupyterlab-dictation voice profile export NAME --output FILE.zip"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            try:
+                data = archive.read("profile.json")
+            except KeyError:
+                raise Fail(
+                    f"{path} holds no profile.json at its root, so it is not a voice profile zip - {hint}"
+                ) from None
+            clip = archive.read("clip") if "clip" in archive.namelist() else None
+    except (zipfile.BadZipFile, OSError):
+        raise Fail(f"{path} is not a voice profile zip - {hint}") from None
+    try:
+        profile = json.loads(data)
+    except ValueError:
+        raise Fail(f"{path} has a profile.json that is not JSON, so it is not a voice profile zip - {hint}") from None
+    if not isinstance(profile, dict) or not isinstance(profile.get("name"), str) or not profile["name"].strip():
+        raise Fail(f"{path} has a profile.json with no name, so no profile can be created - {hint}")
+    name = profile["name"]
+    if profile.get("source") == "clone" and clip is None:
+        raise Fail(f"{path} carries a cloned voice but no clip entry, so its voice cannot be recreated - {hint}")
+    profiles = _call("GET", f"{API}/voice/profiles")[1]
+    if name in profiles and not a.force:
+        raise Fail(f"there is already a voice profile {name!r} - pass --force to replace it")
+    body = dict(profile)
+    if clip is not None:
+        status, answer = _call("POST", f"{API}/voice/clips?name=clip", raw=clip, refusals=(400,))
+        if status == 400:
+            raise Fail(f"cannot use the clip of {path} as a voice clip: {answer['message']}")
+        body["clip"] = answer["clip_id"]
+    status, answer = _call("POST", f"{API}/voice/profiles", body, refusals=(400,))
+    if status == 400:
+        raise Fail(f"{answer['message']} - jupyterlab-dictation voice profile import --help lists the options")
+    if a.json:
+        print(json.dumps(answer))
+    else:
+        print(f"voice profile {name}: {_profile_line(answer)}")
     return 0
 
 
@@ -948,16 +1038,19 @@ examples:
         voice_sub,
         "speak",
         "speak text through the audio extension's player",
-        "Generates the text in the named profile's voice and plays the WAV in the audio extension's player with "
-        "mode now. Without --profile the server uses the default profile when one is set, else the saved "
+        "Generates the text in the named profile's voice and puts the WAV on the audio extension's player queue. "
+        "Without --profile the server uses the default profile when one is set, else the saved "
         "defaults. An unconfigured profile is refused, naming what it lacks, and no other voice speaks in its "
         "place. --voice, --describe and --clip override the voice for this call only, as --speed, "
         "--pitch, --enhancer/--no-enhancer, --normalise/--no-normalise and --ref-enhance/--no-ref-enhance do, and "
-        "change neither the profile nor the default; --clip uploads the audio file first. The core model must be "
-        "configured, the enhancer too while the effective enhancer flag is on, and the reference enhancer with "
-        "its licence accepted while a clip voice has --ref-enhance on.",
+        "change neither the profile nor the default; --clip uploads the audio file first. --style names the "
+        "style the text is rephrased in: the hint given here, else the profile's stored hint, else neutral, at "
+        "most 100 words; the style is metadata and never reaches the model, and the text spoken is whatever "
+        "--text carries. The core model must be configured, the enhancer too while the effective enhancer flag "
+        "is on, and the reference enhancer with its licence accepted while a clip voice has --ref-enhance on.",
         'examples:\n  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --speed 1.1\n'
-        '  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --pitch 0.9',
+        '  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --pitch 0.9\n'
+        '  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --style "warm and slow"',
     )
     voice_speak.add_argument("--text", required=True, metavar="TEXT", help="the text to speak")
     voice_speak.add_argument("--profile", metavar="NAME", help="the saved voice profile to speak in")
@@ -994,7 +1087,11 @@ examples:
         default=None,
         help="clean a clip voice's reference with VoiceFixer before cloning, or not; overrides the profile",
     )
-    voice_speak.add_argument("--json", action="store_true", help="print the path and the length as JSON")
+    voice_speak.add_argument(
+        "--style", metavar="TEXT",
+        help="the style the text is rephrased in, overriding the profile's stored hint; at most 100 words",
+    )
+    voice_speak.add_argument("--json", action="store_true", help="print the path, the length and the style as JSON")
     voice_speak.set_defaults(run=cmd_voice_speak)
 
     flow = (
@@ -1014,7 +1111,8 @@ examples:
         "add, set, mark the default of, list or delete a named voice profile",
         "A profile is a named voice saved on the server - a preset, a description, or an uploaded clip with "
         "one numbered candidate part or the whole clip (--full-ref) - with a speed, a pitch and the enhancer, "
-        "normalisation and reference enhancement flags. A profile whose voice is complete is ready; one with no "
+        "normalisation and reference enhancement flags, and an optional style hint (--style, at most 100 "
+        "words): the style the agent rephrases its speech in. A profile whose voice is complete is ready; one with no "
         "voice, or a clip with no part, is unconfigured: it cannot speak and cannot be made the default until "
         "set completes it. While any profile exists one is the default: the first one added, and after the "
         "default is deleted the next one in the list. Speak with --profile names a profile; different chats may "
@@ -1031,8 +1129,10 @@ examples:
         "unconfigured: it cannot speak or be the default until voice profile set gives it a voice. --voice or "
         "--describe makes it ready; a clip - --clip-id ID of a clip voice clip upload printed, or --clip PATH, "
         "which uploads the file first - makes it ready with --candidate N or --full-ref. --ref-enhance cleans "
-        "the clip with VoiceFixer before cloning. A new profile takes speed 1.0 and pitch 1.0 with the "
-        "enhancer and normalisation on. Prints the profile with its status, ready or unconfigured.",
+        "the clip with VoiceFixer before cloning. --style TEXT stores the style the agent rephrases the speech "
+        "in, at most 100 words; voice speak uses the request's hint, else the profile's hint. A new profile takes "
+        "speed 1.0 and pitch 1.0 with the enhancer and normalisation on. Prints the profile with its status, "
+        "ready or unconfigured.",
         "examples:\n  jupyterlab-dictation voice profile add chat-42 --voice anna --no-enhancer\n"
         "  jupyterlab-dictation voice profile add chat-43 --clip-id ID --candidate 2",
     )
@@ -1042,7 +1142,8 @@ examples:
         "change the options given of a named voice profile and keep the rest",
         "Reads the saved profile, changes only the options given and saves it; every other field keeps its "
         "saved value. A voice option - --voice, --describe, --clip-id or --clip - replaces the saved voice; "
-        "--candidate N or --full-ref replaces the part of the saved clip. A candidate the clip does not list, an "
+        "--candidate N or --full-ref replaces the part of the saved clip. --style TEXT replaces the saved style "
+        "hint, at most 100 words; an empty TEXT clears it. A candidate the clip does not list, an "
         "unknown clip id and an unknown NAME are refused; the refusal of a NAME lists the profile names. Prints "
         "the profile with its status, ready or unconfigured.",
         "examples:\n  jupyterlab-dictation voice profile set chat-42 --clip-id ID --candidate 2\n"
@@ -1094,6 +1195,10 @@ examples:
             default=None,
             help="clean a clip voice's reference with VoiceFixer before cloning; a new profile has it off",
         )
+        command.add_argument(
+            "--style", metavar="TEXT",
+            help="the style the agent rephrases the speech in; at most 100 words; a new profile has none",
+        )
         command.add_argument("--json", action="store_true", help="print the saved profile with its status as JSON")
     profile_add.set_defaults(run=cmd_voice_profile_add)
     profile_set.set_defaults(run=cmd_voice_profile_set)
@@ -1136,6 +1241,39 @@ examples:
     profile_delete.add_argument("--json", action="store_true", help='print {"deleted": NAME} as JSON')
     profile_delete.set_defaults(run=cmd_voice_profile_delete)
 
+    profile_export = _sub(
+        profile_sub,
+        "export",
+        "export a named voice profile as a zip",
+        "Writes FILE - one zip - holding the profile's saved settings as profile.json and, for a cloned "
+        "voice, its original clip bytes as clip; a preset or described profile exports without a clip. Keep "
+        "the zip as a backup or move it to another machine. An unknown NAME is refused.",
+        "example:\n  jupyterlab-dictation voice profile export chat-42 --output chat-42.zip",
+    )
+    profile_export.add_argument("name", metavar="NAME", help="the profile name to export")
+    profile_export.add_argument("--output", required=True, metavar="FILE", help="the zip file to write")
+    profile_export.set_defaults(run=cmd_voice_profile_export)
+
+    profile_import = _sub(
+        profile_sub,
+        "import",
+        "create a named voice profile from a zip",
+        "Creates the profile the zip carries, as voice profile export wrote it: profile.json holds the name and "
+        "the saved settings, and a cloned voice's original clip bytes travel in an entry named clip, which the "
+        "import uploads again so the profile points at the new clip; a preset or described profile needs "
+        "profile.json alone. An existing name is refused unless --force replaces it. A file that is not a zip, a "
+        "zip without profile.json, a profile.json that is not JSON or holds no name, and a cloned voice with no "
+        "clip entry are all refused before any request.",
+        "examples:\n  jupyterlab-dictation voice profile import chat-42.zip --force\n"
+        "  jupyterlab-dictation voice profile import chat-42.zip --json",
+    )
+    profile_import.add_argument("path", metavar="FILE.zip", help="the zip voice profile export wrote")
+    profile_import.add_argument(
+        "--force", action="store_true", help="replace a profile the server already holds under the same name"
+    )
+    profile_import.add_argument("--json", action="store_true", help="print the created profile with its status as JSON")
+    profile_import.set_defaults(run=cmd_voice_profile_import)
+
     clip = _sub(
         voice_sub,
         "clip",
@@ -1172,6 +1310,8 @@ def main(argv=None):
     if a.command == "config" and a.key is not None and a.value is None:
         parser.error("config takes KEY VALUE, or nothing")
     try:
+        if getattr(a, "style", None) is not None:
+            a.style = _style(a.style)
         return a.run(a)
     except Fail as error:
         sys.stdout.flush()  # what the command printed comes before the refusal

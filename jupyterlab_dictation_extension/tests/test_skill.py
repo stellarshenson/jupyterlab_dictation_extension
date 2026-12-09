@@ -46,3 +46,29 @@ def test_the_skill_keeps_the_help_rule_and_stays_short_acc_voice_118_skill():
 
     assert "`jupyterlab-dictation --help`" in text and "`jupyterlab-dictation <command> --help`" in text
     assert len(text.splitlines()) < 30
+
+
+def test_the_skill_backs_up_and_moves_profiles_acc_voice_202_portability_docs():
+    text = skill()
+
+    assert "voice profile export" in text
+    assert "voice profile import" in text
+    assert "back it up or move it to another machine" in text
+    assert "--force" in text
+
+
+def test_the_skill_rephrases_in_the_recommended_style_acc_voice_198_style_skill():
+    text = skill()
+
+    assert "rephrase the text in the style that applies" in text
+    assert "the user's hint, else the profile's stored style" in text
+    assert "--style" in text
+    assert "at most 100 words" in text
+
+
+def test_the_skill_writes_mathematics_in_latex_delimiters_acc_voice_207_math_skill():
+    text = skill()
+
+    assert "LaTeX inside dollar delimiters" in text
+    assert "`$x^2 + y^2 = z^2$`" in text
+    assert "math outside the delimiters is spoken as written" in text

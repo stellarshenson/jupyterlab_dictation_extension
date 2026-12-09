@@ -34,8 +34,8 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "jupy
 # The 27 voices of presets.npz at the pinned revision: the six described ones first, in the form
 # name - gender - description, then the other 21 by name alone.
 PRESETS = [
-    {"name": "anna", "gender": "female", "description": "the voice tried first"},
-    {"name": "alba", "gender": "female", "description": "default preset"},
+    {"name": "anna", "gender": "female", "description": "female"},
+    {"name": "alba", "gender": "female", "description": "female"},
     {"name": "bill_boerst", "gender": "male", "description": "deep narrator"},
     {"name": "caro_davy", "gender": "female", "description": "warm narrator"},
     {"name": "peter_yearsley", "gender": "male", "description": "measured narrator"},

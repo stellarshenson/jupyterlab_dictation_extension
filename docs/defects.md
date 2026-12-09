@@ -243,6 +243,11 @@ The text dictation writes at the caret
   - log: 2026-12-01T22:27:35Z @kj closed
   - log: 2026-12-01T23:33:30Z @kj root-cause overridden; reason: the fix explanation the owner asked to keep with the defect
   - log: 2026-12-01T23:33:30Z @kj solution recorded: valid final-chunk length in NemotronStream; no second model and no terminator needed
+- [x] `DEF-TEXT-45-STREAM-LETTERS` **The streaming model writes spelled letters apart** - MAJOR; with the streaming model each letter token is finalized alone, so a dictated R T X is written 'R T X.' and even one feed splits it 'R T' + 'X.'; the letter-run join never sees the run; the whole-audio model joins correctly
+  - evidence: listen_stream holds a trailing letter run until a non-letter token, a HOLD pause or the stop; five streaming tests and six whole-audio tests pass; refutation fails them; suite 318 passed
+  - repro: pytest: drive listen_stream with R, T, X fed one token per frame; the final text stays 'R T X.'
+  - log: 2026-12-08T16:45:42Z @kj added
+  - log: 2026-12-08T17:28:53Z @kj closed
 
 ## Speech model `MODEL`
 
@@ -394,6 +399,99 @@ Cloned voice generation through the ONNX engine
   - log: 2026-12-07T15:58:37Z @kj root-cause overridden; reason: the cause spans data, model and retrieval and each part decides the fix
   - log: 2026-12-07T17:42:40Z @kj age-reference experiment verified (wf_10a5c8da-e3f): older-labelled entry plus reference ageing (pitch -3 st, tempo 0.8, light breath) moves the owner's request from 126 Hz, 4.15 syl/s to 85-88 Hz, 3.3 syl/s; young request unchanged; awaits owner listening
   - log: 2026-12-07T17:49:45Z @kj rejected: owner 2026-12-07 rejected the fix (older entry plus reference ageing): 'those changes won't be accepted'; root cause stays the model and library limit; the user lowers the pitch per profile instead, ACC-VOICE-170-PITCH
+- [x] `DEF-VOICE-35-UPLOAD-PARTS` **Upload with Part at silence shows nothing while the clip is split** - MEDIUM; after a clip upload with Reference set to Part at silence, the Candidate line stays empty while the server splits the clip; the sub-clip selection appears only when the upload answer arrives, with no sign that anything runs
+  - evidence: Galata ACC-VOICE-175-UPLOAD-SPINNER carries the id and passes; Jest 2 passed and failed on clips.pre; full Galata 142/142
+  - related: ACC-VOICE-175-UPLOAD-SPINNER
+  - repro: Voice generation card: edit a profile, Cloned clip, Reference Part at silence, Upload clip with a long clip; the Candidate line is empty until the squares appear
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-07T20:36:59Z @kj upload() in src/voice.ts calls showCandidates([]) before api.clip and draws nothing else until the answer (src/voice.ts:1412-1437); the card has no busy state for an upload
+  - log: 2026-12-07T20:36:59Z @kj added; reason: owner: also upon upload - if option selected to choose fragments - the selection will be rendered to select the sub-clip; register defect
+  - log: 2026-12-08T10:41:08Z @kj closed: the upload shows the spinner and text on the Candidate line until the split answer
+- [x] `DEF-VOICE-36-NO-PARTS` **Save fails for a clip in which the split finds no part at silence** - MAJOR; after an upload whose split finds no part at silence, the Candidate line stays empty and Reference still reads Part at silence; every Save fails with a notification that advises a new upload, which gives the same result
+  - evidence: pytest test_voice_media.py 5 passed and 5 failed on pre; owner clips 1 to 4 yield parts with end dips (save-prepare-clips-owner-upload.log); full pytest 252/252
+  - related: DEF-VOICE-35-UPLOAD-PARTS
+  - related: ACC-VOICE-175-UPLOAD-SPINNER
+  - related: ACC-VOICE-165-CANDIDATES-READY
+  - related: ACC-VOICE-177-LONG-CLIPS
+  - repro: Voice card: edit a profile, Cloned clip, Reference Part at silence, upload a loud 60 s MP3 speech clip whose quietest frames stay above -40 dBFS; no squares appear and each Save shows: the clip file candidate-1.wav is missing; upload the clip again or use the Full clip (--full)
+  - root-cause: 2026-12-07T20:40:00Z @kj segment() (voice/media.py:46) counts a 20 ms frame silent only below fixed RMS 0.01 (SILENCE, -40 dBFS); in the owner's clip the quietest 1% of frames sit at 0.0104, so no cut exists and candidates.json holds []; the card keeps Part at silence, Save sends candidate 1, manager.py:378 refuses it
+  - log: 2026-12-07T20:40:00Z @kj added
+  - log: 2026-12-07T20:44:25Z @kj owner: the split must always find the gaps between words, this clip has them; falling back to Full clip alone is not the fix
+  - log: 2026-12-07T20:44:40Z @kj related ACC-VOICE-176-LONG-CLIPS removed
+  - log: 2026-12-08T10:41:08Z @kj closed: segment() finds gaps from the clip's own level distribution; a clip with no part shows the note, switches to Full clip and refuses with the real reason
+- [x] `DEF-VOICE-37-TOAST-HIDDEN` **Voice card failures go to the notification centre without showing on screen** - MEDIUM; a failed Save or Play of the Voice generation card shows no message on screen; the owner found the failures only in the notification centre, 7 of them
+  - evidence: Galata DEF-VOICE-37-TOAST-HIDDEN passes current and fails on pre; Jest 2 passed and failed on card.pre; probe save-prepare-toast-probe-save.png; full Jest 195/195
+  - related: DEF-VOICE-36-NO-PARTS
+  - repro: Voice generation card: reproduce DEF-VOICE-36 and click Save; no message shows on screen, the notification centre lists the failure
+  - root-cause: 2026-12-08T10:40:59Z @kj the installed JupyterLab 4.6.7 static build lacks the lazily imported chunk 1552 that creates #react-toastify-container, so no extension gets a toast; the card shows its own role=alert line
+  - root-cause: 2026-12-07T20:44:25Z @kj cause under investigation; src/voice.ts:1254-1440 emits Notification.error(message(reason)) with default options
+  - log: 2026-12-07T20:44:25Z @kj added
+  - log: 2026-12-08T10:40:59Z @kj root-cause overridden; reason: confirmed by a Galata probe with a mocked failed Save and a static file check
+  - log: 2026-12-08T10:41:08Z @kj closed: cause: the installed JupyterLab 4.6.7 build ships no chunk 1552, so no extension gets a toast; the card now shows a role=alert line under the Save row
+- [x] `DEF-VOICE-38-FULL-CAPACITY` **Play with Full clip of a 60 s clip fails on the flow KV capacity** - MAJOR; a profile with Reference Full clip and a 60 s clip cannot speak; Play shows: The voice request to speak failed: Text chunk or voice prompt exceeds the flow KV capacity
+  - evidence: the Full clip pytest case passes and fails on pre; Galata DEF-VOICE-38 and ACC-VOICE-177 pass; full pytest 252/252; log save-prepare-clips-full-after.log
+  - related: DEF-VOICE-36-NO-PARTS
+  - related: ACC-VOICE-177-LONG-CLIPS
+  - repro: Voice generation card: Cloned clip, upload a 60 s MP3 speech clip, Reference Full clip, Save, Play
+  - root-cause: 2026-12-08T10:41:00Z @kj confirmed: the whole clip became the voice prompt; the flow cache holds 512 frames for prompt and text together; the fix trims the Full reference to the longest span that leaves room for a text chunk
+  - root-cause: 2026-12-07T20:44:25Z @kj likely: the whole clip becomes the voice prompt; the flow KV cache holds 512 frames (voice/onnx/config.py) for the prompt and the text chunk together; the upload accepts clips longer than the 30 s maximum the card states and nothing limits the Full reference, so engine.py:116 refuses
+  - log: 2026-12-07T20:44:25Z @kj added
+  - log: 2026-12-07T20:44:40Z @kj related ACC-VOICE-176-LONG-CLIPS removed
+  - log: 2026-12-07T20:48:03Z @kj owner: the Full reference must be cut too
+  - log: 2026-12-08T10:41:00Z @kj root-cause overridden; reason: confirmed by the clips fix and the Full clip pytest case
+  - log: 2026-12-08T10:41:08Z @kj closed: Full clip trims the reference to the longest span that leaves room for a text chunk, ending in a gap between words
+- [x] `DEF-VOICE-39-DEFAULT-RADIO` **Default is offered on an unconfigured profile** - MEDIUM; clicking Default on an unconfigured profile checks the radio, the server answers 409 and the mark jumps back; cause the radio is always enabled; fix disable it when the profile is unconfigured; `src/voice.ts`
+  - evidence: Default radio disabled on an unconfigured profile; named DEF-VOICE-39 tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0
+  - related: ACC-VOICE-183-DEFAULT-READY
+  - repro: save an unconfigured profile from the CLI, open the Voice card, click Default on its row
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-08T09:06:16Z @kj added
+  - log: 2026-12-08T13:04:40Z @kj closed
+- [x] `DEF-VOICE-40-DIRTY-CONTRAST` **Unsaved changes fails AA contrast in Dark** - MEDIUM; the Unsaved changes label paints the error red on the card surface, 4.22:1 in Dark at 11 px against the 4.5:1 AA floor; cause the label uses --jp-error-color1; fix use --jp-ui-font-color1 and --jp-warn-color1 for the prompt; `style/base.css`
+  - evidence: Unsaved changes in the normal text colour, discard prompt in the warning colour, 4.5:1 measured in both themes; named DEF-VOICE-40 tests pass; suite green: pytest 252, Jest 207, Galata 158/158
+  - related: ACC-VOICE-184-CALM-STATES
+  - repro: edit any profile field in the Dark theme and sample the label colour against the card surface
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-08T09:06:16Z @kj added
+  - log: 2026-12-08T13:04:41Z @kj closed
+- [x] `DEF-VOICE-41-EDIT-FOCUS` **Edit focuses an unchecked source radio** - MINOR; Edit on a described or cloned profile focuses the Predefined voice radio, which is unchecked, so Space switches the source and marks the editor dirty; cause sources[0] is always focused; fix focus the checked source; `src/voice.ts`
+  - evidence: Edit focuses the checked source button; named DEF-VOICE-41 tests pass; suite green: pytest 252, Jest 207, Galata 158/158, build:prod and lint:check exit 0
+  - related: ACC-VOICE-191-EDIT-FOCUS
+  - repro: open the Voice card with a cloned profile, click Edit, press Space
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-08T09:06:17Z @kj added
+  - log: 2026-12-08T13:04:41Z @kj closed
+- [x] `DEF-VOICE-42-NUMBER-SPEECH` **Spoken numbers lose digits** - MEDIUM; voice speak reads 142 as fifty two instead of one hundred forty two; other numbers may be affected the same way; cause unknown, reproduce a control set before changing anything
+  - evidence: root cause fixed in split_text: digit runs expand to American cardinals before tokenising, no digits reach the tokenizer; round trip transcripts whole cardinals; full suite 270 passed; inflect declared in pyproject, install pending owner approval
+  - root-cause: 2026-12-08T12:29:17Z @kj no expansion step: prepare_text_prompt cleans punctuation only, so 142 reaches the sentencepiece tokenizer as digit tokens 1 4 2; the pocket-tts-derived model never learned digit-token sequences - its upstream normaliser is not shipped in the ONNX package - and voices them as unrelated sounds
+  - repro: jupyterlab-dictation voice speak --text "142" with a ready profile and listen: it says fifty two
+  - test-tags: UNIT, MANUAL
+  - log: 2026-12-08T12:15:37Z @kj added
+  - log: 2026-12-08T13:23:39Z @kj closed
+- [x] `DEF-VOICE-43-CURRENCY-SPAN` **A currency pair is rewritten as math** - MAJOR; two dollar signs that are currency amounts pair as a LaTeX span and mathra rewrites the words between them: 'It costs $5 and $6 today.' is spoken 'It costs five a n d6 today.'; a span without math syntax must stay as written
+  - evidence: _rewrite_math rewrites a $...$ pair only with LaTeX syntax; currency pairs stay as written; 5 new tests, test_voice_text.py 29 passed, refutation fails 4 of 5; suite 307 passed
+  - repro: pytest: split_text keeps 'It costs $5 and $6 today.' unchanged
+  - log: 2026-12-08T15:42:00Z @kj added
+  - log: 2026-12-08T16:04:22Z @kj closed
+- [x] `DEF-VOICE-44-SECOND-LAB` **The second test server drops PYTHONPATH** - MAJOR; the portability roundtrip test starts its second Jupyter server with PYTHONPATH set to the repository root only, so the vendor paths for the declared but uninstalled mathra and text_processing_rs are dropped; the server cannot import the extension and the test fails after 60 s of 404s
+  - evidence: second_lab joins the inherited PYTHONPATH with the repository root; test_cli.py 73 passed and the ACC-VOICE-201 roundtrip passes under the vendor paths; suite 307 passed
+  - repro: full pytest with PYTHONPATH to both vendor dirs: test_an_exported_clone_imports_into_a_second_store_unchanged_acc_voice_201_profile_roundtrip fails
+  - log: 2026-12-08T15:42:00Z @kj added
+  - log: 2026-12-08T16:04:23Z @kj closed
+- [x] `DEF-VOICE-46-NARROW-WRAP` **Profile row actions do not wrap at 320 px** - MEDIUM; At the 320 px card minimum the row actions stay beside the name and the status chip wraps alone to the left, so ACC-VOICE-124-PROFILE-ROWS and ACC-VOICE-179-NARROW-ROWS fail in the new row design.
+  - evidence: profileTail group wraps the actions and chip as one unit; full Galata 163/163 on port 40843 including the two tests unchanged, Jest 212/212, lint exit 0; checkpoint tmp/workflows/voice-onnx-integrate/fix-narrow/suite.json
+  - repro: ui-tests: npx playwright test -g 'ACC-VOICE-124-PROFILE-ROWS|ACC-VOICE-179-NARROW-ROWS' --project=dictation --workers=1 -> actions.y 391 expected >= 421 and wrapped false
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-08T19:14:33Z @kj the head's flex line breaking fits the select and the now narrower actions on line 1 and wraps the chip alone; no group forces the actions below the select
+  - log: 2026-12-08T19:14:33Z @kj added
+  - log: 2026-12-08T19:57:31Z @kj closed
+- [x] `DEF-VOICE-47-CLI-ENV` **CLI test child drops the inherited PYTHONPATH** - MEDIUM; The ui-tests cli() helper sets PYTHONPATH to the repository root alone, so the spawned CLI cannot import the declared-but-uninstalled text_processing_rs; all 9 cli-project tests fail in the full Galata run.
+  - evidence: cli() keeps [ROOT, process.env.PYTHONPATH]; cli project 11/11 with --no-deps, full Galata 163/163, Jest 212/212, lint exit 0; checkpoint tmp/workflows/voice-onnx-integrate/fix-cli/suite.json
+  - repro: ui-tests: npx playwright test --project=cli --workers=1 -> 9 failed; the child exits with ModuleNotFoundError: text_processing_rs
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-08T19:36:06Z @kj cli() builds env with PYTHONPATH: ROOT, overwriting the runner's vendor paths (same class as DEF-VOICE-44)
+  - log: 2026-12-08T19:36:06Z @kj added
+  - log: 2026-12-08T19:57:31Z @kj closed
 
 ## Command-line tool `CLI`
 

@@ -1,12 +1,13 @@
-"""The silence segmentation that turns an uploaded clip into 4-10 s reference candidates."""
+"""The gap segmentation that turns an uploaded clip into 4-10 s reference candidates."""
 
 import wave
 
 import numpy as np
 
-from jupyterlab_dictation_extension.voice.media import FRAME, RATE, SILENCE, cut, segment, write
+from jupyterlab_dictation_extension.voice.media import FRAME, RATE, cut, segment, write
 
 AMPLITUDE = 0.3
+QUIET = 0.001  # RMS of digital silence; the synthetic clips below hold no other quiet level
 
 
 def tone(seconds):
@@ -24,11 +25,11 @@ def pcm(*parts):
 
 
 def silent_at(audio, start, end):
-    """Assert the four frames on each side of both candidate boundaries are silent."""
+    """Assert the three frames on each side of both candidate boundaries are silent."""
     samples = np.frombuffer(audio, np.int16).astype(np.float32) / 32768
     for edge in (round(start * RATE), round(end * RATE)):
-        block = samples[edge - 4 * FRAME : edge + 4 * FRAME]
-        assert np.sqrt(np.mean(block * block)) < SILENCE
+        block = samples[edge - 3 * FRAME : edge + 3 * FRAME]
+        assert np.sqrt(np.mean(block * block)) < QUIET
 
 
 def test_a_silence_bounded_span_becomes_one_candidate_acc_voice_105_clone():

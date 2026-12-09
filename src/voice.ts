@@ -2,7 +2,7 @@
  * The Voice generation card dictation adds to the settings panel of jupyterlab_audio_extension.
  */
 
-import { Notification } from '@jupyterlab/apputils';
+import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
 
 import { URLExt } from '@jupyterlab/coreutils';
 
@@ -10,7 +10,7 @@ import { ServerConnection } from '@jupyterlab/services';
 
 import type { TranslationBundle } from '@jupyterlab/translation';
 
-import { caretDownEmptyIcon } from '@jupyterlab/ui-components';
+import { caretDownEmptyIcon, deleteIcon } from '@jupyterlab/ui-components';
 
 import { Widget } from '@lumino/widgets';
 
@@ -27,8 +27,8 @@ export type VoiceSource = 'predefined' | 'clone' | 'describe';
 /** The 27 presets of the model: six described ones first, then the rest by name alone. */
 const PRESETS: Array<{ name: string; gender?: string; description?: string }> =
   [
-    { name: 'anna', gender: 'female', description: 'the voice tried first' },
-    { name: 'alba', gender: 'female', description: 'default preset' },
+    { name: 'anna', gender: 'female', description: 'female' },
+    { name: 'alba', gender: 'female', description: 'female' },
     { name: 'bill_boerst', gender: 'male', description: 'deep narrator' },
     { name: 'caro_davy', gender: 'female', description: 'warm narrator' },
     {
@@ -74,8 +74,10 @@ const displayName = (id: string) =>
 const DEFAULT_PRESET = 'anna';
 
 /** The text the text to speak field starts with. */
-const SAMPLE =
-  'Status report, Star Colonel. This is a sample of the selected voice.';
+const SAMPLE = 'This is a sample of the selected voice.';
+
+/** The most words a profile's style hint holds (ACC-VOICE-195). */
+const STYLE_WORDS = 100;
 
 /** Milliseconds between status polls while a download runs. */
 const POLL = 500;
@@ -87,12 +89,12 @@ const ARMED = 5000;
 const DOUBLE_CLICK = 600;
 
 /** The weights licence every voice group carries. */
-const LICENCE = 'CC-BY-4.0 weights';
+const LICENCE = 'CC BY 4.0 weights';
 
 /** The fixed facts the rows and the licence dialog show per group. */
 const MODELS: Record<
   VoiceGroup,
-  { name: string; author: string; code: string }
+  { name: string; author: string; code: string; needed?: string }
 > = {
   core: {
     name: 'VelvetVoice small',
@@ -102,14 +104,31 @@ const MODELS: Record<
   enhancer: {
     name: 'LavaSR enhancer',
     author: 'Yatharth Sharma (LavaSR v2)',
-    code: 'Apache-2.0'
+    code: 'Apache-2.0',
+    needed: 'Enable enhancer'
   },
   refenhancer: {
     name: 'VoiceFixer reference enhancer',
     author: 'Haohe Liu',
-    code: 'MIT'
+    code: 'MIT',
+    needed: 'Enhance reference clip'
   }
 };
+
+/**
+ * The body of the licence gate (ACC-VOICE-188): on attach it checks the required acceptance
+ * tick, so the dialog's Accept starts disabled until the tick is set (ACC-VOICE-109).
+ */
+class LicenceBody extends Widget {
+  tick!: HTMLInputElement;
+
+  onAfterAttach(): void {
+    // The Dialog adds its input listener after its children attach; the microtask reaches it.
+    queueMicrotask(() =>
+      this.tick.dispatchEvent(new Event('input', { bubbles: true }))
+    );
+  }
+}
 
 /** One model group of GET voice/status: its files, state, reported size and own download. */
 export interface IVoiceGroupStatus {
@@ -125,8 +144,18 @@ export interface IVoiceGroupStatus {
   error: string | null;
 }
 
+/** A saved profile's voice preparation since the server started (ACC-VOICE-173). */
+export interface IVoicePreparation {
+  state: 'preparing' | 'ready' | 'failed';
+  /** The step that runs while preparing. */
+  step: string | null;
+  error: string | null;
+}
+
 /** The voice status GET voice/status answers under "voice". */
 export interface IVoiceStatus {
+  /** Each profile saved since the server started; a profile with no entry counts as ready. */
+  preparation?: Record<string, IVoicePreparation>;
   core: IVoiceGroupStatus;
   enhancer: IVoiceGroupStatus;
   refenhancer: IVoiceGroupStatus;
@@ -150,6 +179,8 @@ export interface IVoiceConfig {
   candidate?: number;
   full?: boolean;
   description?: string;
+  /** The style the speech is phrased in (ACC-VOICE-195); absent when no style. */
+  style?: string;
   speed: number;
   /** The frequency ratio of the voice; absent on a profile saved before it existed, which reads 1.0. */
   pitch?: number;
@@ -189,7 +220,11 @@ export interface IVoiceApi {
   deleteProfile: (name: string) => Promise<void>;
   configure: (group: VoiceGroup, accept: boolean) => Promise<IVoiceStatus>;
   reset: (group: VoiceGroup) => Promise<void>;
-  speak: (text: string, profile?: string) => Promise<unknown>;
+  speak: (
+    text: string,
+    profile?: string,
+    voice?: IVoiceConfig
+  ) => Promise<unknown>;
   clip: (file: File) => Promise<IClipAnswer>;
   storedClip: (clipId: string) => Promise<IClipAnswer>;
 }
@@ -249,8 +284,39 @@ export function voiceApi(settings: ServerConnection.ISettings): IVoiceApi {
         accept_licence: accept
       }),
     reset: group => call<void>(`models/${group}`, 'DELETE'),
-    speak: (text, profile) =>
-      call<unknown>('speak', 'POST', profile ? { text, profile } : { text }),
+    // The editor's voice travels as inline fields the server merges over the profile, so
+    // Play never writes saved state (ACC-VOICE-178); description reaches it as describe.
+    speak: (text, profile, voice) => {
+      const body: Record<string, unknown> = { text };
+      if (profile) {
+        body.profile = profile;
+      }
+      if (voice) {
+        body.speed = voice.speed;
+        body.pitch = voice.pitch ?? 1;
+        body.enhance = voice.enhance;
+        body.normalise = voice.normalise;
+        // The request's style hint is metadata for the assistant, never a speech model input
+        // (ACC-VOICE-196).
+        if (voice.style) {
+          body.style = voice.style;
+        }
+        if (voice.source === 'predefined') {
+          body.preset = voice.preset;
+        } else if (voice.source === 'clone') {
+          body.clip = voice.clip;
+          body.ref_enhance = voice.ref_enhance === true;
+          if (voice.full) {
+            body.full = true;
+          } else {
+            body.candidate = voice.candidate;
+          }
+        } else if (voice.source === 'describe') {
+          body.describe = voice.description;
+        }
+      }
+      return call<unknown>('speak', 'POST', body);
+    },
     // The file name gives the kept upload its extension (ACC-VOICE-135).
     clip: file =>
       call<IClipAnswer>(
@@ -285,12 +351,36 @@ const STATE: Record<string, string> = {
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
 
+/** The design system's inline spinner: a 14 px ring beside the words of what runs, in one live region. */
+interface ISpinner {
+  /** The ring and the words; failed shows the words alone as an error; null hides both. */
+  show: (words: string | null, failed?: boolean) => void;
+}
+
+const spinner = (parent: HTMLElement): ISpinner => {
+  const node = add(parent, 'span', 'jp-Dictation-spinner');
+  node.setAttribute('role', 'status');
+  const ring = add(node, 'span', 'jp-Dictation-spinnerRing');
+  ring.setAttribute('aria-hidden', 'true');
+  const words = add(node, 'span', 'jp-Dictation-spinnerText');
+  node.hidden = true;
+  return {
+    show: (text, failed = false) => {
+      node.hidden = text === null;
+      ring.hidden = failed;
+      node.classList.toggle('jp-mod-error', failed);
+      words.textContent = text ?? '';
+    }
+  };
+};
+
 /**
  * The Voice generation card of the audio settings panel. Three model rows with their licence,
  * reported size, state and Download, or Reset once downloaded (ACC-VOICE-103, ACC-VOICE-110,
  * ACC-VOICE-122, ACC-VOICE-140); the saved
  * profiles as rows above one editor bound to the selected row (ACC-VOICE-124, ACC-VOICE-126),
- * each row with its ready or unconfigured status chip (ACC-VOICE-152),
+ * each row with its ready or unconfigured status chip (ACC-VOICE-152) and, after a save, a spinner with
+ * the step of its voice preparation or the error it failed with (ACC-VOICE-174),
  * each profile carrying its source, speed, pitch (ACC-VOICE-170), enhancer, normalisation and
  * reference enhancement (ACC-VOICE-127, ACC-VOICE-128), saved only by Save (ACC-VOICE-129); a prompt before a row
  * switch drops unsaved edits (ACC-VOICE-131); a live editor on the saved defaults while no
@@ -311,8 +401,6 @@ export class VoiceCard extends Widget {
       'Voice generation'
     );
     title.id = 'jp-dictation-voice-title';
-    // The licence dialog's focus fallback when its trigger is disabled; the header names it.
-    this.node.tabIndex = -1;
     this.node.setAttribute('aria-labelledby', title.id);
 
     Promise.all([api.status(), api.defaults(), api.profiles()])
@@ -350,11 +438,21 @@ export class VoiceCard extends Widget {
           line.dataset.group = group;
           add(line, 'span', 'jp-Dictation-voiceModelName', MODELS[group].name);
           const facts = add(line, 'span', 'jp-Dictation-voiceModelFacts');
-          const track = add(line, 'span', 'jp-Dictation-voiceTrack');
-          const fill = add(track, 'span', 'jp-Dictation-voiceFill');
-          // State and Download or Reset wrap as one unit, so a wrapped row keeps them together at the right.
+          // State, progress bar and Download wrap as one unit, so a wrapped row keeps them
+          // together at the right. The bar follows the numbers and precedes the action, so
+          // its left edge stays fixed from the row's right and parallel bars start at the
+          // same x on every row (ACC-VOICE-192).
           const end = add(line, 'span', 'jp-Dictation-voiceModelEnd');
           const state = add(end, 'span', 'jp-Dictation-voiceModelState');
+          const track = add(end, 'span', 'jp-Dictation-voiceTrack');
+          track.setAttribute('role', 'progressbar');
+          track.setAttribute(
+            'aria-label',
+            trans.__('%1 download', MODELS[group].name)
+          );
+          track.setAttribute('aria-valuemin', '0');
+          track.setAttribute('aria-valuemax', '100');
+          const fill = add(track, 'span', 'jp-Dictation-voiceFill');
           // apply() names it Download or Reset from the status.
           const action = add(end, 'button', 'jp-Dictation-modelAction');
           action.type = 'button';
@@ -522,12 +620,13 @@ export class VoiceCard extends Widget {
           trans.__('Reference')
         );
         const reference = picker(referenceLabel, 'Reference');
-        add(
+        const partOption = add(
           reference,
           'option',
           '',
           trans.__('Part at silence - 4-10 s')
-        ).value = 'part';
+        );
+        partOption.value = 'part';
         add(reference, 'option', '', trans.__('Full clip - slower')).value =
           'full';
         // A div, not a label: a label would pass a click on its text to square 1.
@@ -547,6 +646,13 @@ export class VoiceCard extends Widget {
           'aria-label',
           trans.__('Reference candidate')
         );
+        // The Candidate line says what runs or why it cannot (ACC-VOICE-175, DEF-VOICE-36).
+        const candidateSpinner = spinner(candidateField);
+        const candidateNote = add(
+          candidateField,
+          'span',
+          'jp-Dictation-spinnerText jp-Dictation-voiceProblem'
+        );
         const uploadButton = add(
           clipField,
           'button',
@@ -561,7 +667,7 @@ export class VoiceCard extends Widget {
           clipField,
           'p',
           'jp-Dictation-voiceNote',
-          trans.__('WAV or MP3, 4-10 s recommended, 30 s maximum.')
+          trans.__('4-10 s parts; Full clip cut to fit the model.')
         );
 
         const describeField = add(
@@ -657,6 +763,42 @@ export class VoiceCard extends Widget {
           trans.__('Enhance reference clip (VoiceFixer)')
         );
 
+        // The style hint travels to the assistant, never to the speech model (ACC-VOICE-195).
+        const styleGroup = add(editor, 'div', 'jp-Dictation-profileGroup');
+        add(
+          styleGroup,
+          'span',
+          'jp-Dictation-profileGroupLabel',
+          trans.__('Style')
+        );
+        const styleLabel = add(
+          styleGroup,
+          'label',
+          'jp-Dictation-profileField jp-Dictation-profileDescription',
+          trans.__('Style hint')
+        );
+        const style = add(styleLabel, 'textarea', 'jp-Dictation-voiceTextarea');
+        style.rows = 2;
+        style.setAttribute('aria-label', trans.__('Style hint'));
+        const styleCount = add(
+          styleLabel,
+          'span',
+          'jp-Dictation-voiceMuted jp-Dictation-styleCount'
+        );
+        // The style the speak request names for the selected profile, neutral when the hint is
+        // empty (ACC-VOICE-196).
+        const styleApplied = add(
+          styleLabel,
+          'span',
+          'jp-Dictation-voiceMuted jp-Dictation-styleApplied'
+        );
+        const markStyle = () => {
+          styleApplied.textContent = trans.__(
+            'Recommended style: %1',
+            style.value.trim() || trans.__('neutral')
+          );
+        };
+
         const editorActions = add(
           editor,
           'div',
@@ -665,11 +807,21 @@ export class VoiceCard extends Widget {
         const saveButton = add(
           editorActions,
           'button',
-          'jp-Dictation-profileSave',
+          'jp-Dictation-profileAction jp-Dictation-profileSave',
           trans.__('Save')
         );
         saveButton.type = 'button';
         saveButton.disabled = true;
+        // A failure of the card shows here, under the Save row, as well as in the notification
+        // centre, whose toast this JupyterLab build does not render (DEF-VOICE-37).
+        const failure = add(editor, 'div', 'jp-Dictation-voiceFailure');
+        failure.hidden = true;
+        failure.setAttribute('role', 'alert');
+        const fail = (reason: unknown) => {
+          failure.textContent = message(reason);
+          failure.hidden = false;
+          Notification.error(message(reason));
+        };
 
         const playback = add(
           body,
@@ -699,6 +851,12 @@ export class VoiceCard extends Widget {
         text.rows = 2;
         text.value = SAMPLE;
         text.setAttribute('aria-label', trans.__('Text to speak'));
+        // An emptied field returns to the standard line when the focus leaves it (ACC-VOICE-176).
+        text.addEventListener('blur', () => {
+          if (!text.value.trim()) {
+            text.value = SAMPLE;
+          }
+        });
         // The Play row is the textarea's next sibling, directly under it, right-aligned; the
         // line on its left names the profile Play speaks (ACC-VOICE-146).
         const playRow = add(textField, 'div', 'jp-Dictation-voicePlayRow');
@@ -715,69 +873,6 @@ export class VoiceCard extends Widget {
         );
         play.type = 'button';
 
-        // The licence gate inside the card; nothing downloads before Accept.
-        const dialog = add(this.node, 'div', 'jp-Dictation-voiceDialog');
-        dialog.hidden = true;
-        add(dialog, 'div', 'jp-Dictation-voiceScrim');
-        const dialogCard = add(dialog, 'div', 'jp-Dictation-voiceDialogCard');
-        dialogCard.setAttribute('role', 'dialog');
-        dialogCard.setAttribute('aria-modal', 'true');
-        const head = add(
-          dialogCard,
-          'div',
-          'jp-Dictation-voiceDialogHead',
-          trans.__('Licence required')
-        );
-        head.id = 'jp-dictation-voice-licence';
-        dialogCard.setAttribute('aria-labelledby', head.id);
-        add(
-          head,
-          'span',
-          'jp-Dictation-voiceChip',
-          trans.__('weights not MIT or Apache')
-        );
-        const dialogModel = add(
-          dialogCard,
-          'div',
-          'jp-Dictation-voiceDialogModel'
-        );
-        const codeRow = add(dialogCard, 'div', 'jp-Dictation-voiceLicence');
-        add(codeRow, 'span', '', trans.__('Code'));
-        const dialogCode = add(codeRow, 'span', 'jp-Dictation-voiceCode');
-        const weightsRow = add(dialogCard, 'div', 'jp-Dictation-voiceLicence');
-        add(weightsRow, 'span', '', trans.__('Weights'));
-        add(weightsRow, 'span', 'jp-Dictation-voiceWeights', 'CC-BY-4.0');
-        add(
-          dialogCard,
-          'p',
-          'jp-Dictation-voiceNote',
-          trans.__('The weights download once, only after you accept.')
-        );
-        const agreeLabel = add(dialogCard, 'label', 'jp-Dictation-voiceAgree');
-        const agree = add(agreeLabel, 'input', '');
-        agree.type = 'checkbox';
-        add(agreeLabel, 'span', '', trans.__('I accept the weights licence'));
-        const dialogButtons = add(
-          dialogCard,
-          'div',
-          'jp-Dictation-voiceButtons'
-        );
-        const accept = add(
-          dialogButtons,
-          'button',
-          'jp-Dictation-voicePlay',
-          trans.__('Accept and download')
-        );
-        accept.type = 'button';
-        accept.disabled = true;
-        const cancel = add(
-          dialogButtons,
-          'button',
-          'jp-Dictation-voiceCancel',
-          trans.__('Cancel')
-        );
-        cancel.type = 'button';
-
         // The card's profile state: the rows, the selection, the saved defaults.
         let status = first;
         let savedDefaults = initialDefaults;
@@ -788,8 +883,22 @@ export class VoiceCard extends Widget {
         let full = false;
         let candidate = 1;
         let knownCandidates: IClipCandidate[] = [];
+        let splitting = false; // an uploaded clip is being split
+        let noParts = false; // the clip was split and has no part
         let clipPath = '';
         let saving: Promise<void> = Promise.resolve();
+        const spinners = new Map<string, ISpinner>();
+
+        // The Play waiting for its model groups: it speaks when the last one is ready
+        // (ACC-VOICE-180). started and prompted keep one Play from repeating a download or a
+        // licence dialog; both hold until that Play ends or the selection changes.
+        let queued: {
+          text: string;
+          profile?: string;
+          voice: IVoiceConfig;
+        } | null = null;
+        const started = new Set<VoiceGroup>();
+        const prompted = new Set<string>();
 
         const summaryOf = (config: IVoiceConfig) => {
           const label =
@@ -801,9 +910,15 @@ export class VoiceCard extends Widget {
                   ? trans.__('described voice')
                   : trans.__('no voice');
           const rate = Number(config.speed ?? 1);
-          let summary = `${label} - ${rate.toFixed(1)}x - ${trans.__(
-            'enhancer'
-          )} ${config.enhance === false ? trans.__('off') : trans.__('on')}`;
+          let summary = `${label} - ${rate.toFixed(1)}x`;
+          // The pitch shows only when it changes the voice, as the other flags do (ACC-VOICE-182).
+          const pitch = Number(config.pitch ?? 1);
+          if (pitch !== 1) {
+            summary += ` - ${trans.__('pitch')} ${pitch}`;
+          }
+          summary += ` - ${trans.__('enhancer')} ${
+            config.enhance === false ? trans.__('off') : trans.__('on')
+          }`;
           if (config.normalise === false) {
             summary += ` - ${trans.__('normalise off')}`;
           }
@@ -834,10 +949,23 @@ export class VoiceCard extends Widget {
 
         // One square per candidate (ACC-VOICE-137); Full clip disables them and marks none.
         // Only a processed clip's listed candidates show, with their label (ACC-VOICE-165).
+        // While an upload is split for Part at silence the line shows the spinner, and a clip
+        // with no part says so instead of offering a part that does not exist (ACC-VOICE-175,
+        // DEF-VOICE-36).
         const renderCandidates = () => {
           candidateGroup.replaceChildren();
-          candidateField.hidden = knownCandidates.length === 0;
-          if (candidateField.hidden) {
+          const finding = splitting && reference.value === 'part';
+          candidateSpinner.show(
+            finding ? trans.__('Finding parts at silence') : null
+          );
+          candidateNote.textContent = noParts
+            ? trans.__('No part found at silence; using the full clip.')
+            : '';
+          candidateNote.hidden = !noParts;
+          partOption.disabled = noParts;
+          candidateField.hidden =
+            !finding && !noParts && knownCandidates.length === 0;
+          if (candidateField.hidden || finding || noParts) {
             return;
           }
           const last = Math.max(
@@ -859,14 +987,15 @@ export class VoiceCard extends Widget {
               'aria-pressed',
               String(!full && index === candidate)
             );
-            square.setAttribute(
-              'aria-label',
+            const label =
               known?.start !== undefined && known.end !== undefined
                 ? `${trans.__('Candidate')} ${index}, ${known.start.toFixed(
                     1
                   )}-${known.end.toFixed(1)} s`
-                : `${trans.__('Candidate')} ${index}`
-            );
+                : `${trans.__('Candidate')} ${index}`;
+            square.setAttribute('aria-label', label);
+            // The same text on hover (ACC-VOICE-190).
+            square.title = label;
             // Marked in place, not re-rendered, so the clicked square keeps its focus.
             square.onclick = () => {
               candidate = index;
@@ -917,6 +1046,10 @@ export class VoiceCard extends Widget {
             }
             config.description = described;
           }
+          const hint = style.value.trim();
+          if (hint) {
+            config.style = hint;
+          }
           return config;
         };
 
@@ -925,6 +1058,7 @@ export class VoiceCard extends Widget {
           (left.preset ?? '') === (right.preset ?? '') &&
           (left.clip ?? '') === (right.clip ?? '') &&
           (left.description ?? '') === (right.description ?? '') &&
+          (left.style ?? '') === (right.style ?? '') &&
           Number(left.speed) === Number(right.speed) &&
           Number(left.pitch ?? 1) === Number(right.pitch ?? 1) &&
           left.enhance === right.enhance &&
@@ -964,13 +1098,28 @@ export class VoiceCard extends Widget {
           }
         };
 
+        const styleWords = () =>
+          style.value.trim() ? style.value.trim().split(/\s+/).length : 0;
+
         const syncDirty = () => {
           // No profile to write to: New profile saves the editor (ACC-VOICE-132).
           saveButton.hidden = !selected;
+          const words = styleWords();
+          styleCount.textContent = trans.__(
+            '%1 / %2 words',
+            words,
+            STYLE_WORDS
+          );
+          if (words > STYLE_WORDS) {
+            style.setAttribute('aria-invalid', 'true');
+          } else {
+            style.removeAttribute('aria-invalid');
+          }
           if (!selected) {
             dirty.hidden = true;
             saveButton.disabled = true;
             markInvalid(false);
+            refreshPlay();
             return;
           }
           const config = editorConfig();
@@ -978,10 +1127,16 @@ export class VoiceCard extends Widget {
           const changed =
             config === null || !sameData(config, profiles[selected]);
           dirty.hidden = !changed;
-          saveButton.disabled = config === null || !changed;
+          // A hint over the cap blocks the Save the server would refuse (ACC-VOICE-195).
+          saveButton.disabled =
+            config === null || !changed || words > STYLE_WORDS;
+          // An edit changes the voice Play would speak, and with it the gate.
+          refreshPlay();
         };
 
         const writeEditor = (saved: IVoiceConfig) => {
+          splitting = false;
+          noParts = false;
           // A profile with no voice yet opens on the preset field.
           const source = saved.source ?? 'predefined';
           for (const input of sources) {
@@ -1010,6 +1165,14 @@ export class VoiceCard extends Widget {
                 if (!this.isDisposed && clipId === stored) {
                   knownCandidates = answer.candidates;
                   clipPath = answer.path;
+                  noParts = knownCandidates.length === 0;
+                  if (noParts && !full) {
+                    // The clip has no part, so the whole clip is the reference that exists.
+                    full = true;
+                    reference.value = 'full';
+                    candidate = 1;
+                    syncDirty();
+                  }
                   renderCandidates();
                   showClip();
                 }
@@ -1018,6 +1181,8 @@ export class VoiceCard extends Widget {
             );
           }
           description.value = saved.description ?? '';
+          style.value = saved.style ?? '';
+          markStyle();
           const rate = Number(saved.speed ?? 1);
           speed.value = Number.isInteger(rate) ? rate.toFixed(1) : String(rate);
           const ratio = Number(saved.pitch ?? 1);
@@ -1031,9 +1196,13 @@ export class VoiceCard extends Widget {
           syncDirty();
         };
 
-        // The groups Play needs: the selected profile's, or the server default's without one.
-        const required = (): VoiceGroup[] => {
-          const config = selected ? profiles[selected] : savedDefaults;
+        // The voice Play speaks: the editor's settings, saved or not (ACC-VOICE-178); a profile
+        // whose editor voice is incomplete falls back to its saved voice.
+        const spokenVoice = (): IVoiceConfig =>
+          editorConfig() ?? (selected ? profiles[selected] : savedDefaults);
+
+        // The groups that voice needs: its own flags, not the saved profile's.
+        const required = (config: IVoiceConfig): VoiceGroup[] => {
           const groups: VoiceGroup[] = ['core'];
           if (config.enhance !== false) {
             groups.push('enhancer');
@@ -1049,14 +1218,53 @@ export class VoiceCard extends Widget {
             ? next.refenhancer_licence_accepted
             : next.licence_accepted;
 
-        // An unconfigured profile cannot speak (ACC-VOICE-151).
-        const blocked = () =>
-          busy ||
-          (selected !== null && profiles[selected].status === 'unconfigured') ||
-          required().some(group => status[group].state === 'running');
+        const preparing = (next: IVoiceStatus, name?: string) =>
+          Object.entries(next.preparation ?? {}).some(
+            ([entry, state]) =>
+              (name === undefined || entry === name) &&
+              state.state === 'preparing'
+          );
+
+        // Why Play is disabled, or null while it can speak (ACC-VOICE-181). An unconfigured
+        // profile cannot speak (ACC-VOICE-151); a saved profile's preparation blocks only the
+        // voice it prepares, so unsaved edits play at once (ACC-VOICE-174).
+        const playReason = (): string | null => {
+          if (
+            selected !== null &&
+            profiles[selected].status === 'unconfigured'
+          ) {
+            return trans.__('unconfigured');
+          }
+          if (busy) {
+            return trans.__('generating speech');
+          }
+          if (
+            selected !== null &&
+            dirty.hidden &&
+            preparing(status, selected)
+          ) {
+            return trans.__('preparing');
+          }
+          const running = required(spokenVoice()).find(
+            group => status[group].state === 'running'
+          );
+          return running
+            ? trans.__('downloading %1', MODELS[running].name)
+            : null;
+        };
+
+        const blocked = () => playReason() !== null;
+
         // aria-disabled, not disabled: a disabled button drops keyboard focus (ACC-VOICE-142).
+        // The Selected profile line carries the reason after the name while Play is disabled.
         const refreshPlay = () => {
-          play.setAttribute('aria-disabled', String(blocked()));
+          const reason = playReason();
+          play.setAttribute('aria-disabled', String(reason !== null));
+          selectedLine.textContent = `${trans.__(
+            'Selected profile: %1',
+            selected ?? trans.__('none')
+          )}${reason ? ` - ${reason}` : ''}`;
+          selectedLine.title = selectedLine.textContent;
         };
 
         let armed: {
@@ -1066,13 +1274,19 @@ export class VoiceCard extends Widget {
           timer: number;
         } | null = null;
 
+        // A row's Delete is the stock delete glyph; arming swaps it for the word Confirm
+        // (ACC-VOICE-213).
+        const deleteGlyph = (button: HTMLButtonElement) => {
+          deleteIcon.element({ container: button });
+        };
+
         const disarm = () => {
           if (!armed) {
             return;
           }
           window.clearTimeout(armed.timer);
           armed.button.classList.remove('jp-mod-confirm');
-          armed.button.textContent = trans.__('Delete');
+          deleteGlyph(armed.button);
           armed.button.setAttribute(
             'aria-label',
             `${trans.__('Delete profile')} ${armed.name}`
@@ -1103,16 +1317,16 @@ export class VoiceCard extends Widget {
         const select = (name: string | null) => {
           selected = name && profiles[name] ? name : null;
           pending = null;
+          // A change of selection ends any Play that waited for its downloads.
+          queued = null;
+          started.clear();
+          prompted.clear();
           prompt.hidden = true;
+          failure.hidden = true;
           disarm();
           markSelection();
-          captionName.textContent = selected ?? trans.__('no profile');
+          captionName.textContent = selected ?? trans.__('new voice');
           // CSS truncates a long name; the title keeps it whole.
-          selectedLine.textContent = trans.__(
-            'Selected profile: %1',
-            selected ?? trans.__('none')
-          );
-          selectedLine.title = selectedLine.textContent;
           writeEditor(selected ? profiles[selected] : savedDefaults);
           refreshPlay();
         };
@@ -1160,23 +1374,19 @@ export class VoiceCard extends Widget {
           const choose = add(head, 'button', 'jp-Dictation-profileSelect');
           choose.type = 'button';
           choose.setAttribute('aria-pressed', 'false');
-          add(choose, 'span', 'jp-Dictation-profileName', name);
-          // The design system's state tag; the word carries the state, not the colour (ACC-VOICE-152).
           const unconfigured = profiles[name].status === 'unconfigured';
-          const chip = add(
-            choose,
-            'span',
-            'jp-Dictation-profileStatus',
-            unconfigured ? trans.__('unconfigured') : trans.__('ready')
-          );
-          chip.dataset.status = unconfigured ? 'unconfigured' : 'ready';
+          add(choose, 'span', 'jp-Dictation-profileName', name);
           add(
             choose,
             'span',
             'jp-Dictation-profileSummary',
             summaryOf(profiles[name])
           );
-          const actions = add(head, 'div', 'jp-Dictation-profileActions');
+          // A line of its own under the row head, so the step never cuts the name.
+          spinners.set(name, spinner(row));
+          // The actions and the status wrap together as one unit under a narrow name.
+          const tail = add(head, 'div', 'jp-Dictation-profileTail');
+          const actions = add(tail, 'div', 'jp-Dictation-profileActions');
           const defaultLabel = add(
             actions,
             'label',
@@ -1187,35 +1397,36 @@ export class VoiceCard extends Widget {
           radio.name = 'jp-dictation-default-profile';
           radio.value = name;
           radio.checked = name === savedDefaults.default_profile;
+          // The server refuses an unconfigured default, so the card does not offer it (ACC-VOICE-183).
+          radio.disabled = unconfigured;
           radio.setAttribute(
             'aria-label',
             `${trans.__('Default profile')} ${name}`
           );
           add(defaultLabel, 'span', '', trans.__('Default'));
-          const edit = add(
-            actions,
-            'button',
-            'jp-Dictation-profileAction',
-            trans.__('Edit')
-          );
-          edit.type = 'button';
-          edit.setAttribute(
-            'aria-label',
-            `${trans.__('Edit profile')} ${name}`
-          );
           const remove = add(
             actions,
             'button',
-            'jp-Dictation-profileAction jp-Dictation-profileDelete',
-            trans.__('Delete')
+            'jp-Dictation-profileAction jp-Dictation-profileDelete'
           );
           remove.type = 'button';
+          deleteGlyph(remove);
           remove.setAttribute(
             'aria-label',
             `${trans.__('Delete profile')} ${name}`
           );
-          choose.onclick = () => switchTo(name, choose, () => choose.focus());
-          edit.onclick = () => switchTo(name, edit, () => sources[0].focus());
+          // The status sits at the row's right end, after its actions (ACC-VOICE-211, 212).
+          const chip = add(tail, 'span', 'jp-Dictation-profileStatus');
+          chip.dataset.status = unconfigured ? 'unconfigured' : 'ready';
+          add(chip, 'span', 'jp-Dictation-profileStatusDot');
+          chip.append(
+            unconfigured ? trans.__('unconfigured') : trans.__('ready')
+          );
+          // The row click selects the profile and lands on its own source (ACC-VOICE-210).
+          choose.onclick = () =>
+            switchTo(name, choose, () =>
+              (sources.find(input => input.checked) ?? choose).focus()
+            );
           remove.onclick = event => twoStep(name, remove, event);
           radio.onchange = () => {
             disarm();
@@ -1224,12 +1435,32 @@ export class VoiceCard extends Widget {
           return row;
         };
 
+        // Each row's spinner shows the step of its voice preparation, or the error it failed
+        // with (ACC-VOICE-174).
+        const markPreparation = () => {
+          for (const [name, row] of spinners) {
+            const entry = status.preparation?.[name];
+            if (entry?.state === 'preparing') {
+              row.show(entry.step);
+            } else if (entry?.state === 'failed') {
+              row.show(
+                trans.__('Voice preparation failed: %1', entry.error),
+                true
+              );
+            } else {
+              row.show(null);
+            }
+          }
+        };
+
         const render = () => {
           disarm();
           list.replaceChildren();
+          spinners.clear();
           for (const name of Object.keys(profiles)) {
             buildRow(name);
           }
+          markPreparation();
           const count = Object.keys(profiles).length;
           counter.textContent = String(count);
           profilesNote.textContent = count
@@ -1272,7 +1503,7 @@ export class VoiceCard extends Widget {
           try {
             await api.saveProfile(name, config);
           } catch (reason) {
-            Notification.error(message(reason));
+            fail(reason);
             return;
           }
           if (this.isDisposed) {
@@ -1286,6 +1517,7 @@ export class VoiceCard extends Widget {
           if (selected) {
             chooseButton(selected)?.focus();
           }
+          followPreparation();
         };
 
         const setDefault = (name: string) => {
@@ -1322,7 +1554,7 @@ export class VoiceCard extends Widget {
           try {
             await api.saveProfile(name, config);
           } catch (reason) {
-            Notification.error(message(reason));
+            fail(reason);
             return;
           }
           try {
@@ -1339,6 +1571,7 @@ export class VoiceCard extends Widget {
           render();
           select(name);
           chooseButton(name)?.focus();
+          followPreparation();
         };
 
         const deleteProfile = async (name: string) => {
@@ -1413,17 +1646,22 @@ export class VoiceCard extends Widget {
           const owner = selected;
           clipName.textContent = chosen.name;
           clipName.title = '';
-          // No squares while the upload runs, nor after it fails (ACC-VOICE-165).
+          // While the clip is split for Part at silence the Candidate line shows the spinner;
+          // no square shows until the answer lists them (ACC-VOICE-165, ACC-VOICE-175).
+          splitting = true;
+          noParts = false;
           showCandidates([]);
           try {
             const answer = await api.clip(chosen);
             if (this.isDisposed || selected !== owner) {
               return;
             }
+            splitting = false;
             clipId = answer.clip_id;
             clipPath = answer.path;
-            if (answer.candidates.length === 0) {
-              // full.wav always exists when no silence-bounded part was found.
+            noParts = answer.candidates.length === 0;
+            if (noParts) {
+              // full.wav always exists when no part was found, and Save must not ask for part 1.
               full = true;
               reference.value = 'full';
               candidate = 1;
@@ -1437,7 +1675,9 @@ export class VoiceCard extends Widget {
             showCandidates(answer.candidates);
             syncDirty();
           } catch (reason) {
+            splitting = false;
             Notification.error(message(reason));
+            showCandidates([]);
             showClip();
           }
         };
@@ -1453,7 +1693,13 @@ export class VoiceCard extends Widget {
           for (const group of GROUPS) {
             const row = rows[group];
             const entry = next[group];
-            row.facts.textContent = `${LICENCE} - ${megabytes(entry.total)}`;
+            // Licence and size in the transcription card's form, plus the option that needs
+            // the group (ACC-VOICE-187, finding 19).
+            row.facts.textContent = MODELS[group].needed
+              ? `${LICENCE} · ${megabytes(entry.total)} · ${
+                  MODELS[group].needed
+                }`
+              : `${LICENCE} · ${megabytes(entry.total)}`;
             const running = entry.state === 'running';
             if (running) {
               const percent = entry.total
@@ -1463,10 +1709,12 @@ export class VoiceCard extends Widget {
                 entry.total
               )} - ${percent}%`;
               row.track.hidden = false;
+              row.track.setAttribute('aria-valuenow', String(percent));
               row.fill.style.width = `${percent}%`;
             } else {
               row.state.textContent = STATE[entry.state] ?? entry.state;
               row.track.hidden = true;
+              row.track.setAttribute('aria-valuenow', '0');
               row.fill.style.width = '0';
             }
             // A downloaded row offers Reset, as the Transcription card does (ACC-VOICE-140).
@@ -1496,6 +1744,7 @@ export class VoiceCard extends Widget {
               );
             }
           }
+          markPreparation();
           refreshPlay();
         };
 
@@ -1512,7 +1761,10 @@ export class VoiceCard extends Widget {
               return;
             }
             apply(next);
-            if (!downloading(next)) {
+            if (queued) {
+              await continuePlay();
+            }
+            if (!downloading(next) && !preparing(next)) {
               stopPolling();
             }
           } catch (reason) {
@@ -1525,6 +1777,11 @@ export class VoiceCard extends Widget {
             this._timer = window.setInterval(() => void poll(), POLL);
           }
         };
+        // A saved profile's voice preparation shows at once, then the polls follow it (ACC-VOICE-174).
+        const followPreparation = () => {
+          startPolling();
+          void poll();
+        };
 
         const configure = async (group: VoiceGroup, acceptLicence: boolean) => {
           rows[group].action.disabled = true;
@@ -1535,12 +1792,21 @@ export class VoiceCard extends Widget {
             }
             apply(next);
             startPolling();
+            if (queued) {
+              await continuePlay();
+            }
           } catch (reason) {
             if (!this.isDisposed) {
               apply(status);
               Notification.error(message(reason));
             }
           }
+        };
+
+        // One group of a pending Play, remembered so no poll starts it twice.
+        const startGroup = (group: VoiceGroup, acceptLicence: boolean) => {
+          started.add(group);
+          void configure(group, acceptLicence);
         };
 
         // The server keeps the licence acceptance and refuses while a download or speech runs.
@@ -1559,70 +1825,158 @@ export class VoiceCard extends Widget {
           }
         };
 
-        let asked: VoiceGroup = 'core';
-        let returnFocus: HTMLButtonElement | null = null;
-        const close = () => {
-          dialog.hidden = true;
-          if (returnFocus?.isConnected && !returnFocus.disabled) {
-            returnFocus.focus();
+        // The licence gate of one model group: a JupyterLab dialog like the Transcription
+        // card's, with the model's facts and the tick Accept waits for (ACC-VOICE-188).
+        const licenceBody = (group: VoiceGroup) => {
+          const body = new LicenceBody();
+          body.addClass('jp-Dictation-voiceLicenceBody');
+          const head = add(body.node, 'div', 'jp-Dictation-voiceDialogHead');
+          add(
+            head,
+            'span',
+            'jp-Dictation-voiceChip',
+            trans.__('weights not MIT or Apache')
+          );
+          add(
+            body.node,
+            'div',
+            'jp-Dictation-voiceDialogModel',
+            `${MODELS[group].name} by ${MODELS[group].author}`
+          );
+          const codeRow = add(body.node, 'div', 'jp-Dictation-voiceLicence');
+          add(codeRow, 'span', '', trans.__('Code'));
+          add(codeRow, 'span', 'jp-Dictation-voiceCode', MODELS[group].code);
+          const weightsRow = add(body.node, 'div', 'jp-Dictation-voiceLicence');
+          add(weightsRow, 'span', '', trans.__('Weights'));
+          add(weightsRow, 'span', 'jp-Dictation-voiceWeights', 'CC-BY-4.0');
+          add(
+            body.node,
+            'p',
+            'jp-Dictation-voiceNote',
+            trans.__('The weights download once, only after you accept.')
+          );
+          const agreeLabel = add(body.node, 'label', 'jp-Dictation-voiceAgree');
+          const agree = add(agreeLabel, 'input', '');
+          agree.type = 'checkbox';
+          // A required tick is invalid until checked; the Dialog disables Accept on invalid
+          // input, so nothing downloads before the tick (ACC-VOICE-109).
+          agree.required = true;
+          add(agreeLabel, 'span', '', trans.__('I accept the weights licence'));
+          body.tick = agree;
+          return body;
+        };
+
+        // Opens the licence gate; resolves true once the user ticks and accepts.
+        const ask = async (group: VoiceGroup): Promise<boolean> => {
+          let accept = false;
+          try {
+            const answer = await showDialog({
+              title: trans.__('Licence required'),
+              body: licenceBody(group),
+              buttons: [
+                Dialog.cancelButton({ label: trans.__('Cancel') }),
+                Dialog.okButton({ label: trans.__('Accept and download') })
+              ],
+              focusNodeSelector: '.jp-Dictation-voiceAgree input'
+            });
+            accept = answer.button.accept === true;
+          } catch {
+            // Escape or a click beside the dialog closes it without accepting.
+          }
+          if (!accept) {
+            // Cancel abandons the Play the dialog was opened for.
+            queued = null;
+            refreshPlay();
+            return false;
+          }
+          // One acceptance covers its licensor: a Play starts every missing group it needs
+          // whose licence that acceptance unlocks, not only the one the dialog named
+          // (ACC-VOICE-180). A row's dialog configures only its own group.
+          if (queued && required(queued.voice).includes(group)) {
+            for (const other of required(queued.voice)) {
+              if (
+                licensor(other) === licensor(group) &&
+                status[other].state !== 'running' &&
+                !started.has(other) &&
+                (!status[other].usable || !accepted(status, other))
+              ) {
+                startGroup(other, true);
+              }
+            }
           } else {
-            this.node.focus();
+            startGroup(group, true);
           }
-          returnFocus = null;
+          return true;
         };
-        const ask = (group: VoiceGroup, trigger: HTMLButtonElement) => {
-          asked = group;
-          dialogModel.textContent = `${MODELS[group].name} by ${MODELS[group].author}`;
-          dialogCode.textContent = MODELS[group].code;
-          agree.checked = false;
-          accept.disabled = true;
-          returnFocus = trigger;
-          dialog.hidden = false;
-          agree.focus();
-        };
-        // On the document, not the dialog: a click on the dialog's non-focusable text drops
-        // focus to the body, and the card stays attached while its dock tab is hidden.
-        const onKeydown = (event: KeyboardEvent) => {
-          if (dialog.hidden || !this.isVisible) {
-            return;
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            close();
-          } else if (event.key === 'Tab') {
-            const focusable = Array.from(
-              dialogCard.querySelectorAll<HTMLElement>('button, input')
-            ).filter(control => !(control as HTMLButtonElement).disabled);
-            if (focusable.length === 0) {
-              return;
-            }
-            const first = focusable[0];
-            const last = focusable[focusable.length - 1];
-            if (!dialogCard.contains(document.activeElement)) {
-              event.preventDefault();
-              (event.shiftKey ? last : first).focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-              event.preventDefault();
-              first.focus();
-            } else if (event.shiftKey && document.activeElement === first) {
-              event.preventDefault();
-              last.focus();
-            }
-          }
-        };
-        document.addEventListener('keydown', onKeydown, true);
-        this.disposed.connect(() =>
-          document.removeEventListener('keydown', onKeydown, true)
-        );
+
         // Download opens the same gate as Play when the licence is not accepted yet.
-        const download = (group: VoiceGroup) => {
+        const download = async (group: VoiceGroup) => {
           if (status[group].usable || status[group].state === 'running') {
             return;
           }
           if (accepted(status, group)) {
             void configure(group, false);
           } else {
-            ask(group, rows[group].action);
+            await ask(group);
+          }
+        };
+
+        // Core and enhancer share VelvetVoice's licence; the reference enhancer has its own.
+        const licensor = (group: VoiceGroup) =>
+          group === 'refenhancer' ? 'refenhancer' : 'velvet';
+
+        // The speak a pending Play asked for, once its model groups are ready.
+        const speakQueued = async (request: {
+          text: string;
+          profile?: string;
+          voice: IVoiceConfig;
+        }) => {
+          busy = true;
+          refreshPlay();
+          try {
+            await api.speak(request.text, request.profile, request.voice);
+            failure.hidden = true;
+          } catch (reason) {
+            fail(reason);
+          } finally {
+            busy = false;
+            if (!this.isDisposed) {
+              refreshPlay();
+            }
+          }
+        };
+
+        // One Play starts every missing group the voice needs, asks one licence dialog per
+        // licensor and speaks once the groups are ready, with no second press (ACC-VOICE-180).
+        const continuePlay = async () => {
+          if (!queued) {
+            return;
+          }
+          const missing = required(queued.voice).filter(
+            group =>
+              !status[group].usable ||
+              (group === 'refenhancer' && !accepted(status, group))
+          );
+          if (missing.length === 0) {
+            const request = queued;
+            queued = null;
+            await speakQueued(request);
+            return;
+          }
+          for (const group of missing) {
+            if (
+              accepted(status, group) &&
+              status[group].state !== 'running' &&
+              !started.has(group) &&
+              !rows[group].action.disabled
+            ) {
+              startGroup(group, false);
+            }
+          }
+          const licence = missing.find(group => !accepted(status, group));
+          if (licence && !prompted.has(licensor(licence))) {
+            prompted.add(licensor(licence));
+            await ask(licence);
           }
         };
 
@@ -1630,8 +1984,15 @@ export class VoiceCard extends Widget {
           if (blocked()) {
             return;
           }
-          const name = selected;
-          const groups = required();
+          // Play speaks the text with the editor's voice, saved or not, and saves nothing
+          // (ACC-VOICE-178). Its model groups and licences follow that same voice.
+          queued = {
+            text: text.value,
+            profile: selected ?? undefined,
+            voice: spokenVoice()
+          };
+          started.clear();
+          prompted.clear();
           busy = true;
           refreshPlay();
           try {
@@ -1640,25 +2001,10 @@ export class VoiceCard extends Widget {
               return;
             }
             apply(next);
-            // The server refuses reference enhancement without VoiceFixer's own acceptance too.
-            const missing = groups.find(
-              group =>
-                !next[group].usable ||
-                (group === 'refenhancer' && !accepted(next, group))
-            );
-            if (missing) {
-              if (accepted(next, missing)) {
-                void configure(missing, false);
-              } else {
-                ask(missing, play);
-              }
-              return;
-            }
-            // Play speaks the selected profile, whatever the editor holds unsaved; without a
-            // profile the server speaks its default.
-            await api.speak(text.value, name ?? undefined);
+            await continuePlay();
           } catch (reason) {
-            Notification.error(message(reason));
+            queued = null;
+            fail(reason);
           } finally {
             busy = false;
             if (!this.isDisposed) {
@@ -1680,6 +2026,10 @@ export class VoiceCard extends Widget {
           syncDirty();
         };
         description.oninput = () => syncDirty();
+        style.oninput = () => {
+          syncDirty();
+          markStyle();
+        };
         speed.oninput = () => syncDirty();
         pitch.oninput = () => syncDirty();
         enhance.onchange = () => syncDirty();
@@ -1709,15 +2059,6 @@ export class VoiceCard extends Widget {
             void upload(chosen);
           }
         };
-        agree.onchange = () => {
-          accept.disabled = !agree.checked;
-        };
-        accept.onclick = () => {
-          // configure disables the row synchronously, so close() takes the card fallback.
-          void configure(asked, true);
-          close();
-        };
-        cancel.onclick = close;
         for (const group of GROUPS) {
           rows[group].action.onclick = event => {
             // The second click of a double-click would land on the Download a Reset turned into.
@@ -1727,7 +2068,7 @@ export class VoiceCard extends Widget {
             if (status[group].usable) {
               void reset(group);
             } else {
-              download(group);
+              void download(group);
             }
           };
         }
@@ -1741,7 +2082,7 @@ export class VoiceCard extends Widget {
             : (Object.keys(profiles)[0] ?? null);
         render();
         select(preferred);
-        if (downloading(first)) {
+        if (downloading(first) || preparing(first)) {
           startPolling();
         }
       })
