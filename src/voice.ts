@@ -780,6 +780,16 @@ export class VoiceCard extends Widget {
         const style = add(styleLabel, 'textarea', 'jp-Dictation-voiceTextarea');
         style.rows = 2;
         style.setAttribute('aria-label', trans.__('Style hint'));
+        // The hint guides the agent that speaks; the speech model never reads it
+        // (ACC-VOICE-196).
+        add(
+          styleLabel,
+          'span',
+          'jp-Dictation-voiceNote jp-Dictation-styleNote',
+          trans.__(
+            'The hint only instructs the agent; it is not used to generate the speech.'
+          )
+        );
         const styleCount = add(
           styleLabel,
           'span',

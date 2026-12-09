@@ -379,6 +379,10 @@ const styleInput = (card: VoiceCard) =>
 const styleCount = (card: VoiceCard) =>
   editor(card).querySelector<HTMLElement>('.jp-Dictation-styleCount')!;
 
+/** The caption stating the hint is guidance for the agent, not the speech (ACC-VOICE-196). */
+const styleNote = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLElement>('.jp-Dictation-styleNote')!;
+
 const speedInput = (card: VoiceCard) =>
   editor(card).querySelector<HTMLInputElement>(
     '.jp-Dictation-voiceSpeedInput'
@@ -649,8 +653,12 @@ describe('Voice generation card', () => {
         sourceRadio(card, source).dispatchEvent(
           new Event('change', { bubbles: true })
         );
+        // The style caption states its purpose and is not one of the hints
+        // (ACC-VOICE-196).
         for (const hint of Array.from(
-          card.node.querySelectorAll<HTMLElement>('.jp-Dictation-voiceNote')
+          card.node.querySelectorAll<HTMLElement>(
+            '.jp-Dictation-voiceNote:not(.jp-Dictation-styleNote)'
+          )
         )) {
           hints.add(hint.textContent!.trim());
         }
@@ -2713,6 +2721,9 @@ describe('Voice generation card', () => {
       avasarala: { ...PROFILES.avasarala, style: 'dry and precise' }
     });
     const card = await open(api);
+    expect(styleNote(card).textContent).toBe(
+      'The hint only instructs the agent; it is not used to generate the speech.'
+    );
     const recommended = () =>
       editor(card).querySelector<HTMLElement>('.jp-Dictation-styleApplied')!;
 

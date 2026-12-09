@@ -3675,6 +3675,9 @@ test('ACC-VOICE-196-STYLE-SPEAK: the card recommends the selected profile style,
   const voice = new VoiceMock();
   voice.profiles.avasarala.style = 'dry and precise';
   await open(page, baseURL, voice);
+  await expect(page.locator(`${EDITOR} .jp-Dictation-styleNote`)).toHaveText(
+    'The hint only instructs the agent; it is not used to generate the speech.'
+  );
   const recommended = page.locator(`${EDITOR} .jp-Dictation-styleApplied`);
 
   // The default selection, setrakian, stores no hint: neutral.

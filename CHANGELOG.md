@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.25] - 2026-12-09
+
+### Added
+
+- The Style section says the hint only instructs the agent; the speech generation does not use it
+
 ## [1.1.24] - 2026-12-09
 
 ### Added
