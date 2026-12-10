@@ -218,6 +218,7 @@ export interface IVoiceApi {
   profiles: () => Promise<Record<string, IVoiceConfig>>;
   saveProfile: (name: string, config: IVoiceConfig) => Promise<IVoiceConfig>;
   deleteProfile: (name: string) => Promise<void>;
+  renameProfile: (name: string, newName: string) => Promise<IVoiceConfig>;
   configure: (group: VoiceGroup, accept: boolean) => Promise<IVoiceStatus>;
   reset: (group: VoiceGroup) => Promise<void>;
   speak: (
@@ -278,6 +279,10 @@ export function voiceApi(settings: ServerConnection.ISettings): IVoiceApi {
       call<IVoiceConfig>('profiles', 'POST', { name, ...config }),
     deleteProfile: name =>
       call<void>(`profiles/${encodeURIComponent(name)}`, 'DELETE'),
+    renameProfile: (name, newName) =>
+      call<IVoiceConfig>(`profiles/${encodeURIComponent(name)}`, 'PUT', {
+        name: newName
+      }),
     configure: (group, accept) =>
       call<IVoiceStatus>('configure', 'POST', {
         model: group,
@@ -539,6 +544,37 @@ export class VoiceCard extends Widget {
           trans.__('Unsaved changes')
         );
         dirty.hidden = true;
+        const renameButton = add(
+          editorHead,
+          'button',
+          'jp-Dictation-profileAction jp-Dictation-profileRename',
+          trans.__('Rename')
+        );
+        renameButton.type = 'button';
+
+        const renameRow = add(editor, 'div', 'jp-Dictation-profileRenameRow');
+        renameRow.hidden = true;
+        const renameInput = add(
+          renameRow,
+          'input',
+          'jp-Dictation-profileRenameInput'
+        );
+        renameInput.type = 'text';
+        renameInput.setAttribute('aria-label', trans.__('Rename profile to'));
+        const renameConfirm = add(
+          renameRow,
+          'button',
+          'jp-Dictation-profileAction jp-Dictation-profileRenameConfirm',
+          trans.__('Rename')
+        );
+        renameConfirm.type = 'button';
+        const renameCancel = add(
+          renameRow,
+          'button',
+          'jp-Dictation-profileAction jp-Dictation-profileRenameCancel',
+          trans.__('Cancel')
+        );
+        renameCancel.type = 'button';
 
         const sourceGroup = add(editor, 'div', 'jp-Dictation-profileGroup');
         add(
@@ -886,7 +922,7 @@ export class VoiceCard extends Widget {
         // The card's profile state: the rows, the selection, the saved defaults.
         let status = first;
         let savedDefaults = initialDefaults;
-        const profiles = { ...savedProfiles };
+        let profiles = { ...savedProfiles };
         let selected: string | null = null;
         let busy = false;
         let clipId: string | null = null;
@@ -898,6 +934,9 @@ export class VoiceCard extends Widget {
         let clipPath = '';
         let saving: Promise<void> = Promise.resolve();
         const spinners = new Map<string, ISpinner>();
+        const pendingSaves = new Set<string>();
+        let renaming = false; // a rename request is in flight
+        const uploads = new Set<{ name: string | null }>();
 
         // The Play waiting for its model groups: it speaks when the last one is ready
         // (ACC-VOICE-180). started and prompted keep one Play from repeating a download or a
@@ -1114,6 +1153,8 @@ export class VoiceCard extends Widget {
         const syncDirty = () => {
           // No profile to write to: New profile saves the editor (ACC-VOICE-132).
           saveButton.hidden = !selected;
+          // The head Rename opener hides while the rename row holds its own Rename.
+          renameButton.hidden = !selected || !renameRow.hidden;
           const words = styleWords();
           styleCount.textContent = trans.__(
             '%1 / %2 words',
@@ -1137,6 +1178,14 @@ export class VoiceCard extends Widget {
           const changed =
             config === null || !sameData(config, profiles[selected]);
           dirty.hidden = !changed;
+          for (const row of Array.from(list.children) as HTMLElement[]) {
+            const mark = row.querySelector<HTMLElement>(
+              '.jp-Dictation-profileUnsaved'
+            );
+            if (mark) {
+              mark.hidden = !changed || row.dataset.profile !== selected;
+            }
+          }
           // A hint over the cap blocks the Save the server would refuse (ACC-VOICE-195).
           saveButton.disabled =
             config === null || !changed || words > STYLE_WORDS;
@@ -1332,6 +1381,7 @@ export class VoiceCard extends Widget {
           started.clear();
           prompted.clear();
           prompt.hidden = true;
+          renameRow.hidden = true;
           failure.hidden = true;
           disarm();
           markSelection();
@@ -1392,6 +1442,14 @@ export class VoiceCard extends Widget {
             'jp-Dictation-profileSummary',
             summaryOf(profiles[name])
           );
+          // The selected row shows the editor's unsaved state (ACC-VOICE-217).
+          const unsavedMark = add(
+            head,
+            'span',
+            'jp-Dictation-profileUnsaved',
+            trans.__('Unsaved changes')
+          );
+          unsavedMark.hidden = true;
           // A line of its own under the row head, so the step never cuts the name.
           spinners.set(name, spinner(row));
           // The actions and the status wrap together as one unit under a narrow name.
@@ -1449,6 +1507,10 @@ export class VoiceCard extends Widget {
         // with (ACC-VOICE-174).
         const markPreparation = () => {
           for (const [name, row] of spinners) {
+            if (pendingSaves.has(name)) {
+              row.show(trans.__('Saving the profile'));
+              continue;
+            }
             const entry = status.preparation?.[name];
             if (entry?.state === 'preparing') {
               row.show(entry.step);
@@ -1477,6 +1539,8 @@ export class VoiceCard extends Widget {
             ? trans.__('Requests without a profile use the default.')
             : trans.__('Set the voice, then save it with New profile.');
           markSelection();
+          // Every rebuild restores the row mark from the editor's actual state (ACC-VOICE-217).
+          syncDirty();
         };
 
         const chooseButton = (name: string) => {
@@ -1507,21 +1571,31 @@ export class VoiceCard extends Widget {
           }
           const name = selected;
           const config = editorConfig();
+          const clipAtSave = clipId;
           if (!config) {
             return;
           }
+          pendingSaves.add(name);
+          markPreparation();
           try {
             await api.saveProfile(name, config);
           } catch (reason) {
+            pendingSaves.delete(name);
+            markPreparation();
             fail(reason);
             return;
           }
+          pendingSaves.delete(name);
           if (this.isDisposed) {
             return;
           }
-          profiles[name] = config;
-          if (selected === name) {
-            select(name);
+          // A rename during the save moves the profile; the old name must not return as a row.
+          if (profiles[name]) {
+            profiles[name] = config;
+            // An upload answer that landed during the request stays in the editor (DEF-VOICE-49).
+            if (selected === name && clipId === clipAtSave) {
+              select(name);
+            }
           }
           render();
           if (selected) {
@@ -1653,7 +1727,8 @@ export class VoiceCard extends Widget {
         };
 
         const upload = async (chosen: File) => {
-          const owner = selected;
+          const record: { name: string | null } = { name: selected };
+          uploads.add(record);
           clipName.textContent = chosen.name;
           clipName.title = '';
           // While the clip is split for Part at silence the Candidate line shows the spinner;
@@ -1663,7 +1738,7 @@ export class VoiceCard extends Widget {
           showCandidates([]);
           try {
             const answer = await api.clip(chosen);
-            if (this.isDisposed || selected !== owner) {
+            if (this.isDisposed || record.name !== selected) {
               return;
             }
             splitting = false;
@@ -1689,6 +1764,8 @@ export class VoiceCard extends Widget {
             Notification.error(message(reason));
             showCandidates([]);
             showClip();
+          } finally {
+            uploads.delete(record);
           }
         };
 
@@ -1791,6 +1868,92 @@ export class VoiceCard extends Widget {
         const followPreparation = () => {
           startPolling();
           void poll();
+        };
+
+        // The rename row of the editor: an open, prefilled name field (ACC-VOICE-219).
+        const closeRename = () => {
+          // Cancel and Escape do nothing while the rename request runs; its success path closes
+          // the row itself and its failure path leaves it open (DEF-VOICE-48).
+          if (renaming) {
+            return;
+          }
+          renameRow.hidden = true;
+          renameButton.hidden = false;
+          renameButton.focus();
+        };
+
+        const openRename = () => {
+          if (!selected) {
+            return;
+          }
+          renameInput.value = selected;
+          renameRow.hidden = false;
+          renameButton.hidden = true;
+          renameInput.focus();
+        };
+
+        const confirmRename = async () => {
+          // A second Enter or double-click while the PUT and defaults GET run sends no second PUT.
+          if (!selected || renaming) {
+            return;
+          }
+          const oldName = selected;
+          const newName = renameInput.value.trim();
+          if (!newName || newName === oldName) {
+            closeRename();
+            return;
+          }
+          renaming = true;
+          try {
+            await api.renameProfile(oldName, newName);
+          } catch (reason) {
+            renaming = false;
+            fail(reason);
+            return;
+          }
+          try {
+            savedDefaults = await api.defaults();
+          } catch {
+            // The profile is renamed; a failed defaults refresh only skips the radio mark.
+          }
+          renaming = false;
+          if (this.isDisposed) {
+            return;
+          }
+          // The selection can move during the two awaits; the row state must still re-key.
+          const kept = selected === oldName;
+          const renamed: Record<string, IVoiceConfig> = {};
+          for (const [key, value] of Object.entries(profiles)) {
+            renamed[key === oldName ? newName : key] = value;
+          }
+          profiles = renamed;
+          // An in-flight clip upload follows the rename (ACC-VOICE-219).
+          for (const record of uploads) {
+            if (record.name === oldName) {
+              record.name = newName;
+            }
+          }
+          if (kept) {
+            selected = newName;
+          }
+          renameRow.hidden = true;
+          failure.hidden = true;
+          render();
+          if (kept) {
+            captionName.textContent = newName;
+          }
+          syncDirty();
+          // A Play that waited for its downloads speaks the profile under its new name.
+          if (queued && queued.profile === oldName) {
+            queued.profile = newName;
+          }
+          // The rename supersedes a row switch the prompt still holds.
+          pending = null;
+          prompt.hidden = true;
+          if (kept) {
+            chooseButton(newName)?.focus();
+          }
+          followPreparation();
         };
 
         const configure = async (group: VoiceGroup, acceptLicence: boolean) => {
@@ -2048,6 +2211,17 @@ export class VoiceCard extends Widget {
         discardButton.onclick = () => settle(true);
         keepButton.onclick = () => settle(false);
         saveButton.onclick = () => void saveEditor();
+        renameButton.onclick = openRename;
+        renameConfirm.onclick = () => void confirmRename();
+        renameCancel.onclick = closeRename;
+        renameInput.onkeydown = event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void confirmRename();
+          } else if (event.key === 'Escape') {
+            closeRename();
+          }
+        };
         newButton.onclick = () => {
           addRow.hidden = false;
           nameInput.value = '';

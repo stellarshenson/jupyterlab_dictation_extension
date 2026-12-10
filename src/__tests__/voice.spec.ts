@@ -194,6 +194,24 @@ function server(
         }
       }
     }),
+    // The renamed profile keeps its place and its default status (ACC-VOICE-219).
+    renameProfile: jest.fn(async (name: string, newName: string) => {
+      if (!(name in profiles)) {
+        throw new Error(`unknown voice profile ${name}`);
+      }
+      if (newName in profiles) {
+        throw new Error(`voice profile ${newName} already exists`);
+      }
+      const renamed: Record<string, IVoiceConfig> = {};
+      for (const [key, value] of Object.entries(profiles)) {
+        renamed[key === name ? newName : key] = value;
+      }
+      profiles = renamed;
+      if (saved.default_profile === name) {
+        saved.default_profile = newName;
+      }
+      return profiles[newName];
+    }),
     configure: jest.fn(async () => status),
     // The server deletes the group's files; the next status reports it absent.
     reset: jest.fn(async (group: VoiceGroup) => {
@@ -265,6 +283,10 @@ const profileName = (card: VoiceCard, name: string) =>
 const summary = (card: VoiceCard, name: string) =>
   row(card, name).querySelector('.jp-Dictation-profileSummary')!.textContent;
 
+/** The selected row's unsaved mark (ACC-VOICE-217). */
+const unsaved = (card: VoiceCard, name: string) =>
+  row(card, name).querySelector<HTMLElement>('.jp-Dictation-profileUnsaved')!;
+
 const counter = (card: VoiceCard) =>
   card.node.querySelector<HTMLElement>('.jp-Dictation-profileCount')!;
 
@@ -295,6 +317,28 @@ const dirty = (card: VoiceCard) =>
 
 const saveButton = (card: VoiceCard) =>
   card.node.querySelector<HTMLButtonElement>('.jp-Dictation-profileSave')!;
+
+/** The editor's Rename control and its row (ACC-VOICE-219). */
+const renameButton = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLButtonElement>('.jp-Dictation-profileRename')!;
+
+const renameRow = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLElement>('.jp-Dictation-profileRenameRow')!;
+
+const renameInput = (card: VoiceCard) =>
+  renameRow(card).querySelector<HTMLInputElement>(
+    '.jp-Dictation-profileRenameInput'
+  )!;
+
+const renameConfirm = (card: VoiceCard) =>
+  renameRow(card).querySelector<HTMLButtonElement>(
+    '.jp-Dictation-profileRenameConfirm'
+  )!;
+
+const renameCancel = (card: VoiceCard) =>
+  renameRow(card).querySelector<HTMLButtonElement>(
+    '.jp-Dictation-profileRenameCancel'
+  )!;
 
 const sourceRadio = (card: VoiceCard, value: string) =>
   editor(card).querySelector<HTMLInputElement>(
@@ -452,6 +496,14 @@ const THREE = {
     { index: 3, start: 11.2, end: 15.2 }
   ],
   path: '/srv/voice/clips/clip-3/received.wav'
+};
+
+/** A second upload answer, for the overlapping-upload cases. */
+const LATER = {
+  clip_id: 'clip-9',
+  duration: 12,
+  candidates: [{ index: 1, start: 0.4, end: 4.4 }],
+  path: '/srv/voice/clips/clip-9/received.wav'
 };
 
 const clipName = (card: VoiceCard) =>
@@ -2264,7 +2316,7 @@ describe('Voice generation card', () => {
       '.jp-Dictation-profileActions'
     )!;
 
-    expect(head.children).toHaveLength(2);
+    expect(head.children).toHaveLength(3);
     expect(head.firstElementChild).toBe(choose(card, 'setrakian'));
     expect(head.lastElementChild).toBe(tail);
     expect(tail.children).toHaveLength(2);
@@ -2444,6 +2496,660 @@ describe('Voice generation card', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('ACC-VOICE-217-UNSAVED-MARK: an edit shows the mark in the row and it clears on save', async () => {
+    const { api } = server();
+    const card = await open(api);
+    expect(unsaved(card, 'setrakian').hidden).toBe(true);
+    expect(unsaved(card, 'avasarala').hidden).toBe(true);
+
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(unsaved(card, 'setrakian').hidden).toBe(false);
+    expect(unsaved(card, 'setrakian').textContent).toBe('Unsaved changes');
+    // The mark belongs to the selected row alone.
+    expect(unsaved(card, 'avasarala').hidden).toBe(true);
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(unsaved(card, 'setrakian').hidden).toBe(true);
+
+    // A new edit marks the row again; Discard changes on a row switch clears both marks.
+    speedInput(card).value = '1.7';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(unsaved(card, 'setrakian').hidden).toBe(false);
+    choose(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(false);
+    discardChanges(card).click();
+    expect(unsaved(card, 'setrakian').hidden).toBe(true);
+    expect(unsaved(card, 'avasarala').hidden).toBe(true);
+
+    // Deleting another profile rebuilds the rows; the selected row keeps its mark.
+    choose(card, 'setrakian').click();
+    speedInput(card).value = '1.6';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    remove(card, 'avasarala').click();
+    remove(card, 'avasarala').click();
+    await flush();
+    await flush();
+    expect(unsaved(card, 'setrakian').hidden).toBe(false);
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(unsaved(card, 'setrakian').hidden).toBe(true);
+  });
+
+  it('ACC-VOICE-218-PROCESS-SPINNER: a pending save shows the row spinner with its words and the spinner clears when it resolves', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout'] });
+    try {
+      const { api } = server(
+        voiceStatus({
+          preparation: {
+            avasarala: {
+              state: 'preparing',
+              step: 'Loading the voice models',
+              error: null
+            }
+          }
+        }),
+        { ...DEFAULTS, default_profile: 'avasarala' },
+        PROFILES
+      );
+      let release: (config: IVoiceConfig) => void = () => undefined;
+      (api.saveProfile as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<IVoiceConfig>(resolve => {
+            release = resolve;
+          })
+      );
+      const card = await open(api);
+      // The card polls while avasarala prepares.
+      expect(rowSpinner(card, 'avasarala').textContent).toBe(
+        'Loading the voice models'
+      );
+
+      speedInput(card).value = '1.5';
+      speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+      saveButton(card).click();
+
+      expect(rowSpinner(card, 'avasarala').hidden).toBe(false);
+      expect(rowSpinner(card, 'avasarala').textContent).toBe(
+        'Saving the profile'
+      );
+
+      // A poll reporting the preparation ready cannot hide the pending save's words.
+      (api.status as jest.Mock).mockResolvedValue(
+        voiceStatus({ preparation: {} })
+      );
+      jest.advanceTimersByTime(500);
+      await flush();
+      expect(rowSpinner(card, 'avasarala').textContent).toBe(
+        'Saving the profile'
+      );
+
+      // The save resolves into a status that reports the server's preparation step.
+      (api.status as jest.Mock).mockResolvedValue(
+        voiceStatus({
+          preparation: {
+            avasarala: {
+              state: 'preparing',
+              step: 'Cleaning the reference clip',
+              error: null
+            }
+          }
+        })
+      );
+      release({
+        source: 'predefined',
+        preset: 'alba',
+        speed: 1.5,
+        pitch: 1,
+        enhance: false,
+        normalise: false
+      });
+      await flush();
+      await flush();
+      expect(rowSpinner(card, 'avasarala').hidden).toBe(false);
+      expect(rowSpinner(card, 'avasarala').textContent).toBe(
+        'Cleaning the reference clip'
+      );
+
+      (api.status as jest.Mock).mockResolvedValue(
+        voiceStatus({ preparation: {} })
+      );
+      jest.advanceTimersByTime(500);
+      await flush();
+      expect(rowSpinner(card, 'avasarala').hidden).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('ACC-VOICE-219-RENAME: the editor renames and the list shows the new name', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    renameButton(card).click();
+    expect(renameRow(card).hidden).toBe(false);
+    // The row's confirm carries the only visible Rename while the row is open.
+    expect(renameButton(card).hidden).toBe(true);
+    expect(renameInput(card).value).toBe('avasarala');
+    expect(document.activeElement).toBe(renameInput(card));
+
+    // Escape closes the row, keeps the name and returns focus to Rename.
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    );
+    expect(renameRow(card).hidden).toBe(true);
+    expect(renameButton(card).hidden).toBe(false);
+    expect(captionName(card)).toBe('avasarala');
+    expect(document.activeElement).toBe(renameButton(card));
+    expect(api.renameProfile).not.toHaveBeenCalled();
+
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+
+    expect(api.renameProfile).toHaveBeenCalledWith('avasarala', 'asa');
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'asa'
+    ]);
+    expect(summary(card, 'asa')).toBe(
+      'preset Alba - 1.2x - enhancer off - normalise off'
+    );
+    expect(renameRow(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('asa');
+    expect(document.activeElement).toBe(choose(card, 'asa'));
+  });
+
+  it('ACC-VOICE-219-RENAME: a row switch during the rename request keeps the new selection and its editor', async () => {
+    const { api } = server();
+    let release: (config: IVoiceConfig) => void = () => undefined;
+    (api.renameProfile as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<IVoiceConfig>(resolve => {
+          release = resolve;
+        })
+    );
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+
+    // The rename is in flight; the user switches to the other profile.
+    choose(card, 'setrakian').click();
+    expect(captionName(card)).toBe('setrakian');
+    release(PROFILES.avasarala);
+    await flush();
+    await flush();
+
+    // The list carries the new name, and the editor stays on the profile the user chose.
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'asa'
+    ]);
+    expect(captionName(card)).toBe('setrakian');
+    expect(sourceRadio(card, 'clone').checked).toBe(true);
+    expect(speedInput(card).value).toBe('1.0');
+  });
+
+  it('ACC-VOICE-219-RENAME: a rename with the row-switch prompt open clears the prompt and keeps the edits', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    choose(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(prompt(card).textContent).toContain('Unsaved changes to setrakian.');
+
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('asa');
+    expect(speedInput(card).value).toBe('1.5');
+    expect(dirty(card).hidden).toBe(false);
+    expect(unsaved(card, 'asa').hidden).toBe(false);
+  });
+
+  it('ACC-VOICE-219-RENAME: a Play waiting for its downloads speaks the profile under its new name', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout'] });
+    try {
+      let current = voiceStatus({
+        core: voiceGroup(),
+        enhancer: voiceGroup(),
+        usable: false,
+        licence_accepted: false
+      });
+      const { api } = server(current);
+      (api.status as jest.Mock).mockImplementation(async () => current);
+      (api.configure as jest.Mock).mockImplementation(
+        async (group: VoiceGroup) => {
+          current = {
+            ...current,
+            [group]: voiceGroup({ state: 'running' }),
+            licence_accepted: true
+          };
+          return current;
+        }
+      );
+      const card = await open(api);
+
+      // Play waits behind the two missing groups and their licence dialog.
+      play(card).click();
+      await flush();
+      agree().checked = true;
+      agree().dispatchEvent(new Event('input', { bubbles: true }));
+      accept().click();
+      await flush();
+      await flush();
+      await flush();
+      expect(api.speak).not.toHaveBeenCalled();
+
+      // The user renames the waiting profile while the downloads run.
+      renameButton(card).click();
+      renameInput(card).value = 'asa';
+      renameInput(card).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+      );
+      await flush();
+      await flush();
+
+      // The downloads finish, and the waiting Play speaks the new name.
+      current = voiceStatus();
+      jest.advanceTimersByTime(500);
+      await flush();
+      await flush();
+      expect(api.speak).toHaveBeenCalledWith(SAMPLE, 'asa', SETRAKIAN_VOICE);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('ACC-VOICE-219-RENAME: a clip upload still splitting when the profile is renamed answers under the new name', async () => {
+    const { api } = server();
+    const gate: { open?: (answer: typeof THREE) => void } = {};
+    (api.clip as jest.Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        gate.open = resolve;
+      })
+    );
+    const card = await open(api);
+    await uploadClip(card, 'three.wav');
+    // The split is still running when the user renames its profile.
+    expect(candidateSpinner(card).hidden).toBe(false);
+    expect(candidateSpinnerText(card)).toBe('Finding parts at silence');
+
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'asa',
+      'avasarala'
+    ]);
+    expect(captionName(card)).toBe('asa');
+
+    // The answer follows the rename: the candidates show in the renamed profile's editor and
+    // the split cue clears.
+    gate.open!(THREE);
+    await flush();
+    await flush();
+    expect(candidateSpinner(card).hidden).toBe(true);
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(marked(card)).toEqual(['1']);
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+
+    // The candidates belong to the renamed profile, so its Save sends them.
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenLastCalledWith(
+      'asa',
+      expect.objectContaining({ clip: 'clip-3', candidate: 1 })
+    );
+  });
+
+  it("ACC-VOICE-219-RENAME: a Save during the split keeps the renamed profile's upload answer", async () => {
+    const { api } = server();
+    const gate: { open?: (answer: typeof THREE) => void } = {};
+    (api.clip as jest.Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        gate.open = resolve;
+      })
+    );
+    const card = await open(api);
+    const speed = speedInput(card);
+    speed.value = '1.5';
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+    await uploadClip(card, 'three.wav');
+    expect(candidateSpinner(card).hidden).toBe(false);
+
+    // The user renames the splitting profile and saves the speed edit while it runs.
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+    expect(captionName(card)).toBe('asa');
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'asa',
+      'avasarala'
+    ]);
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+
+    // The answer attaches under the new name and its candidates become the profile's.
+    gate.open!(THREE);
+    await flush();
+    await flush();
+    expect(candidateSpinner(card).hidden).toBe(true);
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(marked(card)).toEqual(['1']);
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenLastCalledWith(
+      'asa',
+      expect.objectContaining({ clip: 'clip-3', candidate: 1 })
+    );
+  });
+
+  it('ACC-VOICE-219-RENAME: an answer landing during the Save request survives the save', async () => {
+    const { api } = server();
+    const gate: { open?: (answer: typeof THREE) => void } = {};
+    (api.clip as jest.Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        gate.open = resolve;
+      })
+    );
+    let releaseSave: (config: IVoiceConfig) => void = () => undefined;
+    (api.saveProfile as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<IVoiceConfig>(resolve => {
+          releaseSave = resolve;
+        })
+    );
+    const card = await open(api);
+    const speed = speedInput(card);
+    speed.value = '1.5';
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+    await uploadClip(card, 'three.wav');
+
+    // The user renames the splitting profile and saves while it runs.
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+
+    // The split answers while the save request is held: the answer attaches under the new name.
+    gate.open!(THREE);
+    await flush();
+    await flush();
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+
+    // The save resolves and must not reset the editor to the click-time clip.
+    releaseSave(PROFILES.setrakian);
+    await flush();
+    await flush();
+    expect(squares(card).map(entry => entry.textContent)).toEqual([
+      '1',
+      '2',
+      '3'
+    ]);
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+
+    // The answer is still the editor's, so its Save sends it under the new name.
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenLastCalledWith(
+      'asa',
+      expect.objectContaining({ clip: 'clip-3', candidate: 1 })
+    );
+  });
+
+  it('ACC-VOICE-219-RENAME: a save that finishes after a rename leaves no row for the old name', async () => {
+    const { api } = server();
+    let releaseSave: (config: IVoiceConfig) => void = () => undefined;
+    (api.saveProfile as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<IVoiceConfig>(resolve => {
+          releaseSave = resolve;
+        })
+    );
+    const card = await open(api);
+    const speed = speedInput(card);
+    speed.value = '1.5';
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+
+    // The user renames the profile while the save request is held.
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameInput(card).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+    await flush();
+    await flush();
+    expect(captionName(card)).toBe('asa');
+
+    // The save resolves: the old name must not come back as a row.
+    releaseSave(PROFILES.setrakian);
+    await flush();
+    await flush();
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'asa',
+      'avasarala'
+    ]);
+  });
+
+  it('ACC-VOICE-219-RENAME: a second Enter while the rename request runs sends no second PUT', async () => {
+    const { api } = server();
+    let release: (config: IVoiceConfig) => void = () => undefined;
+    (api.renameProfile as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<IVoiceConfig>(resolve => {
+          release = resolve;
+        })
+    );
+    const card = await open(api);
+    choose(card, 'avasarala').click();
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    const enter = () =>
+      renameInput(card).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+      );
+    // The second Enter lands while the PUT and the defaults GET are in flight.
+    enter();
+    enter();
+    await flush();
+    expect(api.renameProfile).toHaveBeenCalledTimes(1);
+
+    release(PROFILES.avasarala);
+    await flush();
+    await flush();
+    expect(captionName(card)).toBe('asa');
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'asa'
+    ]);
+  });
+
+  it('DEF-VOICE-48-RENAME-CANCEL: Cancel while the rename request runs leaves the row open and the rename lands', async () => {
+    const { api } = server();
+    let release: (config: IVoiceConfig) => void = () => undefined;
+    (api.renameProfile as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<IVoiceConfig>(resolve => {
+          release = resolve;
+        })
+    );
+    const card = await open(api);
+    choose(card, 'avasarala').click();
+    renameButton(card).click();
+    renameInput(card).value = 'asa';
+    renameConfirm(card).click();
+    await flush();
+
+    // The reply is held: Cancel must not hide the row while the rename runs.
+    renameCancel(card).click();
+    expect(renameRow(card).hidden).toBe(false);
+
+    release(PROFILES.avasarala);
+    await flush();
+    await flush();
+    expect(captionName(card)).toBe('asa');
+    expect(renameRow(card).hidden).toBe(true);
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'asa'
+    ]);
+  });
+
+  it('ACC-VOICE-168-CLIP-PATH: two uploads on one profile show the later answer', async () => {
+    const { api } = server();
+    const gate: Array<(answer: unknown) => void> = [];
+    (api.clip as jest.Mock)
+      .mockReturnValueOnce(new Promise(resolve => gate.push(resolve)))
+      .mockReturnValueOnce(new Promise(resolve => gate.push(resolve)));
+    const card = await open(api);
+    await uploadClip(card, 'one.wav');
+    await uploadClip(card, 'two.wav');
+
+    // Same-profile answers apply in arrival order, so the last answer to land wins.
+    gate[0](THREE);
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+    gate[1](LATER);
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-9/received.wav');
+  });
+
+  it('ACC-VOICE-168-CLIP-PATH: a switch to another profile drops the earlier upload answer', async () => {
+    const { api } = server();
+    const gate: Array<(answer: unknown) => void> = [];
+    (api.clip as jest.Mock)
+      .mockReturnValueOnce(new Promise(resolve => gate.push(resolve)))
+      .mockReturnValueOnce(new Promise(resolve => gate.push(resolve)));
+    const card = await open(api);
+
+    // An upload on setrakian is still splitting when the user switches to avasarala and
+    // starts another upload there.
+    await uploadClip(card, 'one.wav');
+    choose(card, 'avasarala').click();
+    expect(captionName(card)).toBe('avasarala');
+    sourceRadio(card, 'clone').checked = true;
+    sourceRadio(card, 'clone').dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    await uploadClip(card, 'two.wav');
+
+    // The setrakian answer is discarded; avasarala's own answer attaches, and no Save runs.
+    gate[0](THREE);
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('two.wav');
+    gate[1](LATER);
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-9/received.wav');
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-168-CLIP-PATH: a Save during the split keeps the upload answer', async () => {
+    const { api } = server();
+    const gate: { open?: (answer: typeof THREE) => void } = {};
+    (api.clip as jest.Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        gate.open = resolve;
+      })
+    );
+    const card = await open(api);
+    const speed = speedInput(card);
+    speed.value = '1.5';
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+    await uploadClip(card, 'three.wav');
+    expect(candidateSpinner(card).hidden).toBe(false);
+
+    // A Save completes while the clip is still splitting; the answer that lands after it
+    // still attaches, because the Save keeps the same profile name.
+    saveButton(card).click();
+    await flush();
+    await flush();
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+    gate.open!(THREE);
+    await flush();
+    await flush();
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
+  });
+
+  it('ACC-VOICE-168-CLIP-PATH: an upload in the new-voice editor keeps its clip', async () => {
+    const { api } = server(voiceStatus(), DEFAULTS, {});
+    (api.clip as jest.Mock).mockResolvedValueOnce(THREE);
+    const card = await open(api);
+    expect(captionName(card)).toBe('new voice');
+    sourceRadio(card, 'clone').checked = true;
+    sourceRadio(card, 'clone').dispatchEvent(
+      new Event('change', { bubbles: true })
+    );
+    await uploadClip(card, 'three.wav');
+    expect(clipName(card)).toBe('/srv/voice/clips/clip-3/received.wav');
   });
 
   it('ACC-VOICE-166-ALWAYS-DEFAULT: deleting the marked default marks the next row default without a reload', async () => {
@@ -3542,6 +4248,29 @@ describe('voiceApi', () => {
       preset: 'alba',
       style: 'dry and precise'
     });
+    request.mockRestore();
+  });
+
+  it('ACC-VOICE-219-RENAME: the client renames through PUT voice/profiles/<name>', async () => {
+    const request = jest
+      .spyOn(ServerConnection, 'makeRequest')
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ name: 'new name' })
+      } as unknown as Response);
+    const settings = {
+      baseUrl: 'http://localhost:8888/'
+    } as ServerConnection.ISettings;
+
+    await voiceApi(settings).renameProfile('old name', 'new name');
+
+    const [url, init] = request.mock.calls[0];
+    expect(url).toBe(
+      'http://localhost:8888/jupyterlab-dictation-extension/voice/profiles/old%20name'
+    );
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body as string)).toEqual({ name: 'new name' });
     request.mockRestore();
   });
 });

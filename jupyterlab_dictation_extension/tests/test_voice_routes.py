@@ -972,6 +972,72 @@ async def test_a_newer_save_supersedes_a_preparation_and_an_unconfigured_profile
     assert (await voice_status(jp_fetch))["preparation"] == {}
 
 
+async def test_renaming_a_clip_profile_keeps_its_settings_clip_and_default_and_refuses_an_existing_name_acc_voice_219_rename(
+    voice_data, worker, jp_fetch
+):
+    clip = await two_part_clip(jp_fetch)
+    saved = await save_profile(jp_fetch, "narrator", clip=clip, candidate=1, ref_enhance=True)
+    await save_profile(jp_fetch, "other", preset="alba")
+
+    response = await jp_fetch(
+        *API, "voice", "profiles", "narrator", method="PUT", body=json.dumps({"name": "speaker"})
+    )
+    assert response.code == 200
+    assert json.loads(response.body) == {**saved, "name": "speaker"}
+
+    # The renamed profile keeps every setting and its place; the old name is gone.
+    listed = json.loads((await jp_fetch(*API, "voice", "profiles")).body)
+    assert "narrator" not in listed
+    assert listed["speaker"] == {key: value for key, value in saved.items() if key != "name"}
+    assert listed["speaker"]["status"] == "ready"
+
+    # The first profile's implicit default follows the rename.
+    defaults = json.loads((await jp_fetch(*API, "voice", "defaults")).body)
+    assert defaults["default_profile"] == "speaker"
+
+    # The clip stays on disk, and the preparation entry moves with the name.
+    folder = voice_data / "voice" / "clips" / clip
+    assert folder.is_dir() and (folder / "candidate-1.wav").is_file()
+    voice = await voice_status(jp_fetch)
+    assert voice["preparation"].get("speaker") == {
+        "state": "preparing", "step": "Loading the voice models", "error": None,
+    }
+    assert "narrator" not in voice["preparation"]
+
+    with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+        await jp_fetch(
+            *API, "voice", "profiles", "speaker", method="PUT", body=json.dumps({"name": "other"})
+        )
+    assert refused.value.code == 400
+    with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
+        await jp_fetch(
+            *API, "voice", "profiles", "missing", method="PUT", body=json.dumps({"name": "fresh"})
+        )
+    assert refused.value.code == 404
+
+    # The moved preparation thread runs on: its next step is the clip's cleaning.
+    worker.loaded.set()
+    assert await preparation(jp_fetch, "speaker", lambda entry: entry["step"] != "Loading the voice models") == {
+        "state": "preparing", "step": "Cleaning the reference clip", "error": None,
+    }
+    worker.cleaned.set()
+    assert await preparation(jp_fetch, "speaker", lambda entry: entry["state"] != "preparing") == {
+        "state": "ready", "step": None, "error": None,
+    }
+
+    # An explicit default on a profile that is not first follows the rename too.
+    await jp_fetch(
+        *API, "voice", "defaults", method="PUT",
+        body=json.dumps({"source": "predefined", "preset": "alba", "default_profile": "other"}),
+    )
+    response = await jp_fetch(
+        *API, "voice", "profiles", "other", method="PUT", body=json.dumps({"name": "other2"})
+    )
+    assert response.code == 200
+    defaults = json.loads((await jp_fetch(*API, "voice", "defaults")).body)
+    assert defaults["default_profile"] == "other2"
+
+
 async def test_the_voice_routes_require_authentication(voice_data, jp_fetch):
     with pytest.raises(tornado.httpclient.HTTPClientError) as refused:
         await jp_fetch(*API, "voice", "status", headers={"Authorization": ""})

@@ -67,7 +67,9 @@ profiles, each with "status": "ready" when its voice is complete, else "unconfig
 read; each profile carries its optional "style" hint, trimmed, at most 100 words and absent when
 empty, and a save over 100 words answers 400 with the cap in the message; a save of a ready profile
 whose model groups are ready starts its voice preparation and answers at once; DELETE
-voice/profiles/<name> deletes one, and a deleted default passes to the next profile; POST
+voice/profiles/<name> deletes one, and a deleted default passes to the next profile; PUT
+voice/profiles/<name> renames one, keeping its voice, clip and default status, answers 400 for a
+name the list already holds and 404 for an unknown profile; POST
 voice/clips with the audio file as the body, and an optional name argument whose plain extension the
 kept file takes, returns the numbered candidates cut in gaps between words and the kept file's absolute path; GET
 voice/clips/<clip_id> answers the same clip_id, duration, candidates and path for a stored clip, candidates
@@ -293,6 +295,17 @@ class VoiceProfileHandler(APIHandler):
 
     def initialize(self, manager):
         self._manager = manager
+
+    @tornado.web.authenticated
+    def put(self, name):
+        new_name = _body(self.request.body).get("name")
+        try:
+            config = self._manager.rename_profile(name, new_name)
+        except KeyError as error:
+            raise tornado.web.HTTPError(404, str(error.args[0])) from None
+        except ValueError as error:
+            raise tornado.web.HTTPError(400, str(error)) from None
+        self.finish(json.dumps({"name": new_name, **self._manager.listed(config)}))
 
     @tornado.web.authenticated
     def delete(self, name):

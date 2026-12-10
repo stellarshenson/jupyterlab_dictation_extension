@@ -656,7 +656,8 @@
   padding: 2px 10px 4px;
 }
 
-.jp-Dictation-profileInput {
+.jp-Dictation-profileInput,
+.jp-Dictation-profileRenameInput {
   box-sizing: border-box;
   width: 220px;
   max-width: 100%;
@@ -944,6 +945,21 @@
   font-size: var(--jp-ui-font-size0);
 }
 
+/* The selected row's unsaved mark carries the same words as the editor's (ACC-VOICE-217). */
+.jp-Dictation-profileUnsaved {
+  color: var(--jp-ui-font-color1);
+  font-size: var(--jp-ui-font-size0);
+}
+
+/* The rename row under the editor head: the name field and its two actions (ACC-VOICE-219). */
+.jp-Dictation-profileRenameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
 .jp-Dictation-profileGroup {
   display: flex;
   flex-wrap: wrap;
@@ -1124,6 +1140,7 @@
 /* Keyboard focus rings last, after every base control rule they refine. */
 .jp-Dictation-profileAction:focus-visible,
 .jp-Dictation-profileInput:focus-visible,
+.jp-Dictation-profileRenameInput:focus-visible,
 .jp-Dictation-profileDefault input:focus-visible,
 .jp-Dictation-profileOption input:focus-visible,
 .jp-Dictation-profileField input[type='checkbox']:focus-visible {

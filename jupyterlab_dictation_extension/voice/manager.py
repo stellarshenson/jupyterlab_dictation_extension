@@ -152,7 +152,8 @@ class VoiceManager:
     def _prepare(self, name):
         """Start preparing a saved profile's voice in a background thread (ACC-VOICE-173). An unconfigured profile,
         or one whose model groups are not ready, gets no entry: Play downloads the groups first. A newer save or a
-        delete replaces or drops the entry, and the older thread then stops before its next step."""
+        delete replaces or drops the entry, and the older thread then stops before its next step; a rename moves the
+        entry, so its thread runs on under the new name."""
         self._preparation.pop(name, None)
         try:
             resolved = self.resolve({"profile": name})
@@ -168,7 +169,7 @@ class VoiceManager:
         """The thread: one worker request per step; each holds the worker as a speech does, so a speech waits."""
         try:
             for step in steps:
-                if self._preparation.get(name) is not entry:
+                if not any(current is entry for current in self._preparation.values()):
                     return
                 entry.update(step=STEPS[step])
                 answer = self.runner({"id": uuid.uuid4().hex, "action": "prepare", "step": step, **resolved})
@@ -198,6 +199,26 @@ class VoiceManager:
                 del saved["default_profile"]
             self._write(self.data / DEFAULTS, saved)
         self._remove_clips(before - self._referenced())
+
+    def rename_profile(self, name, new_name):
+        """Rename a profile, keeping its voice, its clip and its default status (ACC-VOICE-219); a blank name or one
+        the list already holds is refused."""
+        if not isinstance(new_name, str) or not new_name.strip():
+            raise ValueError("a profile needs a name")
+        profiles = self.profiles()
+        if name not in profiles:
+            raise KeyError(f"unknown voice profile {name!r}")
+        if new_name in profiles:
+            raise ValueError(f"voice profile {new_name!r} already exists")
+        saved = self.defaults()
+        renamed = {new_name if key == name else key: value for key, value in profiles.items()}
+        self._write(self.data / PROFILES, renamed)
+        if saved.get("default_profile") == name:
+            saved["default_profile"] = new_name
+            self._write(self.data / DEFAULTS, saved)
+        if name in self._preparation:
+            self._preparation[new_name] = self._preparation.pop(name)
+        return renamed[new_name]
 
     def sweep(self):
         """At server start: remove the clip folders no profile and no saved default names, the uploads never saved,

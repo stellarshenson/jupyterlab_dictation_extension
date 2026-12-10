@@ -492,6 +492,18 @@ Cloned voice generation through the ONNX engine
   - root-cause: 2026-12-08T19:36:06Z @kj cli() builds env with PYTHONPATH: ROOT, overwriting the runner's vendor paths (same class as DEF-VOICE-44)
   - log: 2026-12-08T19:36:06Z @kj added
   - log: 2026-12-08T19:57:31Z @kj closed
+- [x] `DEF-VOICE-48-RENAME-CANCEL` **Cancel does not stop a sent rename** - MINOR; Cancel or Escape while the rename request runs hides the row, then the reply still re-keys the profile and selects the new name. The user cancels and the rename happens anyway. Want: close ignored in flight; the row closes on success and stays open on failure.
+  - evidence: closeRename returns while renaming; the DEF-VOICE-48-RENAME-CANCEL Jest case is green with a can-fail probe; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
+  - repro: Hold a rename reply, click the confirm tick, click Cancel: the list shows the new name once the reply lands
+  - root-cause: 2026-12-09T20:39:12Z @kj closeRename runs while confirmRename's PUT and defaults GET are in flight; the success path re-keys and selects the new name regardless of the hidden row
+  - log: 2026-12-09T20:39:12Z @kj added
+  - log: 2026-12-09T21:38:50Z @kj closed
+- [x] `DEF-VOICE-49-SAVE-CLOBBER` **Save response discards an in-flight clip answer** - MEDIUM; a clip answer that lands while a Save request runs is attached, then the save's editor reset puts the saved clip back and clears the candidates, so the chosen file must be uploaded again. Remedy: capture the clip at the Save click and skip the reset when it changed.
+  - evidence: saveEditor skips the editor reset when clipId changed during the Save and writes no row for a renamed-away name; two ACC-VOICE-219 Jest cases green with can-fail probes; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
+  - repro: Edit Speed, upload a clip, rename, click Save while the split runs; release the answer during the save request: the editor shows the saved clip, no squares
+  - root-cause: 2026-12-09T20:58:23Z @kj saveEditor captures the config at the click and its completion calls select(name), whose writeEditor resets clipId, clipPath and the candidates to the click-time values
+  - log: 2026-12-09T20:58:23Z @kj added
+  - log: 2026-12-09T21:38:50Z @kj closed
 
 ## Command-line tool `CLI`
 

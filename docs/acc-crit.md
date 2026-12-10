@@ -1690,4 +1690,30 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - test-tags: UNIT
   - log: 2026-12-08T21:59:00Z @kj added
   - log: 2026-12-09T10:37:47Z @kj rejected: deferred to the separate streaming experiment the owner directed; the experiment reopens this item when it starts
+- [x] `ACC-VOICE-217-UNSAVED-MARK` **An edited profile shows unsaved changes** - HIGH; while the editor differs from the saved profile, the profile's row in the master list shows 'Unsaved changes'; the mark clears when the edit is saved or discarded
+  - evidence: Jest -t ACC-VOICE-217 1 passed and full Jest 216/216; Galata ACC-VOICE-217 passed inside the full suite 165/165 exit 0; can-fail probe fails without the syncDirty row-mark loop (tmp/workflows/profile-ux/logs/verify2-*)
+  - mechanism: 2026-12-09T18:44:54Z @kj a hidden span jp-Dictation-profileUnsaved in each row head; syncDirty shows it only on the selected row while the editor differs; render, save, discard and selection switches hide it
+  - test: jest voice.spec.ts ACC-VOICE-217-UNSAVED-MARK: an edit shows the mark in the row and it clears on save; galata voice.spec.ts ACC-VOICE-217-UNSAVED-MARK: the mark is visible in the list and clears after Save
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-09T16:37:07Z @kj added
+  - log: 2026-12-09T18:51:25Z @kj closed: verified 2026-12-09
+  - log: 2026-12-09T21:38:52Z @kj adversarial review SHIP at confirmation round 4; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
+- [x] `ACC-VOICE-218-PROCESS-SPINNER` **The master view shows the profile processing** - MEDIUM; while the selected profile's save request or its voice preparation runs, the profile's row in the master list shows the spinner with the current step; the spinner clears when processing ends
+  - evidence: Jest -t ACC-VOICE-218 1 passed and full Jest 216/216; Galata ACC-VOICE-218 passed inside the full suite 165/165 exit 0; a held save keeps 'Saving the profile' across a status poll and the probe fails without pendingSaves
+  - mechanism: 2026-12-09T18:44:54Z @kj a pendingSaves set; saveEditor adds the name and calls markPreparation before awaiting saveProfile, and markPreparation checks pendingSaves first, so a status poll cannot hide 'Saving the profile'
+  - test: jest voice.spec.ts ACC-VOICE-218-PROCESS-SPINNER: a pending save shows the row spinner with its words and the spinner clears when it resolves; galata voice.spec.ts ACC-VOICE-218-PROCESS-SPINNER: the spinner shows in the list while processing
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-09T16:37:07Z @kj added
+  - log: 2026-12-09T18:51:25Z @kj closed: verified 2026-12-09
+  - log: 2026-12-09T21:38:53Z @kj adversarial review SHIP at confirmation round 4; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
+- [x] `ACC-VOICE-219-RENAME` **A saved profile can be renamed** - HIGH; renaming a saved profile keeps its voice source, clip, speed, pitch, enhancer, normalisation and default status; the master list and the editor show the new name and the old name is gone
+  - evidence: pytest ACC-VOICE-219 test 1 passed (explicit non-first default renamed, clip and settings kept, existing name refused; probes fail without the carry); Jest rename tests 2 passed; Galata rename test 1 passed, exit 0
+  - mechanism: 2026-12-09T18:44:54Z @kj rename_profile re-keys PROFILES in place, carries default_profile, moves the _preparation entry and keeps the clip; PUT voice/profiles/<name>; the editor Rename control prefills the name
+  - test: pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name; galata voice.spec.ts ACC-VOICE-219-RENAME: the list shows the new name after a rename
+  - test-tags: UNIT, INTEGRATION, FUNCTIONAL
+  - log: 2026-12-09T16:37:07Z @kj added
+  - log: 2026-12-09T16:38:10Z @kj edited test "pytest tests/test_voice_profiles.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name" -> "pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name"
+  - log: 2026-12-09T18:44:54Z @kj edited test "pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name" -> "pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name; galata voice.spec.ts ACC-VOICE-219-RENAME: the list shows the new name after a rename"
+  - log: 2026-12-09T18:51:25Z @kj closed: verified 2026-12-09
+  - log: 2026-12-09T21:38:53Z @kj adversarial review SHIP at confirmation round 4; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
 

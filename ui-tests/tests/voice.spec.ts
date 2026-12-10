@@ -147,8 +147,9 @@ const statusOf = (config: IConfig) =>
     : 'ready';
 
 /**
- * The voice endpoints: status, defaults, profiles, profile delete, configure, model reset, speak
- * and clips, with the answer of the card tests. Every call is recorded; none reaches the server.
+ * The voice endpoints: status, defaults, profiles, profile rename and delete, configure, model
+ * reset, speak and clips, with the answer of the card tests. Every call is recorded; none reaches
+ * the server.
  */
 class VoiceMock {
   status: IStatus = ready();
@@ -189,6 +190,7 @@ class VoiceMock {
   };
   readonly saved: IConfig[] = [];
   readonly profileSaves: Array<{ name: string; config: IConfig }> = [];
+  readonly renames: Array<{ name: string; newName: string }> = [];
   readonly deletes: string[] = [];
   readonly configured: Array<Record<string, unknown>> = [];
   readonly resets: Group[] = [];
@@ -198,6 +200,8 @@ class VoiceMock {
   clips = 0;
   /** A step a profile save starts preparing at, which runs until a test ends it; null starts none. */
   prepareStep: string | null = null;
+  /** While set, a profile save waits for it, so a test can observe the pending save (ACC-VOICE-218). */
+  hold: Promise<void> | null = null;
 
   /** The profile's voice preparation in the status the card polls. */
   prepare(
@@ -236,6 +240,9 @@ class VoiceMock {
     });
     await page.route(at('profiles'), async route => {
       if (route.request().method() === 'POST') {
+        if (this.hold) {
+          await this.hold;
+        }
         const { name, ...config } = route
           .request()
           .postDataJSON() as IConfig & {
@@ -267,6 +274,28 @@ class VoiceMock {
         const name = decodeURIComponent(
           pathname.slice(pathname.lastIndexOf('/') + 1)
         );
+        if (route.request().method() === 'PUT') {
+          // The server re-keys the profile in place and carries a default under its new
+          // name (ACC-VOICE-219).
+          const { name: newName } = route.request().postDataJSON() as {
+            name: string;
+          };
+          const config = this.profiles[name];
+          this.renames.push({ name, newName });
+          this.profiles = Object.fromEntries(
+            Object.entries(this.profiles).map(([key, value]) => [
+              key === name ? newName : key,
+              value
+            ])
+          );
+          if (this.defaults.default_profile === name) {
+            this.defaults.default_profile = newName;
+          }
+          await route.fulfill({
+            json: { name: newName, ...config, status: statusOf(config) }
+          });
+          return;
+        }
         this.deletes.push(name);
         const names = Object.keys(this.profiles);
         const index = names.indexOf(name);
@@ -2808,6 +2837,97 @@ test('ACC-VOICE-174-SAVE-SPINNER: with a mocked slow preparation, Save shows the
         normalise: false
       }
     ]);
+});
+
+test('ACC-VOICE-217-UNSAVED-MARK: the mark is visible in the list and clears after Save', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+  const mark = profiled.locator('.jp-Dictation-profileUnsaved');
+  await expect(mark).toBeHidden();
+
+  await profiled.locator('.jp-Dictation-profileSelect').click();
+  await page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`).fill('1.5');
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveText('Unsaved changes');
+  // The mark belongs to the selected row alone.
+  await expect(
+    page.locator(
+      `${PROFILE_ROW}[data-profile="setrakian"] .jp-Dictation-profileUnsaved`
+    )
+  ).toBeHidden();
+
+  await page.locator(`${EDITOR} .jp-Dictation-profileSave`).click();
+  await expect.poll(() => voice.profileSaves.length).toBe(1);
+  await expect(mark).toBeHidden();
+});
+
+test('ACC-VOICE-218-PROCESS-SPINNER: the spinner shows in the list while processing', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+  const spinner = profiled.locator('.jp-Dictation-spinner');
+  const save = page.locator(`${EDITOR} .jp-Dictation-profileSave`);
+  await profiled.locator('.jp-Dictation-profileSelect').click();
+  await expect(spinner).toBeHidden();
+
+  let release: () => void = () => undefined;
+  voice.hold = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  await page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`).fill('1.5');
+  await save.click();
+
+  // The request is still in flight, so the row shows the save itself.
+  await expect(spinner).toBeVisible();
+  await expect(spinner).toHaveText('Saving the profile');
+
+  // Once the save answers, its preparation step shows.
+  voice.prepareStep = 'Cleaning the reference clip';
+  release();
+  await expect(spinner).toHaveText('Cleaning the reference clip');
+
+  voice.prepare('avasarala', 'ready', null);
+  await expect(spinner).toBeHidden();
+});
+
+test('ACC-VOICE-219-RENAME: the list shows the new name after a rename', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  await page
+    .locator(
+      `${PROFILE_ROW}[data-profile="avasarala"] .jp-Dictation-profileSelect`
+    )
+    .click();
+  await page.locator(`${EDITOR} .jp-Dictation-profileRename`).click();
+
+  const rename = page.locator(`${EDITOR} .jp-Dictation-profileRenameInput`);
+  await expect(rename).toBeVisible();
+  await expect(rename).toHaveAttribute('aria-label', 'Rename profile to');
+  await rename.fill('avasarala-two');
+  await rename.press('Enter');
+
+  await expect(
+    page.locator(`${PROFILE_ROW}[data-profile="avasarala-two"]`)
+  ).toBeVisible();
+  await expect(
+    page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`)
+  ).toHaveCount(0);
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
+  ).toHaveText('Editing avasarala-two');
+  await expect
+    .poll(() => voice.renames)
+    .toEqual([{ name: 'avasarala', newName: 'avasarala-two' }]);
 });
 
 test('ACC-VOICE-166-ALWAYS-DEFAULT: deleting the marked default marks the next row default without a reload', async ({

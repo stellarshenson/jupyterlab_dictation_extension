@@ -2,6 +2,20 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.26] - 2026-12-10
+
+### Added
+
+- The selected profile row shows Unsaved changes while the editor differs from the saved profile, cleared on save or discard
+- The profile row shows a spinner while its save or voice preparation runs
+- A profile can be renamed in the editor; the rename keeps the voice source, clip, candidates, speed, pitch, enhancer, normalisation and the default
+
+### Fixed
+
+- A rename during a clip upload keeps the in-flight answer with the renamed profile, and a Save during the split no longer discards an answer that lands while the save request runs
+- Cancel or Escape during a rename request leaves the row open until the request settles
+- The rename field has its own class, so it no longer collides with the style hint field
+
 ## [1.1.25] - 2026-12-09
 
 ### Added
