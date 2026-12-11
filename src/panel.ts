@@ -112,7 +112,7 @@ export function avoided(
       .getBoundingClientRect();
     const { top, bottom } = active!.getBoundingClientRect();
     marker = { left, right, top, bottom };
-  } else if (kind === 'input') {
+  } else if (kind === 'input' || kind === 'editable') {
     marker = active!.getBoundingClientRect();
   }
   return [marker ? [...boxes, marker] : boxes, rest, marker];

@@ -46,6 +46,26 @@ describe('text target', () => {
     );
   });
 
+  it('ACC-TEXT-225-EDITABLE: a contenteditable field is an editable target, contenteditable false is none, and the content of a CodeMirror editor stays an editor', () => {
+    expect(
+      targetKind(focusable('<div contenteditable="true"></div>', 'div'))
+    ).toBe('editable');
+    expect(targetKind(focusable('<div contenteditable></div>', 'div'))).toBe(
+      'editable'
+    );
+    expect(
+      targetKind(focusable('<div contenteditable="false"></div>', 'div'))
+    ).toBe('none');
+    expect(
+      targetKind(
+        focusable(
+          '<div class="cm-editor"><div class="cm-content" contenteditable="true"></div></div>',
+          '.cm-content'
+        )
+      )
+    ).toBe('editor');
+  });
+
   it('ACC-TEXT-31-NOTARGET: no focus, the page body or a button is no target', () => {
     expect(targetKind(null)).toBe('none');
     expect(targetKind(document.body)).toBe('none');

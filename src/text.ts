@@ -3,7 +3,7 @@
  */
 
 /** The kinds of focused element that take transcribed text. */
-export type TargetKind = 'terminal' | 'editor' | 'input' | 'none';
+export type TargetKind = 'terminal' | 'editor' | 'input' | 'editable' | 'none';
 
 // Input types whose value is free text; setRangeText throws on the others.
 const TEXT_INPUT = /^(text|search|url|tel)$/;
@@ -28,6 +28,11 @@ export function targetKind(active: Element | null): TargetKind {
     !active.readOnly
   ) {
     return 'input';
+  }
+  // A focused contenteditable field is its editing host, which carries the attribute; jsdom
+  // has no isContentEditable. A CodeMirror editor is contenteditable too, so it comes first.
+  if (active.matches('[contenteditable]:not([contenteditable="false"])')) {
+    return 'editable';
   }
   return 'none';
 }

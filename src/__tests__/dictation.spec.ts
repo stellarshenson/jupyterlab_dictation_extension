@@ -954,6 +954,40 @@ describe('dictation state', () => {
     socket.receive({ type: 'status', state: 'stopped' });
     input.remove();
   });
+
+  it('ACC-TEXT-225-EDITABLE ACC-TEXT-48-OPENER: a focused contenteditable field shows the draft in a label and takes each segment at the caret, with the opener spacing', async () => {
+    const { commands } = await activate();
+    const box = document.createElement('div');
+    box.setAttribute('contenteditable', 'true');
+    box.textContent = 'call()';
+    document.body.appendChild(box);
+    box.focus();
+    // The caret between the brackets.
+    document.getSelection()!.collapse(box.firstChild!, 5);
+    // jsdom has no execCommand; the browser's insertion fires the input event itself.
+    const execCommand = jest.fn(() => true);
+    document.execCommand = execCommand;
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+
+    socket.receive({ type: 'draft', text: 'hello' });
+    expect(
+      document.querySelector('.jp-Dictation-draftLabel')?.textContent
+    ).toBe('hello');
+    expect(box.textContent).toBe('call()');
+    socket.receive({ type: 'text', text: 'hello' });
+    expect(execCommand).toHaveBeenLastCalledWith('insertText', false, 'hello');
+    document.getSelection()!.collapse(box.firstChild!, 6);
+    socket.receive({ type: 'text', text: 'world' });
+    expect(execCommand).toHaveBeenLastCalledWith('insertText', false, ' world');
+    await commands.execute(TOGGLE_COMMAND);
+    socket.receive({ type: 'status', state: 'stopped' });
+    delete (document as any).execCommand;
+    box.remove();
+  });
 });
 
 describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved language', () => {

@@ -672,6 +672,14 @@ Where the transcribed text is written
   - log: 2026-12-08T20:35:22Z @kj added
   - log: 2026-12-08T20:46:56Z @kj closed
   - log: 2026-12-09T09:04:56Z @kj edited evidence "pytest test_text_cases.py 59/59 passed; independent verifier re-derived 59/59 without the code under test; NeMo-text-processing sha f884147 Apache-2.0 cardinal slice of 6 rows plus curated campaign cases under tests/data/" -> "pytest test_text_cases.py 65/65 passed (6 sentence-case rows added in round 3); independent verifier re-derived the original 59/59 without the code under test; NeMo-text-processing sha f884147 Apache-2.0 cardinal slice of 6 rows plus curated campaign cases under tests/data/"
+- [x] `ACC-TEXT-225-EDITABLE` **Text into a focused editable web field** - HIGH; besides the terminal, the code editor and text inputs, dictation writes into a focused contenteditable element in the JupyterLab page, such as a chat message box, at the caret, with the grey draft as in a text input; a field with contenteditable false takes no text
+  - evidence: jest text.spec.ts:49 and dictation.spec.ts:958 pass, Jest 231/231, lint 0; galata text.spec.ts:253 passes, full suite 167/167 in one run; review wf_bb9b77da-b49 round 3 SHIP; gate wf_4f409801-15a SHIP
+  - related: ACC-TEXT-30-INPUT - the text input and textarea case this extends
+  - test: jest text.spec.ts: targetKind gives the editable kind for a focused contenteditable element and none for contenteditable false; galata text.spec.ts: focus a contenteditable box, deliver a transcript, assert its text holds it
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-11T12:12:59Z @kj added
+  - log: 2026-12-11T12:13:00Z @kj owner: "input for dictation does not have to be only terminal, also normal web input"; reading recorded: contenteditable fields, since text inputs and textareas already work (ACC-TEXT-30-INPUT); owner asked which field failed
+  - log: 2026-12-11T14:40:39Z @kj closed
 
 ## Audio status bar control `STATUS`
 

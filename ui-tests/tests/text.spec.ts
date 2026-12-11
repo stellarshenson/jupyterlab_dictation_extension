@@ -250,6 +250,38 @@ test('ACC-TEXT-30-INPUT: text goes into the focused file browser filter, and the
   await expect(items).toContainText('notes draft.txt');
 });
 
+test('ACC-TEXT-225-EDITABLE: text goes in at the caret of a focused contenteditable box, as in a chat message box', async ({
+  page,
+  dictation
+}) => {
+  // JupyterLab has no contenteditable field of its own outside its code editors.
+  await page.evaluate(() => {
+    const box = document.createElement('div');
+    box.setAttribute('contenteditable', 'true');
+    box.className = 'dictation-test-editable';
+    box.style.cssText =
+      'position: fixed; left: 200px; top: 200px; width: 300px; height: 40px; background: white; z-index: 10000';
+    box.innerHTML = 'line1<br><br>';
+    document.body.appendChild(box);
+    box.focus();
+    document.getSelection()!.collapse(box, 2);
+  });
+  const box = page.locator('.dictation-test-editable');
+  await expect(box).toBeFocused();
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  dictation.send({ type: 'text', text: 'hello' });
+  dictation.send({ type: 'text', text: 'world' });
+  // The frame the server sends for "new line next".
+  dictation.send({ type: 'text', text: '\nnext' });
+
+  // innerText, since toHaveText normalises whitespace and cannot tell a line break from a space.
+  await expect
+    .poll(() => box.evaluate(b => (b as HTMLElement).innerText))
+    .toBe('line1\nhello world\nnext');
+});
+
 test('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, no notification carries the text, and exactly one says no active input', async ({
   page,
   dictation

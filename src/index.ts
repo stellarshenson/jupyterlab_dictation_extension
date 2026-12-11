@@ -258,7 +258,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
     const focusedTerminal = (active: Element | null) =>
       terminals?.find(widget => widget.node.contains(active));
 
-    // Writes a segment where the focus is: an editor, a terminal, a text field; nowhere else,
+    // Writes a segment where the focus is: an editor, a terminal, a text or contenteditable field; nowhere else,
     // where one no-active-input message per dictation shows instead (ACC-TEXT-31-NOTARGET).
     const write = (current: ISession, text: string) => {
       const active = focused();
@@ -306,6 +306,24 @@ const plugin: JupyterFrontEndPlugin<void> = {
           new Event('input', { bubbles: true, composed: true })
         );
         written = true;
+      } else if (kind === 'editable') {
+        const selection = document.getSelection();
+        if (selection?.rangeCount) {
+          const caret = selection.getRangeAt(0).cloneRange();
+          // The field's text before the caret, for the space before the segment: the selection's text
+          // holds the line breaks that a range's text drops, so the selection spans that text and goes back.
+          selection.setBaseAndExtent(
+            active!,
+            0,
+            caret.startContainer,
+            caret.startOffset
+          );
+          const before = selection.toString();
+          selection.removeAllRanges();
+          selection.addRange(caret);
+          // The browser's own insertion shows a newline, keeps the undo history and fires the input event.
+          written = document.execCommand('insertText', false, next(before));
+        }
       }
       if (written) {
         current.last = text;
@@ -386,8 +404,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
           }
         };
       }
-      if (kind === 'input') {
-        const input = active as HTMLInputElement | HTMLTextAreaElement;
+      if (kind === 'input' || kind === 'editable') {
+        const input = active!;
         return () => {
           if (input.isConnected) {
             keydown(input);
@@ -417,7 +435,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         if (terminal) {
           draftLabel(terminal.content.node, text, true);
         }
-      } else if (kind === 'input') {
+      } else if (kind === 'input' || kind === 'editable') {
         draftLabel(active!, text, false);
       }
     };
