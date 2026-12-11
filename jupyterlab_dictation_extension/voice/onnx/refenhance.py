@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 
+from ..media import read
 from .sessions import THREADS
 
 N_FFT = 2048
@@ -33,7 +34,9 @@ _WINDOW = 0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(N_FFT) / N_FFT)
 
 
 def read_wav(path):
-    """Mono float32 and rate from a 16-bit PCM or 32/64-bit float RIFF WAV."""
+    """Mono float32 and rate from a 16-bit PCM or 32/64-bit float RIFF WAV, or from a clip folder's m4a."""
+    if Path(path).suffix == ".m4a":
+        return read(path)
     data = Path(path).read_bytes()
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ValueError(f"not a RIFF/WAVE file: {path}")

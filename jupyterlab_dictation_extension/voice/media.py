@@ -6,11 +6,10 @@ the middle of a run of at least 140 ms of such frames, so a cut never lands insi
 lasts 4 to 10 s.
 """
 
-import wave
-
 import numpy as np
 
 RATE = 48000
+BITRATE = 96000  # the AAC bit rate of a clip folder's m4a files (ACC-VOICE-223-CLIP-M4A)
 FRAME = 960  # samples in a 20 ms frame
 FRAME_SECONDS = 0.02
 FLOOR = 10  # percent of frames that stands for the clip's own quiet floor
@@ -23,7 +22,7 @@ LIMIT = 10  # candidates per clip
 
 
 def decode(fileobj):
-    """Decode a file object to 48 kHz mono s16le PCM with PyAV."""
+    """Decode a file object or path to 48 kHz mono s16le PCM with PyAV."""
     import av
 
     blocks = []
@@ -39,13 +38,23 @@ def decode(fileobj):
     return b"".join(blocks)
 
 
-def write(path, pcm):
-    """Write s16le mono PCM as a 16-bit PCM WAV at 48 kHz."""
-    with wave.open(str(path), "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(RATE)
-        out.writeframes(pcm)
+def write(path, pcm, rate=RATE):
+    """Write s16le mono PCM as mono AAC at BITRATE in an m4a, whatever the path's suffix."""
+    import av
+
+    with av.open(str(path), "w", format="mp4") as container:
+        stream = container.add_stream("aac", rate=rate, layout="mono")
+        stream.bit_rate = BITRATE
+        frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, np.int16)[None], format="s16", layout="mono")
+        frame.sample_rate = rate
+        frame.pts = 0  # timed packets give the m4a an edit list, so a decode drops the encoder's priming samples
+        for packet in (*stream.encode(frame), *stream.encode(None)):
+            container.mux(packet)
+
+
+def read(path):
+    """Mono float32 samples and RATE of an audio file such as a clip folder's m4a, decoded by PyAV."""
+    return np.frombuffer(decode(str(path)), np.int16).astype(np.float32) / 32768.0, RATE
 
 
 def frames(audio, rate):

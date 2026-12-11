@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import media
 from .onnx import Engine, speed
 from .onnx.refenhance import SAMPLE_RATE as REFENHANCE_RATE
 from .onnx.refenhance import Enhancer
@@ -25,6 +26,9 @@ CORE_DIR = Path(os.environ["VOICE_CORE_DIR"])
 ENHANCER_DIR = Path(os.environ["VOICE_ENHANCER_DIR"])
 OUTPUTS = Path(os.environ["VOICE_OUTPUT_DIR"])
 REPLIES = sys.stdout
+# Provisional for DEF-VOICE-50-FIRST-WORD: a playback that loses its start loses quiet noise, not the first word.
+LEAD_IN_SECONDS = 0.4
+LEAD_IN_DBFS = -70
 
 _engine = None
 
@@ -59,20 +63,21 @@ def normalise(audio, rate):
 
 
 def enhanced(path):
-    """The reference clip cleaned by VoiceFixer, cached beside it and made again only when the clip is newer."""
+    """The reference clip cleaned by VoiceFixer, cached beside it as m4a and made again only when the clip is newer."""
     source = Path(path)
-    cached = source.with_name(f"{source.stem}.enhanced.wav")
+    cached = source.with_name(f"{source.stem}.enhanced.m4a")
     if not cached.is_file() or cached.stat().st_mtime < source.stat().st_mtime:
         # The sessions load for this clip only and are released when the enhancement returns.
         audio = Enhancer(Path(os.environ["VOICE_REFENHANCER_DIR"])).enhance_file(source)
         part = cached.with_name(cached.name + ".part")
-        write(part, audio, REFENHANCE_RATE)
+        media.write(part, (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes(), REFENHANCE_RATE)
         part.replace(cached)
     return str(cached)
 
 
 def speak(request):
-    """Generate the request's text in its voice, time-stretch, pitch-shift and normalise it and save the WAV."""
+    """Generate the request's text in its voice, time-stretch, pitch-shift and normalise it, put the quiet lead-in
+    before it and save the WAV."""
     enhance = bool(request.get("enhance", True))
     voice = request["voice"]
     tts = engine()
@@ -95,6 +100,8 @@ def speak(request):
         audio = speed(audio, factor, rate, pitch)
     if request.get("normalise", True):
         audio = normalise(audio, rate)
+    lead = np.random.default_rng(0).standard_normal(round(LEAD_IN_SECONDS * rate)) * 10 ** (LEAD_IN_DBFS / 20)
+    audio = np.concatenate([lead.astype(np.float32), audio])
     path = OUTPUTS / f"voice-{uuid.uuid4().hex}.wav"
     write(path, audio, rate)
     return {"path": str(path), "seconds": round(len(audio) / rate, 3)}

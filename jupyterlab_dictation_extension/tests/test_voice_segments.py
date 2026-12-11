@@ -1,10 +1,8 @@
 """The gap segmentation that turns an uploaded clip into 4-10 s reference candidates."""
 
-import wave
-
 import numpy as np
 
-from jupyterlab_dictation_extension.voice.media import FRAME, RATE, cut, segment, write
+from jupyterlab_dictation_extension.voice.media import FRAME, RATE, cut, segment
 
 AMPLITUDE = 0.3
 QUIET = 0.001  # RMS of digital silence; the synthetic clips below hold no other quiet level
@@ -68,13 +66,8 @@ def test_a_clip_shorter_than_four_seconds_has_no_candidates_acc_voice_105_clone(
     assert segment(pcm(quiet(0.5), tone(2.0), quiet(0.5))) == []
 
 
-def test_the_clip_is_a_16_bit_mono_48k_wav_and_a_cut_keeps_the_candidate_acc_voice_105_clone(tmp_path):
+def test_a_cut_keeps_the_candidate_acc_voice_105_clone():
     audio = pcm(quiet(0.5), tone(5.0), quiet(0.5))
-    path = tmp_path / "clip.wav"
-    write(path, audio)
-    with wave.open(str(path)) as saved:
-        assert (saved.getnchannels(), saved.getsampwidth(), saved.getframerate()) == (1, 2, RATE)
-        assert saved.readframes(saved.getnframes()) == audio
     candidate = segment(audio)[0]
     piece = cut(audio, candidate)
     assert piece == audio[round(candidate["start"] * RATE) * 2 : round(candidate["end"] * RATE) * 2]

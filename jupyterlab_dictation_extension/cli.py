@@ -644,6 +644,14 @@ def _profile_line(config, default=False):
 
 
 def cmd_voice_speak(a):
+    if a.style is None and not a.keep_text:
+        name = a.profile or _call("GET", f"{API}/voice/defaults")[1].get("default_profile")
+        style = name and _call("GET", f"{API}/voice/profiles")[1].get(name, {}).get("style")
+        if style:
+            raise Fail(
+                f"nothing spoken: voice profile {name!r} carries the style {style!r} - rephrase the text in that "
+                f'style and run again with --style "{style}", or run again with --keep-text to speak the text unchanged'
+            )
     payload = {"text": a.text}
     if a.profile:
         payload["profile"] = a.profile
@@ -1046,7 +1054,9 @@ examples:
         "change neither the profile nor the default; --clip uploads the audio file first. --style names the "
         "style the text is rephrased in: the hint given here, else the profile's stored hint, else neutral, at "
         "most 100 words; the style is metadata and never reaches the model, and the text spoken is whatever "
-        "--text carries. The core model must be configured, the enhancer too while the effective enhancer flag "
+        "--text carries. A speak whose profile carries a style, given neither --style nor --keep-text, speaks "
+        "nothing: it prints the style and asks for the text rephrased in it with --style, or --keep-text to speak "
+        "the text unchanged. The core model must be configured, the enhancer too while the effective enhancer flag "
         "is on, and the reference enhancer with its licence accepted while a clip voice has --ref-enhance on.",
         'examples:\n  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --speed 1.1\n'
         '  jupyterlab-dictation voice speak --profile chat-42 --text "Hello" --pitch 0.9\n'
@@ -1090,6 +1100,9 @@ examples:
     voice_speak.add_argument(
         "--style", metavar="TEXT",
         help="the style the text is rephrased in, overriding the profile's stored hint; at most 100 words",
+    )
+    voice_speak.add_argument(
+        "--keep-text", action="store_true", help="speak the text unchanged, not rephrased in the profile's style"
     )
     voice_speak.add_argument("--json", action="store_true", help="print the path, the length and the style as JSON")
     voice_speak.set_defaults(run=cmd_voice_speak)

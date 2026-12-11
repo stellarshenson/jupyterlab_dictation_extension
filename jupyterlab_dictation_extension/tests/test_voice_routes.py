@@ -19,7 +19,6 @@ import tornado.httpclient
 from jupyterlab_dictation_extension.models import MODELS
 from jupyterlab_dictation_extension.voice import GROUPS, PRESETS, runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
-from jupyterlab_dictation_extension.voice.media import write
 
 from .test_voice_segments import pcm, quiet, tone
 
@@ -565,7 +564,7 @@ async def test_an_upload_keeps_the_received_file_acc_voice_135_seed_keep(voice_d
 
     folder = voice_data / "voice" / "clips" / json.loads(response.body)["clip_id"]
     assert (folder / "received.wav").read_bytes() == body
-    assert (folder / "full.wav").is_file()
+    assert (folder / "full.m4a").is_file()
 
 
 async def test_a_stored_clip_answers_the_candidates_of_its_upload_acc_voice_137_candidate_squares(
@@ -589,7 +588,7 @@ async def test_a_clip_stored_before_the_candidates_were_kept_lists_its_candidate
 ):
     folder = voice_data / "voice" / "clips" / ("c" * 32)
     folder.mkdir(parents=True)
-    write(folder / "full.wav", pcm(quiet(12.0)))
+    (folder / "full.wav").write_bytes(wav_file(pcm(quiet(12.0))))
     for name in ("candidate-2.wav", "candidate-1.wav", "candidate-1.enhanced.wav", "received.wav"):
         (folder / name).write_text("")
 
@@ -621,7 +620,7 @@ async def test_the_upload_and_clip_answers_carry_the_path_of_the_received_file_a
     # A folder with no received file, kept before the server kept it, names its decoded copy.
     (folder / "received.mp3").unlink()
     stored = json.loads((await jp_fetch(*API, "voice", "clips", uploaded["clip_id"])).body)
-    assert stored["path"] == str(folder / "full.wav")
+    assert stored["path"] == str(folder / "full.m4a")
 
 
 async def test_a_clip_read_refuses_a_bad_id_and_answers_404_for_a_missing_clip_acc_voice_137_candidate_squares(
@@ -725,7 +724,7 @@ async def test_a_full_clip_speak_resolves_the_whole_clip_acc_voice_106_refmode(
     )
 
     path = speaker[0]["voice"]["path"]
-    assert path.endswith("full.wav") and clip["clip_id"] in path
+    assert path.endswith("full.m4a") and clip["clip_id"] in path
 
 
 async def test_a_ref_enhance_speak_without_the_refenhancer_licence_answers_409_acc_voice_130_refenhance_gate(
@@ -921,7 +920,7 @@ async def test_a_saved_clone_profile_with_ref_enhance_is_prepared_and_its_next_s
     assert await preparation(jp_fetch, "narrator", lambda entry: entry["state"] != "preparing") == {
         "state": "ready", "step": None, "error": None,
     }
-    cleaned = voice_data / "voice" / "clips" / clip / "candidate-1.enhanced.wav"
+    cleaned = voice_data / "voice" / "clips" / clip / "candidate-1.enhanced.m4a"
     assert cleaned.is_file()
     # The engine with the clip encoder and the enhancer loaded once, and VoiceFixer ran once.
     assert (worker.engines, worker.loads, worker.cleans) == (1, [(True, True, None)], 1)
@@ -997,7 +996,7 @@ async def test_renaming_a_clip_profile_keeps_its_settings_clip_and_default_and_r
 
     # The clip stays on disk, and the preparation entry moves with the name.
     folder = voice_data / "voice" / "clips" / clip
-    assert folder.is_dir() and (folder / "candidate-1.wav").is_file()
+    assert folder.is_dir() and (folder / "candidate-1.m4a").is_file()
     voice = await voice_status(jp_fetch)
     assert voice["preparation"].get("speaker") == {
         "state": "preparing", "step": "Loading the voice models", "error": None,

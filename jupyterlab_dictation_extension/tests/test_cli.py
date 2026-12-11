@@ -988,6 +988,8 @@ async def test_voice_profile_voices_are_a_preset_a_description_or_a_clip_acc_voi
             return 200, {"clip_id": "uploaded-1", "duration": 3.0, "candidates": [{"index": 1}, {"index": 2}]}
         if path == f"{cli.API}/voice/speak":
             return 200, {"path": "voice.wav", "seconds": 1.0, "style": "neutral"}
+        if method == "GET":
+            return 200, {}  # voice speak reads the default profile first: none here
         return 200, {**body, "status": "ready"}
 
     monkeypatch.setattr(cli, "_call", record)
@@ -1085,7 +1087,7 @@ async def test_voice_speak_without_a_profile_sends_none_acc_voice_125_default_pr
     code, out, err = await run(capsys, "voice", "speak", "--text", "Hello")
 
     assert code == 0, err
-    assert sent == [{"text": "Hello"}]
+    assert sent[-1] == {"text": "Hello"}  # the speak request; before it, the read of the default profile
 
 
 def test_voice_speak_help_names_the_default_profile_fallback_acc_voice_125_default_profile(capsys):
@@ -1449,14 +1451,66 @@ async def test_voice_style_is_stored_and_names_the_speech_style_acc_voice_197_st
     code, out, err = await run(capsys, "voice", "profile", "add", "chat-42", "--voice", "anna", "--style", "warm and slow")
     assert code == 0 and '"style": "warm and slow"' in out, err
 
-    # The profile's stored hint applies, the request's hint overrides it, and the worker never hears either.
+    # A bare speak in the styled profile is stopped (ACC-VOICE-220); with --keep-text the profile's stored hint
+    # applies, the request's hint overrides it, and the worker never hears either.
     code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello")
+    assert code == 1 and "warm and slow" in err and voice_runner == []
+    code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--keep-text")
     assert code == 0 and "style: warm and slow" in out, err
     code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--style", "urgent")
     assert code == 0 and "style: urgent" in out, err
-    code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--json")
+    code, out, err = await run(
+        capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--keep-text", "--json"
+    )
     assert code == 0 and json.loads(out)["style"] == "warm and slow", err
     assert all("style" not in request for request in voice_runner)
+
+
+# ---- ACC-VOICE-220-STYLE-GATE ----
+
+
+async def test_a_styled_profile_speak_asks_for_the_rephrased_text_acc_voice_220_style_gate(capsys, monkeypatch):
+    calls = []
+    defaults = {"default_profile": "warm"}
+    profiles = {"warm": {"preset": "anna", "style": "warm and slow"}, "plain": {"preset": "anna"}}
+
+    def record(method, path, body=None, timeout=10, refusals=(), raw=None):
+        calls.append((method, path, body))
+        if path == f"{cli.API}/voice/defaults":
+            return 200, defaults
+        if path == f"{cli.API}/voice/profiles":
+            return 200, profiles
+        return 200, {"path": "voice.wav", "seconds": 1.0, "style": "warm and slow"}
+
+    monkeypatch.setattr(cli, "_call", record)
+
+    def posts():
+        return [body for method, _, body in calls if method == "POST"]
+
+    # A styled profile, named or the default, with neither flag: no speak request; the refusal names both choices.
+    for argv in (("--profile", "warm"), ()):
+        code, out, err = await run(capsys, "voice", "speak", "--text", "Hello", *argv)
+        assert code == 1 and posts() == [], argv
+        assert "'warm and slow'" in err and '--style "warm and slow"' in err and "--keep-text" in err, argv
+
+    # Either flag speaks, --keep-text never reaches the server; a profile without a style, or none, speaks at once.
+    for argv, sent in [
+        (("--profile", "warm", "--style", "urgent"), {"text": "Hello", "profile": "warm", "style": "urgent"}),
+        (("--profile", "warm", "--keep-text"), {"text": "Hello", "profile": "warm"}),
+        (("--keep-text",), {"text": "Hello"}),
+        (("--profile", "plain"), {"text": "Hello", "profile": "plain"}),
+    ]:
+        code, out, err = await run(capsys, "voice", "speak", "--text", "Hello", *argv)
+        assert code == 0, (argv, err)
+        assert posts()[-1] == sent, argv
+    defaults.clear()
+    code, out, err = await run(capsys, "voice", "speak", "--text", "Hello")
+    assert code == 0 and posts()[-1] == {"text": "Hello"}, err
+
+    with pytest.raises(SystemExit):
+        cli.main(["voice", "speak", "--help"])
+    text = capsys.readouterr().out
+    assert "--keep-text" in text and "speaks nothing" in text
 
 
 # ---- ACC-VOICE-199-PROFILE-EXPORT ----

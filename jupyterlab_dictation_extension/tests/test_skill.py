@@ -1,6 +1,7 @@
 """The shipped skill teaches an agent to check both models, configure one with the user's acceptance and speak
 in a per-chat profile, without ever accepting a licence for the user."""
 
+import json
 from pathlib import Path
 
 SKILL = Path(__file__).parents[2] / ".agents" / "skills" / "jupyterlab-dictation-extension" / "SKILL.md"
@@ -64,6 +65,24 @@ def test_the_skill_rephrases_in_the_recommended_style_acc_voice_198_style_skill(
     assert "the user's hint, else the profile's stored style" in text
     assert "--style" in text
     assert "at most 100 words" in text
+
+
+def test_the_skill_makes_the_agent_use_the_stored_style_acc_voice_221_style_use():
+    text = skill()
+
+    assert "Before speaking, read the profile's stored style (`voice profile list` shows it)" in text
+    assert "you MUST rephrase the text in the style that applies" in text
+    assert "pass it with `--style`" in text
+    assert "pass `--keep-text` instead only to keep the text unchanged on purpose" in text
+
+
+def test_a_new_setup_starts_on_bark_acc_model_222_setup_bark():
+    text = skill()
+    schema = json.loads((Path(__file__).parents[2] / "schema" / "plugin.json").read_text("utf-8"))
+
+    assert "jupyterlab-dictation init --model bark-3.0-clean --accept-licence" in text
+    assert "init --model nemotron-streaming-en-0.6b" not in text
+    assert schema["properties"]["model"]["default"] == "bark-3.0-clean"
 
 
 def test_the_skill_writes_mathematics_in_latex_delimiters_acc_voice_207_math_skill():

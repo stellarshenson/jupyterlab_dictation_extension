@@ -504,6 +504,24 @@ Cloned voice generation through the ONNX engine
   - root-cause: 2026-12-09T20:58:23Z @kj saveEditor captures the config at the click and its completion calls select(name), whose writeEditor resets clipId, clipPath and the candidates to the click-time values
   - log: 2026-12-09T20:58:23Z @kj added
   - log: 2026-12-09T21:38:50Z @kj closed
+- [-] `DEF-VOICE-50-FIRST-WORD` **First word of the speech is cut** - MAJOR; the first word of a spoken text is often missing or clipped when it plays; cause under investigation; candidates: the generated WAV start, the enhancer or normalisation, or the audio extension player start
+  - root-cause: 2026-12-11T11:51:56Z @kj candidate cause: the tab ring overwrites its oldest frames, the speech start, when the tab gets the speech 0.5 s or more late or its AudioContext is suspended (audio DEF-SPEAK-43-RING-START); pipe and server keep the start; the browser to Windows output is not measured; 18 plays had 0 overflow skips
+  - root-cause: 2026-12-11T09:32:01Z @kj cause unknown: WAVs intact; owner played head-1de62ac3-drop000.wav with jupyterlab_audio player play after 24 min of quiet and again 4 s later, first word heard both times, so idle output is ruled out; left: a play started by voice speak right after generation
+  - root-cause: 2026-12-11T09:25:23Z @kj likely cause, inferred not measured: between speeches the tab plays exact digital zeros, so the browser or OS output idles and restarts on the first non-zero sample; voices whose speech starts at sample 0 (grimaldus) lose the start of the first word; WAVs and server path lose nothing
+  - repro: voice speak --profile NAME --keep-text --text "Hello there, this is a test" several times; listen for the first word
+  - test-tags: UNIT, MANUAL
+  - log: 2026-12-11T09:05:12Z @kj added
+  - log: 2026-12-11T09:05:18Z @kj reported: "often first word of the speech is cut somehow"
+  - log: 2026-12-11T09:25:23Z @kj investigated: tmp/workflows/style-gate/def50 wav.json, playback.json, root-cause.json; proposed fix in audio extension src/pcm.ts idle fill; owner two-play check pending
+  - log: 2026-12-11T09:32:01Z @kj root-cause overridden; reason: the owner check disproved the idle-output theory
+  - log: 2026-12-11T09:33:01Z @kj handed to the jupyterlab_audio_extension session to find root cause and fix in the audio extension; dictation side waits for its answer
+  - log: 2026-12-11T09:56:10Z @kj W3c wf_711664fd-707 stopped by the owner after 18 plays: right after generation 6, after quiet 3, warm sink 3, back-to-back 4, CPU load 2; owner heard all whole; server dropped 0 B and overflow skips 0 on every play; investigation paused, lead-in ACC-VOICE-224-LEAD-IN next; reason: the experiment summary needs the per-condition counts
+  - log: 2026-12-11T11:51:56Z @kj root-cause overridden; reason: the audio session buffer audit narrowed the loss to the tab or later
+  - log: 2026-12-11T11:52:13Z @kj audio session audit on replicas: suspended sink adds 21.3 ms of zeros, not 149-448 ms; payload whole from its first sample in 19 of 19 plays; pipe keeps the first 328 ms, server 464 ms; loss 6.6 ms at 500 ms late, 300 ms at 800 ms; audit.json in the audio project; reason: the audit numbers are copied exactly
+  - log: 2026-12-11T11:54:55Z @kj lead-in ACC-VOICE-224-LEAD-IN closed after review wf_85f1ad59-c1a SHIP; reaches the live lab only after make install and a lab reload
+  - log: 2026-12-11T11:56:46Z @kj audio session: owner decided the tab ring keeps the start of a late burst (DEF-SPEAK-43-RING-START, ACC-SPEAK-33 amended); not built yet
+  - log: 2026-12-11T12:01:27Z @kj audio extension registered: symptom and design on DEF-SPEAK-43-RING-START; ACC-SPEAK-33-LATENCY reopened with a 0.8 s late burst test; new ACC-SPEAK-143-HOLD-START; dump-audio diagnosis procedure on ACC-PLAYER-141-DUMP-AUDIO; its fix workflow starts after dump-audio ships
+  - log: 2026-12-11T12:05:21Z @kj rejected: rejected by the owner: the loss is in the audio extension and is solved there by the jupyterlab_audio_extension session as DEF-SPEAK-43-RING-START, with ACC-SPEAK-33-LATENCY, ACC-SPEAK-143-HOLD-START, ACC-PLAYER-141-DUMP-AUDIO and ACC-PLAYER-142-START-GATE; the dictation lead-in ACC-VOICE-224-LEAD-IN is closed; reason: the reason names the owner session and its five item ids
 
 ## Command-line tool `CLI`
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..media import trim
+from ..media import read, trim
 from . import config
 from .text import estimate_max_gen_len
 
@@ -27,7 +27,9 @@ MAX_REFERENCE_SECONDS = (
 
 
 def read_wav(path):
-    """Mono float32 and rate from a RIFF PCM or IEEE-float WAV."""
+    """Mono float32 and rate from a RIFF PCM or IEEE-float WAV, or from a clip folder's m4a."""
+    if Path(path).suffix == ".m4a":
+        return read(path)
     data = Path(path).read_bytes()
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ValueError(f"not a RIFF/WAVE file: {path}")

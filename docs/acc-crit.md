@@ -493,6 +493,13 @@ The model that turns speech into text
   - log: 2026-11-30T14:11:10Z @kj added
   - log: 2026-11-30T15:34:45Z @kj mechanism updated "2026-11-30T14:11:10Z @kj proposed, owner can change it: auto when the model offers it, otherwise the model's first language; a language both models support stays" -> "proposed, owner can change it: keep the saved language when the new model has it, otherwise take the first value of choices(entry), which is auto when offered; one listener in index.ts for the page, the same write in the CLI"
   - log: 2026-11-30T18:57:17Z @kj closed: met; review round 4 SHIP
+- [x] `ACC-MODEL-222-SETUP-BARK` **A new setup starts on Bark** - MEDIUM; with no saved choice the speech model is bark-3.0-clean; the shipped skill's setup example runs init --model bark-3.0-clean, so an agent setting up a new lab downloads Bark, not Nemotron
+  - evidence: pytest test_skill.py acc_model_222 test passed: skill init example names bark-3.0-clean, none names nemotron-streaming-en-0.6b, schema default bark-3.0-clean; fails once per clause removed; pytest 432/432, Jest 229/229, lint 0, Galata 166/166; review wf_85f1ad59-c1a round 1 SHIP
+  - related: ACC-MODEL-51-PINNED - the schema default this keeps
+  - test: pytest test_skill.py: the skill's init example names bark-3.0-clean and no example inits nemotron-streaming-en-0.6b; plugin.json model default is bark-3.0-clean
+  - test-tags: UNIT
+  - log: 2026-12-11T09:25:33Z @kj added
+  - log: 2026-12-11T11:54:55Z @kj closed; reason: the evidence carries the test and the four gate counts
 
 ## Dependencies `DEPS`
 
@@ -965,13 +972,14 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-07T13:58:16Z @kj closed
 - [x] `ACC-VOICE-108-SPEED` **Numeric speed default 1.0** - MEDIUM; The speed control is a number field with value 1.0 and no steppers. A value other than 1.0 time-stretches the generated audio without changing its pitch.
   - evidence: pytest test_a_speed_change_is_a_one_dimensional_waveform_with_non_zero_seconds passed, 214/214; Jest and Galata ACC-VOICE-108-SPEED passed, 175/175 and 108/108; ship-full run 2026-12-07. The 0.667 s at speed 1.5 check is the earlier manual record.
-  - test: pytest test_voice_speed.py: the stretched waveform is one-dimensional and reports a non-zero duration; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5; manual: a 1.0 s render at speed 1.5 reports 0.667 s
+  - test: pytest test_voice_speed.py: the stretched waveform is one-dimensional and reports a non-zero duration; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5; manual: a 1.0 s render at speed 1.5 reports 1.067 s, the 0.4 s lead-in (ACC-VOICE-224-LEAD-IN) plus 0.667 s of voice
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-06T13:00:05Z @kj added
   - log: 2026-12-06T13:11:32Z @kj edited test "pytest test_voice_worker.py: a 440 Hz tone at speed 1.5 lasts two thirds as long and keeps a 440 Hz peak" -> "pytest test_voice_onnx.py: a 440 Hz tone at speed 1.5 lasts two thirds as long and keeps a 440 Hz peak"
   - log: 2026-12-06T13:45:07Z @kj edited test "pytest test_voice_onnx.py: a 440 Hz tone at speed 1.5 lasts two thirds as long and keeps a 440 Hz peak" -> "pytest test_voice_onnx.py: a 440 Hz tone at speed 1.5 lasts two thirds as long and keeps a 440 Hz peak; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5"; test-tags "UNIT" -> "UNIT, FUNCTIONAL"
   - log: 2026-12-06T21:28:05Z @kj edited test "pytest test_voice_onnx.py: a 440 Hz tone at speed 1.5 lasts two thirds as long and keeps a 440 Hz peak; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5" -> "pytest test_voice_speed.py: the stretched waveform is one-dimensional and reports a non-zero duration; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5; manual: a 1.0 s render at speed 1.5 reports 0.667 s"
   - log: 2026-12-07T13:58:16Z @kj closed
+  - log: 2026-12-11T11:54:47Z @kj edited test "pytest test_voice_speed.py: the stretched waveform is one-dimensional and reports a non-zero duration; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5; manual: a 1.0 s render at speed 1.5 reports 0.667 s" -> "pytest test_voice_speed.py: the stretched waveform is one-dimensional and reports a non-zero duration; galata voice.spec.ts: the speed field shows 1.0 and accepts 1.5; manual: a 1.0 s render at speed 1.5 reports 1.067 s, the 0.4 s lead-in (ACC-VOICE-224-LEAD-IN) plus 0.667 s of voice"; reason: the lead-in adds 0.4 s to every reported length
 - [x] `ACC-VOICE-109-LICENCE` **Licence gate before any download** - CRITICAL; The licence gate names Apache-2.0 code and CC-BY-4.0 weights and marks the weights as not MIT or Apache. No byte downloads until the user ticks accept and confirms. The API refuses a configure request that does not state the acceptance explicitly.
   - evidence: pytest test_configure_refuses_without_acceptance_and_starts_no_job_acc_voice_109_licence and test_licence_acceptance_is_explicit_and_stored_acc_voice_109_licence passed, 214/214; seven Jest and one Galata ACC-VOICE-109-LICENCE cases passed, 175/175 and 108/108; ship-full run 2026-12-07.
   - test: pytest test_voice_routes.py: configure without acceptance is 400 and starts no job, with acceptance is 202 and stores it; galata voice.spec.ts: Accept is disabled until the checkbox, then sends accept true
@@ -1149,10 +1157,11 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-07T13:58:16Z @kj closed
 - [x] `ACC-VOICE-135-SEED-KEEP` **Uploaded seed clips are kept** - HIGH; An uploaded seed clip is kept in the voice data directory: the file as received, beside its decoded copy, its candidates and its cleaned copy, for as long as a profile or the saved defaults reference it. Card and CLI uploads keep it the same way.
   - evidence: pytest three acc_voice_135_seed_keep tests (received bytes kept beside full.wav, route and CLI upload) passed, 214/214; Jest ACC-VOICE-135-SEED-KEEP passed, 175/175; ship-full run 2026-12-07.
-  - test: pytest test_voice_state.py: an upload stores the received bytes unchanged beside full.wav; the folder survives profile saves while referenced
+  - test: pytest test_voice_state.py: an upload stores the received bytes unchanged beside full.m4a; the folder survives profile saves while referenced
   - test-tags: UNIT
   - log: 2026-12-07T09:54:11Z @kj added
   - log: 2026-12-07T13:58:15Z @kj closed
+  - log: 2026-12-11T11:54:47Z @kj edited test "pytest test_voice_state.py: an upload stores the received bytes unchanged beside full.wav; the folder survives profile saves while referenced" -> "pytest test_voice_state.py: an upload stores the received bytes unchanged beside full.m4a; the folder survives profile saves while referenced"
 - [x] `ACC-VOICE-136-CLIP-CLEANUP` **Discarded and replaced clips go to the trash** - HIGH; A clip no profile and no saved default references - its profile deleted, its clip replaced, or an upload never saved - goes to the trash when delete-to-trash is on, else is deleted. A referenced clip is never removed; server start sweeps unsaved uploads older than one hour.
   - evidence: pytest seven acc_voice_136_clip_cleanup tests (trash on delete or re-point, delete with trash off, shared clip kept, start sweep of unsaved uploads) passed, 214/214; ship-full run 2026-12-07.
   - related: ACC-VOICE-135-SEED-KEEP
@@ -1716,4 +1725,35 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-09T18:44:54Z @kj edited test "pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name" -> "pytest test_voice_routes.py ACC-VOICE-219-RENAME: renaming a clip profile keeps the settings, the clip and the default, and refuses an existing name; jest voice.spec.ts ACC-VOICE-219-RENAME: the editor renames and the list shows the new name; galata voice.spec.ts ACC-VOICE-219-RENAME: the list shows the new name after a rename"
   - log: 2026-12-09T18:51:25Z @kj closed: verified 2026-12-09
   - log: 2026-12-09T21:38:53Z @kj adversarial review SHIP at confirmation round 4; final gates Jest 229/229, pytest 427 passed, Galata 166/166, lint exit 0
+- [x] `ACC-VOICE-220-STYLE-GATE` **A speak with a stored style asks for the rephrased text** - HIGH; a voice speak whose profile carries a style, called without --style or --keep-text, speaks nothing: it prints the style and asks for the text rephrased in it, passed with --style, or --keep-text to speak the text unchanged; with no stored style the speak runs at once
+  - evidence: pytest test_cli.py acc_voice_220 test and the updated acc_voice_197 real-server test passed; full gates 2026-12-11: pytest 429/429, Jest 229/229, lint exit 0, Galata 166/166; review wf_eb2a5f25-e4f round 1 SHIP, architect and bug-hunter
+  - related: ACC-VOICE-197-STYLE-CLI - the --style flag this gate reads
+  - test: pytest test_cli.py: a speak with a styled profile and neither flag sends no speak request and prints the style, --style and --keep-text; with either flag it speaks; a profile without a style speaks at once
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-11T08:51:00Z @kj added
+  - log: 2026-12-11T09:06:06Z @kj reported: graph-engine session e1ff3231 on 2026-12-11 - voice speak with no --profile played through avasarala-clean and only then printed its stored style; a later --profile grimaldus speak passed no --style; the agent never loaded the shipped skill, it read --help
+  - log: 2026-12-11T09:46:51Z @kj closed
+- [x] `ACC-VOICE-221-STYLE-USE` **The shipped skill makes the agent use an available style** - HIGH; the shipped skill tells the agent to read the profile's stored style before speaking, to rephrase the text in the user's hint, else that style, and pass it with --style, and to use --keep-text only to keep the text unchanged on purpose
+  - evidence: pytest test_skill.py acc_voice_221 test passed beside the acc_voice_198 and under-30-lines skill tests; full gates 2026-12-11: pytest 429/429, Jest 229/229, lint exit 0, Galata 166/166; review wf_eb2a5f25-e4f round 1 SHIP, architect and bug-hunter
+  - related: ACC-VOICE-198-STYLE-SKILL - the rephrase rule this makes binding
+  - test: pytest test_skill.py: the skill text names the stored-style read, the rephrase rule, --style and --keep-text
+  - test-tags: UNIT
+  - log: 2026-12-11T08:51:00Z @kj added
+  - log: 2026-12-11T09:46:52Z @kj closed
+- [x] `ACC-VOICE-223-CLIP-M4A` **Clone clips are kept as m4a** - MEDIUM; a clip folder keeps its decoded copy, its candidates and its cleaned copy as mono AAC in .m4a at 96 kbit/s, never WAV; the upload stays as received (ACC-VOICE-135-SEED-KEEP); speak and clean read the m4a; export sends the upload, or full.m4a when there is none (ACC-VOICE-199-PROFILE-EXPORT); a clip folder saved before with WAV files still speaks
+  - evidence: pytest test_voice_state.py acc_voice_223 test passed: upload leaves received.wav unchanged, full.m4a and candidate-1.m4a, no WAV; mono AAC 75-100 kbit/s; a full.wav folder still resolves; cleaned copy full.enhanced.m4a; fails on 4 probes; pytest 432/432, Jest 229/229, lint 0, Galata 166/166; review wf_85f1ad59-c1a round 1 SHIP
+  - related: ACC-VOICE-135-SEED-KEEP - the received upload this leaves unchanged
+  - test: pytest test_voice_state.py: an upload writes full.m4a and candidate-N.m4a and no .wav, the received bytes unchanged; a clip voice speaks from the m4a; a folder holding full.wav still speaks
+  - test-tags: UNIT
+  - log: 2026-12-11T09:46:32Z @kj added
+  - log: 2026-12-11T11:54:47Z @kj amended text "a clip folder keeps its decoded copy, its candidates and its cleaned copy as mono AAC in .m4a at 96 kbit/s, never WAV; the upload stays as received (ACC-VOICE-135-SEED-KEEP); speak, clean, export and import read the m4a; a clip folder saved before with WAV files still speaks" -> "a clip folder keeps its decoded copy, its candidates and its cleaned copy as mono AAC in .m4a at 96 kbit/s, never WAV; the upload stays as received (ACC-VOICE-135-SEED-KEEP); speak and clean read the m4a; export sends the upload, or full.m4a when there is none (ACC-VOICE-199); a clip folder saved before with WAV files still speaks"; reason: export sends the received upload by the ACC-VOICE-199 design, not the m4a
+  - log: 2026-12-11T11:54:55Z @kj closed; reason: the evidence carries the test and the four gate counts
+  - log: 2026-12-11T11:55:27Z @kj amended text "a clip folder keeps its decoded copy, its candidates and its cleaned copy as mono AAC in .m4a at 96 kbit/s, never WAV; the upload stays as received (ACC-VOICE-135-SEED-KEEP); speak and clean read the m4a; export sends the upload, or full.m4a when there is none (ACC-VOICE-199); a clip folder saved before with WAV files still speaks" -> "a clip folder keeps its decoded copy, its candidates and its cleaned copy as mono AAC in .m4a at 96 kbit/s, never WAV; the upload stays as received (ACC-VOICE-135-SEED-KEEP); speak and clean read the m4a; export sends the upload, or full.m4a when there is none (ACC-VOICE-199-PROFILE-EXPORT); a clip folder saved before with WAV files still speaks"; reason: write the full id of ACC-VOICE-199
+- [x] `ACC-VOICE-224-LEAD-IN` **Speech starts after a quiet lead-in** - HIGH; provisional until DEF-VOICE-50-FIRST-WORD has a cause: every generated speech WAV starts with 0.4 s of quiet noise at about -70 dBFS, inaudible, before the voice, so audio lost at the start of playback is quiet and not the first word; the voice samples are unchanged
+  - evidence: pytest test_voice_worker.py acc_voice_224 test passed: first 0.4 s mostly non-zero, RMS below -60 dBFS (measured -70.3), voice samples unchanged, seconds 1.4; fails with no, silent, -40 dBFS or 0.2 s lead; pytest 432/432, Jest 229/229, lint 0, Galata 166/166; review wf_85f1ad59-c1a round 1 SHIP
+  - related: DEF-VOICE-50-FIRST-WORD - the cut this hides until its cause is fixed
+  - test: pytest test_voice_worker.py: a speak writes a WAV whose first 0.4 s are non-zero and below -60 dBFS, followed by the voice samples unchanged
+  - test-tags: UNIT
+  - log: 2026-12-11T09:52:18Z @kj added
+  - log: 2026-12-11T11:54:54Z @kj closed; reason: the evidence carries the test and the four gate counts
 

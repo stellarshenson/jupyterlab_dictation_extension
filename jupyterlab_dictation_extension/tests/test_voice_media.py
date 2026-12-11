@@ -152,7 +152,7 @@ def test_save_clip_keeps_and_answers_a_three_minute_mp3s_parts_acc_voice_177_lon
     assert answer["candidates"]
     folder = voice_dir / "clips" / answer["clip_id"]
     assert (folder / "received.mp3").read_bytes() == long_mp3
-    assert (folder / "full.wav").is_file()
+    assert (folder / "full.m4a").is_file()
     assert manager.clip(answer["clip_id"])["candidates"] == answer["candidates"]
 
 
@@ -183,7 +183,7 @@ def test_the_full_reference_is_trimmed_to_the_flow_capacity_in_a_gap_def_voice_3
             self.frames = self.audio.size // config.SAMPLES_PER_LATENT_24K
             return [np.zeros((1, self.frames, config.FLOW_LDIM), np.float32)]
 
-    path = tmp_path / "full.wav"
+    path = tmp_path / "full.m4a"
     write(path, to_pcm(audio))
     encoder = Encoder()
     speaker = np.zeros((config.FLOW_DIM, config.FLOW_LDIM), np.float32)

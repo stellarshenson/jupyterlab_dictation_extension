@@ -80,7 +80,7 @@ def test_a_profile_with_ref_enhance_enhances_once_and_clones_from_the_cache_acc_
     class Engine:
         def clone(self, text, reference, enhance=True):
             audio, rate = read_wav(reference)  # the engine's own reader
-            references.append((reference, rate, len(audio)))
+            references.append((reference, rate, round(len(audio) / rate, 1)))
             return np.zeros(2400, dtype=np.float32)
 
     monkeypatch.setattr(worker, "Enhancer", Enhancer)
@@ -100,19 +100,19 @@ def test_a_profile_with_ref_enhance_enhances_once_and_clones_from_the_cache_acc_
         "setrakian", {"source": "clone", "clip": clip_id, "candidate": 1, "enhance": False, "ref_enhance": True}
     )
     source = data / "clips" / clip_id / "candidate-1.wav"
-    cached = source.with_name("candidate-1.enhanced.wav")
+    cached = source.with_name("candidate-1.enhanced.m4a")
 
     manager.speak({"text": "Hello", "profile": "setrakian"}, Player())
     assert loads == [str(data / "refenhancer")]
-    assert references == [(str(cached), 44100, 44100)]
+    assert references == [(str(cached), 48000, 1.0)]
 
     manager.speak({"text": "Hello again", "profile": "setrakian"}, Player())
     assert len(loads) == 1  # the cached clip is reused
-    assert references[1] == (str(cached), 44100, 44100)
+    assert references[1] == (str(cached), 48000, 1.0)
 
     manager.speak({"text": "Raw", "profile": "setrakian", "ref_enhance": False}, Player())
     assert len(loads) == 1
-    assert references[2] == (str(source), 24000, 24000)
+    assert references[2] == (str(source), 24000, 1.0)
 
     later = cached.stat().st_mtime + 10
     os.utime(source, (later, later))  # a changed clip is enhanced again

@@ -26,7 +26,6 @@ import sys
 import threading
 import time
 import uuid
-import wave
 from pathlib import Path
 
 from send2trash import send2trash
@@ -49,6 +48,12 @@ DEFAULT_VOICE = {
 }
 # The steps of a voice preparation, in order, as the status names them.
 STEPS = {"load": "Loading the voice models", "clean": "Cleaning the reference clip"}
+
+
+def audio_file(folder, stem):
+    """A clip folder's stored audio: stem.m4a, else stem.wav in a folder saved before the m4a files."""
+    path = folder / f"{stem}.m4a"
+    return path if path.is_file() else folder / f"{stem}.wav"
 
 
 class VoiceManager:
@@ -249,7 +254,7 @@ class VoiceManager:
 
     def save_clip(self, body, name=None):
         """Decode an uploaded clip and keep the bytes as received beside its decoded copy and its
-        candidates cut in gaps between words. The received file is named received, with the extension of
+        candidates cut in gaps between words, both as m4a. The received file is named received, with the extension of
         the client's file name only when that extension is 1 to 5 ASCII letters or digits; the answer's
         path is its absolute path."""
         pcm = decode(io.BytesIO(body))
@@ -261,10 +266,10 @@ class VoiceManager:
             suffix = ""  # the client's name gives at most a plain extension, never a path
         received = folder / (RECEIVED + suffix)
         received.write_bytes(body)
-        write(folder / "full.wav", pcm)
+        write(folder / "full.m4a", pcm)
         candidates = segment(pcm)
         for candidate in candidates:
-            write(folder / f"candidate-{candidate['index']}.wav", cut(pcm, candidate))
+            write(folder / f"candidate-{candidate['index']}.m4a", cut(pcm, candidate))
         (folder / CANDIDATES).write_text(json.dumps(candidates), "utf-8")
         return {
             "clip_id": clip_id, "duration": round(len(pcm) / 2 / RATE, 3), "candidates": candidates,
@@ -277,15 +282,15 @@ class VoiceManager:
         folder = self.clips_dir / clip_id
         if not folder.is_dir():
             raise KeyError(f"unknown voice clip {clip_id!r}")
-        with wave.open(str(folder / "full.wav")) as audio:
-            duration = round(audio.getnframes() / audio.getframerate(), 3)
+        full = audio_file(folder, "full")
+        duration = round(len(decode(str(full))) / 2 / RATE, 3)
         if (folder / CANDIDATES).is_file():
             candidates = json.loads((folder / CANDIDATES).read_text("utf-8"))
         else:
             found = (re.fullmatch(r"candidate-(\d+)\.wav", path.name) for path in folder.iterdir())
             candidates = [{"index": index} for index in sorted(int(match[1]) for match in found if match)]
         # A folder with no received file, from before it was kept, shows its decoded copy.
-        received = next(folder.glob(RECEIVED + "*"), folder / "full.wav")
+        received = next(folder.glob(RECEIVED + "*"), full)
         return {"clip_id": clip_id, "duration": duration, "candidates": candidates, "path": str(received.absolute())}
 
     def resolve(self, payload):
@@ -321,7 +326,7 @@ class VoiceManager:
             voice = {"type": "preset", "name": config["preset"]}
         elif config["source"] == "clone":
             folder = self.clips_dir / config["clip"]
-            path = folder / ("full.wav" if config.get("full") else f"candidate-{config['candidate']}.wav")
+            path = audio_file(folder, "full" if config.get("full") else f"candidate-{config['candidate']}")
             voice = {"type": "reference", "path": str(path), "ref_enhance": config["ref_enhance"]}
         else:
             voice = {"type": "describe", "description": config["description"]}
@@ -453,8 +458,8 @@ class VoiceManager:
                 config["candidate"] = candidate
             # a clip with no part yet must exist all the same
             folder = self.clips_dir / clip
-            wav = f"candidate-{config['candidate']}.wav" if "candidate" in config else "full.wav"
-            if not (folder / wav).is_file():
+            stem = f"candidate-{config['candidate']}" if "candidate" in config else "full"
+            if not audio_file(folder, stem).is_file():
                 listed = (
                     json.loads((folder / CANDIDATES).read_text("utf-8"))
                     if (folder / CANDIDATES).is_file() else None
@@ -466,7 +471,7 @@ class VoiceManager:
                         f"the clip has no part {config['candidate']}; it has {len(listed)} part"
                         f"{'' if len(listed) == 1 else 's'}; use the Full clip instead"
                     )
-                raise ValueError(f"the clip file {wav} is missing; choose the Full clip or upload the clip again")
+                raise ValueError(f"the clip file {stem}.m4a is missing; choose the Full clip or upload the clip again")
         else:
             description = str(payload.get("description") or "").strip()
             if not description:

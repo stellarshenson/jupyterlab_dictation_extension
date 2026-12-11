@@ -4,12 +4,16 @@ import json
 import os
 from datetime import datetime
 
+import av
 import onnxruntime
 import pytest
 
 from jupyterlab_dictation_extension.voice import CORE, DEFAULT_PRESET, ENHANCER, PRESETS, data_dir
 from jupyterlab_dictation_extension.voice import runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
+from jupyterlab_dictation_extension.voice.media import RATE, decode
+from jupyterlab_dictation_extension.voice.onnx import refenhance
+from jupyterlab_dictation_extension.voice.onnx.clone import read_wav
 
 from .test_voice_routes import wav_file
 from .test_voice_segments import pcm, quiet, tone
@@ -32,11 +36,11 @@ def trashed(monkeypatch):
 
 
 def stored_clip(data, clip):
-    """A clip folder with its full.wav and a cached cleaned copy, as an upload and a ref_enhance speak leave it."""
+    """A clip folder with its full.m4a and a cached cleaned copy, as an upload and a ref_enhance speak leave it."""
     folder = data / "clips" / clip
     folder.mkdir(parents=True)
-    (folder / "full.wav").write_text("")
-    (folder / "full.enhanced.wav").write_text("")
+    (folder / "full.m4a").write_text("")
+    (folder / "full.enhanced.m4a").write_text("")
     return folder
 
 
@@ -392,13 +396,13 @@ def test_a_speak_names_the_style_that_applies_and_never_sends_it_to_the_worker_a
     assert all("style" not in request for request in requests)
 
 
-def test_an_upload_keeps_the_received_bytes_beside_full_wav_acc_voice_135_seed_keep(data):
+def test_an_upload_keeps_the_received_bytes_beside_its_decoded_copy_acc_voice_135_seed_keep(data):
     manager = VoiceManager(data, delete_to_trash=False)
     body = wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5)))
     folder = data / "clips" / manager.save_clip(body, "seed.WAV")["clip_id"]
 
     assert (folder / "received.WAV").read_bytes() == body
-    assert {path.name for path in folder.iterdir()} == {"received.WAV", "full.wav", "candidate-1.wav", "candidates.json"}
+    assert {path.name for path in folder.iterdir()} == {"received.WAV", "full.m4a", "candidate-1.m4a", "candidates.json"}
 
     # The client's name gives only a plain short extension, never a path or another file name.
     for name, kept in [(None, "received"), ("../../etc/passwd", "received"), ("a/b.mp3", "received.mp3"),
@@ -411,7 +415,46 @@ def test_an_upload_keeps_the_received_bytes_beside_full_wav_acc_voice_135_seed_k
     manager.save_profile("war", clone(folder))
     manager.save_profile("war", {**clone(folder), "speed": 1.2})
     manager.save_profile("peace", {"source": "predefined", "preset": "alba"})
-    assert (folder / "full.enhanced.wav").is_file()
+    assert (folder / "full.enhanced.m4a").is_file()
+
+
+def test_an_upload_keeps_its_decoded_copy_and_candidates_as_m4a_and_a_wav_folder_still_speaks_acc_voice_223_clip_m4a(data):
+    manager = VoiceManager(data, delete_to_trash=False)
+    body = wav_file(pcm(quiet(0.5), tone(5.0), quiet(0.5)))
+    answer = manager.save_clip(body, "seed.wav")
+    folder = data / "clips" / answer["clip_id"]
+
+    # The decoded copy and the candidate are mono AAC in m4a at 96 kbit/s, less over silence; no WAV is written.
+    assert (folder / "received.wav").read_bytes() == body
+    assert {path.name for path in folder.iterdir()} == {"received.wav", "full.m4a", "candidate-1.m4a", "candidates.json"}
+    for name in ("full.m4a", "candidate-1.m4a"):
+        with av.open(str(folder / name)) as container:
+            stream = container.streams.audio[0]
+            assert (stream.codec_context.name, stream.codec_context.channels) == ("aac", 1)
+            assert 75_000 < stream.bit_rate <= 100_000
+    # The m4a decodes to the decoded upload's duration within 50 ms, and the stored clip answers that duration.
+    assert len(decode(str(folder / "full.m4a"))) / 2 / RATE == pytest.approx(answer["duration"], abs=0.05)
+    assert manager.clip(answer["clip_id"])["duration"] == pytest.approx(answer["duration"], abs=0.05)
+
+    # A clip voice speaks from the m4a, and the cleaning reads it too.
+    voice = manager.resolve({"text": "hello", "clip": answer["clip_id"], "full": True})["voice"]
+    assert voice["path"] == str(folder / "full.m4a")
+    audio, rate = read_wav(voice["path"])
+    assert len(audio) / rate == pytest.approx(answer["duration"], abs=0.05)
+    part = manager.resolve({"text": "hello", "clip": answer["clip_id"], "candidate": 1})["voice"]["path"]
+    assert part == str(folder / "candidate-1.m4a")
+    audio, rate = refenhance.read_wav(part)
+    candidate = answer["candidates"][0]
+    assert len(audio) / rate == pytest.approx(candidate["end"] - candidate["start"], abs=0.05)
+
+    # A folder saved before with full.wav still speaks from its WAV.
+    old = data / "clips" / ("a" * 32)
+    old.mkdir()
+    (old / "full.wav").write_bytes(body)
+    voice = manager.resolve({"text": "hello", "clip": old.name, "full": True})["voice"]
+    assert voice["path"] == str(old / "full.wav")
+    assert len(read_wav(voice["path"])[0]) == 6 * RATE
+    assert manager.clip(old.name)["duration"] == 6.0
 
 
 def test_a_deleted_or_re_pointed_profile_trashes_its_clip_acc_voice_136_clip_cleanup(data, trashed):
@@ -496,7 +539,7 @@ def test_the_start_sweep_removes_an_old_unsaved_upload_and_keeps_referenced_clip
 
     # The newest file decides: one file written 59 minutes ago keeps an otherwise old upload.
     aged(fresh)
-    os.utime(fresh / "full.wav", (datetime.now().timestamp() - 59 * 60,) * 2)
+    os.utime(fresh / "full.m4a", (datetime.now().timestamp() - 59 * 60,) * 2)
     VoiceManager(data, delete_to_trash=True).sweep()
     assert trashed == [] and fresh.is_dir()
 
