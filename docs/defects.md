@@ -288,6 +288,14 @@ Packaging and runtime dependency declarations
   - log: 2026-12-01T21:24:07Z @kj added
   - log: 2026-12-01T21:36:36Z @kj closed
   - log: 2026-12-01T21:36:36Z @kj the published 0.8.64 wheel still lacks the dependency; the fix ships in the next release
+- [x] `DEF-DEPS-51-FORCE-REINSTALL` **make install replaces sibling extension builds** - MEDIUM; make install runs pip install dist/*.whl --force-reinstall, which downloads all 83 dependencies from PyPI; the local 1.0.69 build of jupyterlab_audio_extension in /opt/conda is replaced by the PyPI wheel, and shared packages move (filelock 4.5.0, python-dateutil 4.0.0)
+  - evidence: BUMP=none make install with Makefile 1.50 exit 0: only jupyterlab-dictation-extension 1.1.27 reinstalled, no Downloading line; jupyterlab_audio_extension 1.0.69, filelock, python-dateutil and audio mtimes unchanged; review wf_66cc54e4-dfb round 1 SHIP
+  - repro: BUMP=none make install; make-install.log shows Uninstalling jupyterlab_audio_extension-1.0.69 and Downloading jupyterlab_audio_extension-1.0.69-py3-none-any.whl
+  - test-tags: MANUAL
+  - root-cause: 2026-12-11T15:21:29Z @kj --force-reinstall applies to the whole dependency tree, not only the wheel; the line comes from the reference Makefile 1.49
+  - log: 2026-12-11T15:21:29Z @kj added; reason: the text names the command, the package and both moved versions exactly
+  - log: 2026-12-11T15:21:30Z @kj owner approved the fix: --no-deps on the force-reinstall line, in this Makefile and the reference Makefile
+  - log: 2026-12-11T15:31:19Z @kj closed
 
 ## Key bindings `KEYS`
 
