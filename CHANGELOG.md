@@ -2,6 +2,24 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.28] - 2026-12-11
+
+### Added
+
+- Dictation writes into a focused contenteditable field, such as a chat message box, at the caret, with the grey draft; a field with contenteditable false takes no text
+- `voice speak` with a profile that carries a style speaks only text declared rephrased with `--style` or kept unchanged with `--keep-text`; the shipped skill tells the agent to rephrase in the stored style
+
+### Changed
+
+- Every generated speech starts with 0.4 s of quiet noise, so a start loss in playback removes no word
+- Clone clip copies, candidates and cleaned copies are stored as mono AAC m4a at 96 kbit/s instead of WAV; folders saved as WAV still speak
+- The skill's setup example initialises Bark, the default model
+- `make install` reinstalls only the built wheel with `--no-deps` and then installs only missing dependencies (Makefile 1.50), so a local build of the audio extension is no longer replaced by its PyPI wheel
+
+### Fixed
+
+- A spoken new line in a contenteditable field breaks the line, and Ctrl+Z after dictation keeps the user's own earlier typing
+
 ## [1.1.26] - 2026-12-10
 
 ### Added

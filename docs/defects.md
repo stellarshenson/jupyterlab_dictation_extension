@@ -530,6 +530,7 @@ Cloned voice generation through the ONNX engine
   - log: 2026-12-11T11:56:46Z @kj audio session: owner decided the tab ring keeps the start of a late burst (DEF-SPEAK-43-RING-START, ACC-SPEAK-33 amended); not built yet
   - log: 2026-12-11T12:01:27Z @kj audio extension registered: symptom and design on DEF-SPEAK-43-RING-START; ACC-SPEAK-33-LATENCY reopened with a 0.8 s late burst test; new ACC-SPEAK-143-HOLD-START; dump-audio diagnosis procedure on ACC-PLAYER-141-DUMP-AUDIO; its fix workflow starts after dump-audio ships
   - log: 2026-12-11T12:05:21Z @kj rejected: rejected by the owner: the loss is in the audio extension and is solved there by the jupyterlab_audio_extension session as DEF-SPEAK-43-RING-START, with ACC-SPEAK-33-LATENCY, ACC-SPEAK-143-HOLD-START, ACC-PLAYER-141-DUMP-AUDIO and ACC-PLAYER-142-START-GATE; the dictation lead-in ACC-VOICE-224-LEAD-IN is closed; reason: the reason names the owner session and its five item ids
+  - log: 2026-12-11T15:52:46Z @kj audio session closed DEF-SPEAK-43-RING-START: a late burst keeps its first 500 ms; start gate merged; live after a lab restart
 
 ## Command-line tool `CLI`
 

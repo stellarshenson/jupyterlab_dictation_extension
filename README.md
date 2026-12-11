@@ -18,7 +18,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 ## Features
 
-- Speech to text: your words are written where you type, with no pause needed
+- Speech to text: your words are written where you type - a notebook cell or code editor, the terminal, a text input or textarea, or an editable field such as a chat message box - with no pause needed
 - Grey draft: words not yet final show in grey; only final text is written
 - Spoken punctuation: say comma, full stop or new line to write that mark
 - Spoken numbers and letters: a count is written as digits and spoken letters join into an acronym; a price stays words
@@ -37,7 +37,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 - Enhancers: optional LavaSR enhancer and VoiceFixer reference cleaning, each downloaded after licence acceptance; the voice models download at the same time
 - Voice commands: `jupyterlab-dictation voice` reports status, downloads models, speaks text and manages profiles
 - Profile portability: `voice profile export` writes a profile and its clip to one zip; `voice profile import` creates it on another machine
-- Style hint: a per-profile hint the assistant uses to phrase the speech; it never changes the literal text
+- Style hint: a per-profile hint the assistant uses to phrase the speech; it never changes the literal text, and `voice speak` with a styled profile speaks only text declared rephrased with `--style` or kept with `--keep-text`
 
 ## Requirements
 
