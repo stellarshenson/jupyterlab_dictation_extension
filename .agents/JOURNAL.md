@@ -524,3 +524,6 @@ This journal tracks substantive work on documents, diagrams, and documentation c
 
 189. **Task [Short] - Release 1.1.29** (v1.1.29): owner ran the release command after accepting the audio fix<br>
    **Result**: Ships journal entry 188 and the `DEF-VOICE-50-FIRST-WORD` acceptance log; no code change since 1.1.28. `CHANGELOG.md` section 1.1.29 added; `make publish` uploads to npm and PyPI.
+
+190. **Task - Release 1.1.30** (v1.1.30): owner ran the release command on a clean tree, no code change since 1.1.29<br>
+   **Result**: `make publish` raises the patch version from 1.1.29 to 1.1.30, rebuilds from the same sources and uploads to npm and PyPI; the wheel is then force-installed over the running lab. No code, test or dependency change since 1.1.29 and 0 open tracker items, so the bump only keeps the registries and the installed package aligned. `CHANGELOG.md` section 1.1.30 added.
