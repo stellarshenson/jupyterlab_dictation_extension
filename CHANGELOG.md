@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.29] - 2026-12-11
+
+### Changed
+
+- The defect register and the journal record the owner's acceptance of the audio extension's first-word fix after a live playback test; no code change
+
 ## [1.1.28] - 2026-12-11
 
 ### Added

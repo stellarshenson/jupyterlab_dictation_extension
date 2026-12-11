@@ -521,3 +521,6 @@ This journal tracks substantive work on documents, diagrams, and documentation c
 
 188. **Task - Owner accepted the audio first-word fix** (v1.1.28): live playback test of the audio extension's installed build<br>
    **Result**: The first tab refresh, at 17:39 CET, fell inside the audio session's `make install`, so the page loaded without the audio extension; `jupyterlab_audio player status --debug` showed "tabs: none listening" and the start gate refused both `voice speak` and `jupyterlab_audio player play`. After a second refresh, `jupyterlab-dictation voice speak --keep-text` at 18:11 played 3.7 s to 1 listening tab with 0 bytes dropped. The owner heard the first word and accepted the fix `DEF-SPEAK-43-RING-START`; logged on `DEF-VOICE-50-FIRST-WORD`. A tab refresh was enough, no restart; the fix is installed locally and not yet released.
+
+189. **Task [Short] - Release 1.1.29** (v1.1.29): owner ran the release command after accepting the audio fix<br>
+   **Result**: Ships journal entry 188 and the `DEF-VOICE-50-FIRST-WORD` acceptance log; no code change since 1.1.28. `CHANGELOG.md` section 1.1.29 added; `make publish` uploads to npm and PyPI.
