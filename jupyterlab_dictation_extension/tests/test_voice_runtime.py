@@ -1,5 +1,6 @@
 """The voice runtime: licence refusal, per-group status, downloads and the enhancer flag."""
 
+import base64
 import subprocess
 import sys
 import threading
@@ -11,6 +12,9 @@ import pytest
 from jupyterlab_dictation_extension.voice import CORE, ENHANCER, GROUPS, REFENHANCER
 from jupyterlab_dictation_extension.voice import runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
+
+from .test_voice_routes import wav_file
+from .test_voice_segments import pcm, quiet
 
 
 @pytest.fixture
@@ -227,14 +231,17 @@ def test_speak_with_the_enhancer_off_needs_only_the_core_files(data):
         (core / name).write_text("")
 
     def runner(request):
-        return {"id": request["id"], "ok": True, "path": "voice.wav", "seconds": 0.5}
+        return {
+            "id": request["id"], "ok": True,
+            "wav": base64.b64encode(wav_file(pcm(quiet(0.5)))).decode("ascii"), "seconds": 0.5,
+        }
 
     class Player:
-        def play(self, path, mode="queue"):
+        def play_bytes(self, data, mode="queue"):
             pass
 
     manager = VoiceManager(data, runner=runner)
-    assert manager.speak({"text": "Hello", "enhance": False}, Player())["path"] == "voice.wav"
+    assert manager.speak({"text": "Hello", "enhance": False}, Player())["seconds"] == 0.5
     with pytest.raises(RuntimeError, match="enhancer"):
         manager.speak({"text": "Hello"}, Player())
 

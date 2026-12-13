@@ -546,4 +546,11 @@ the jupyterlab-dictation command and its help text
   - root-cause: 2026-12-07T11:08:13Z @kj the keys list in cli.py:720-722 predates the punctuation setting
   - log: 2026-12-07T11:08:13Z @kj added
   - log: 2026-12-07T11:17:07Z @kj closed: fixed: punctuation line added to config --help keys
+- [x] `DEF-CLI-52-SKILL-BUDGET` **Skill line budget counts certificate lines** - MAJOR; pytest fails assert 30 < 30 after a certificate line, blocking make publish; cause: both skill tests count certificate lines against the 30-line budget; fix: count body lines only; `jupyterlab_dictation_extension/tests/test_skill.py`, `jupyterlab_dictation_extension/tests/test_cli.py`
+  - evidence: pytest test_skill.py test_cli.py 84 passed; SKILL.md body 27 under 30 with 3 certificate lines
+  - repro: add an improve-skill certificate line to SKILL.md, run pytest on the two skill tests
+  - test-tags: UNIT
+  - root-cause: 2026-12-13T17:53:56Z @kj the two skill tests count every line, and the improve-skill certificate rule appends one line on each run, so the third certificate pushes the file from 29 to 30 and the budget fails
+  - log: 2026-12-13T17:53:56Z @kj added
+  - log: 2026-12-13T17:58:11Z @kj closed: fixed: both skill tests count body lines only, certificate lines excluded
 

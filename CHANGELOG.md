@@ -2,6 +2,18 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.31] - 2026-12-13
+
+### Added
+
+- WAV retention settings: keep generated speech WAVs under the lab contents root, off by default, for 1 to 72 hours (72 by default)
+
+### Changed
+
+- A speech is streamed to the audio extension's player from memory by default, so no generated WAV is kept; a player without in-memory playback gets a temporary WAV under the contents root, deleted once the player has started it
+- Retained WAVs are pruned by age at the keep time; the previous 20-file rotation is removed
+- The shipped agent skill also triggers on "tell", "tell me", "say" and "speak" when the words are to be spoken aloud
+
 ## [1.1.30] - 2026-12-11
 
 ### Changed

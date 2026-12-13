@@ -909,7 +909,9 @@ examples:
         f"  language      the language spoken: {languages}\n"
         "  statusButton  true or false: the dictation button in the audio status section\n"
         "  punctuation   true or false: write the punctuation marks the model recognises in the speech\n"
-        "  stopPlayback  true or false: stop all audio playback when dictation starts",
+        "  stopPlayback  true or false: stop all audio playback when dictation starts\n"
+        "  retainWavs    true or false: keep generated speech WAVs under the lab contents root\n"
+        "  retainHours   1 to 72: hours a kept speech WAV stays before the sweep deletes it",
         "examples:\n  jupyterlab-dictation config\n  jupyterlab-dictation config statusButton false\n"
         f"  jupyterlab-dictation config model {ids[0]}",
     )

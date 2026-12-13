@@ -1,8 +1,12 @@
 """The voice package's presets, models, licence, defaults, profiles and status; no network or model load."""
 
+import base64
 import json
 import os
+import threading
+import time
 from datetime import datetime
+from pathlib import Path
 
 import av
 import onnxruntime
@@ -46,6 +50,39 @@ def stored_clip(data, clip):
 
 def clone(folder):
     return {"source": "clone", "clip": folder.name, "full": True}
+
+
+def speak_wav(seconds=1.0):
+    """A generated speech WAV as the worker would answer it."""
+    return wav_file(pcm(tone(seconds)))
+
+
+def saved_settings(data, **values):
+    """The user settings directory holding a saved dictation settings file, written as JSON5 with a trailing
+    comma so a reader of plain JSON fails."""
+    directory = data / "user-settings"
+    path = directory / "@stellarshenson" / "jupyterlab-dictation-extension" / "plugin.jupyterlab-settings"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = ",\n".join(f'  "{key}": {json.dumps(value)}' for key, value in values.items())
+    path.write_text("{\n" + body + ",\n}", "utf-8")
+    return directory
+
+
+def wav_answer(data, seconds=1.0):
+    """The worker's answer to a streaming speak: the WAV bytes, base64-encoded."""
+    def runner(request):
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": seconds}
+    return runner
+
+
+class StreamPlayer:
+    """The audio extension's player with in-memory playback."""
+
+    def __init__(self):
+        self.played = []
+
+    def play_bytes(self, data, mode="queue"):
+        self.played.append((data, mode))
 
 
 @pytest.fixture
@@ -314,74 +351,299 @@ def test_an_inline_new_clip_resolves_candidate_one_acc_voice_106_refmode(data):
     }
 
 
-def test_only_the_last_twenty_outputs_stay(data):
-    manager = VoiceManager(data)
+def test_a_speak_streams_the_wav_and_writes_no_file_acc_voice_233_outputs_nokeep(ready):
+    data = speak_wav()
+    requests = []
+    player = StreamPlayer()
+
+    def runner(request):
+        requests.append(request)
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.0}
+
+    manager = VoiceManager(ready, runner=runner)
+    answer = manager.speak({"text": "Hello", "preset": "alba"}, player)
+
+    assert requests[0]["memory"] is True
+    assert player.played == [(data, "queue")]
+    assert (answer["seconds"], answer["style"]) == (1.0, "neutral")
+    assert answer["path"].startswith("<stream wav 48000 Hz 1 ch 16 bit ")
+    assert list(ready.rglob("*.wav")) == []
+
+
+def test_the_fallback_deletes_its_temporary_wav_as_soon_as_playback_starts_acc_voice_233_outputs_nokeep(ready):
+    data = speak_wav()
+
+    class Player:
+        """The player without in-memory playback; it reports the fallback as playing at once."""
+        def __init__(self):
+            self.played = []
+            self.existed = False
+
+        def play(self, path, mode="queue"):
+            self.existed = os.path.isfile(path)
+            self.played.append(path)
+
+        def status(self):
+            entry = {"id": 1, "path": self.played[0], "position_s": 0.0}
+            return {"paused": False, "stopped": False, "playing": [entry], "queue": []}
+
+    player = Player()
+    manager = VoiceManager(ready, runner=wav_answer(data))
+    answer = manager.speak({"text": "Hello"}, player)
+
+    assert player.existed is True  # the file was there when the player took it
+    assert player.played == [answer["path"]]
+    assert answer["path"].startswith(str(manager.outputs() / "ephemeral-voice-"))
+    for _ in range(100):
+        if not Path(answer["path"]).exists():
+            break
+        time.sleep(0.02)
+    assert not Path(answer["path"]).exists()
+    assert list(manager.outputs().glob("*.wav")) == []
+
+
+def release_ends(player, quiet=5):
+    """Wait until the player's status has not been read for quiet ticks, so the release thread has ended."""
+    calls, still = 0, 0
+    for _ in range(200):
+        time.sleep(0.01)
+        if player.calls != calls:
+            calls, still = player.calls, 0
+        elif calls:
+            still += 1
+            if still == quiet:
+                return calls
+    raise AssertionError("the release thread did not end")
+
+
+def test_the_fallback_keeps_its_wav_when_the_wait_expires_with_it_still_queued_acc_voice_233_outputs_nokeep(
+    ready, monkeypatch
+):
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_POLL", 0.01)
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_WAIT", 0.05)
+
+    class Player:
+        """The player never starts the fallback: every poll still queues it."""
+
+        def __init__(self):
+            self.played, self.calls = [], 0
+
+        def play(self, path, mode="queue"):
+            self.played.append(path)
+
+        def status(self):
+            self.calls += 1
+            return {"paused": False, "stopped": False, "playing": [],
+                    "queue": [{"id": 1, "path": self.played[0]}]}
+
+    player = Player()
+    manager = VoiceManager(ready, runner=wav_answer(speak_wav()))
+    answer = manager.speak({"text": "Hello"}, player)
+
+    assert release_ends(player) > 0
+    assert Path(answer["path"]).is_file()  # the start sweep removes it, never the release thread
+
+
+def test_the_fallback_keeps_its_wav_when_a_status_read_raises_acc_voice_233_outputs_nokeep(ready, monkeypatch):
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_POLL", 0.01)
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_WAIT", 0.05)
+
+    class Player:
+        """The player is gone: every status read raises."""
+
+        def __init__(self):
+            self.played, self.calls = [], 0
+
+        def play(self, path, mode="queue"):
+            self.played.append(path)
+
+        def status(self):
+            self.calls += 1
+            raise RuntimeError("the player is gone")
+
+    player = Player()
+    manager = VoiceManager(ready, runner=wav_answer(speak_wav()))
+    answer = manager.speak({"text": "Hello"}, player)
+
+    assert release_ends(player) == 1  # the thread ended on the first failed read, not at the wait
+    assert Path(answer["path"]).is_file()
+
+
+def test_the_fallback_stays_one_poll_after_the_player_starts_it_acc_voice_233_outputs_nokeep(ready, monkeypatch):
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_POLL", 0.1)
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.RELEASE_WAIT", 1.0)
+
+    class Player:
+        """The player starts the WAV on the second poll and opens the file half a poll later."""
+
+        def __init__(self):
+            self.played, self.calls, self.opened = [], 0, None
+
+        def play(self, path, mode="queue"):
+            self.played.append(path)
+
+        def status(self):
+            self.calls += 1
+            if self.calls == 1:
+                return {"paused": False, "stopped": False, "playing": [],
+                        "queue": [{"id": 1, "path": self.played[0]}]}
+            if self.calls == 2:
+                threading.Thread(target=self.open, daemon=True).start()
+            return {"paused": False, "stopped": False, "playing": [{"id": 1, "path": self.played[0]}],
+                    "queue": []}
+
+        def open(self):
+            time.sleep(0.05)  # half a poll: the player needs the file after its queue dropped
+            self.opened = os.path.isfile(self.played[0])
+
+    player = Player()
+    manager = VoiceManager(ready, runner=wav_answer(speak_wav()))
+    answer = manager.speak({"text": "Hello"}, player)
+
+    for _ in range(100):
+        if not Path(answer["path"]).exists():
+            break
+        time.sleep(0.02)
+    assert player.opened is True  # the file was still there when the player opened it
+    assert not Path(answer["path"]).exists()
+
+
+def test_a_generated_wav_stays_under_the_contents_root_only_with_retention_acc_voice_228_outputs_root(ready):
+    data = speak_wav()
+
+    def runner(request):
+        if request.get("memory"):
+            return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.0}
+        path = ready / ".jupyterlab-dictation-voice" / "outputs" / f"voice-{request['id']}.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return {"id": request["id"], "ok": True, "path": str(path), "seconds": 1.0}
+
+    class Player:
+        def __init__(self):
+            self.played = []
+
+        def play(self, path, mode="queue"):
+            self.played.append((path, mode))
+
+        def play_bytes(self, wav, mode="queue"):
+            self.played.append((wav, mode))
+
+    # Retention off, the default: the speech is streamed and no file is written under the root.
+    manager = VoiceManager(ready, runner=runner)
+    manager.speak({"text": "Hello"}, Player())
+    assert list(ready.rglob("*.wav")) == []
+
+    # Retention on: the WAV is written under the contents root and stays.
+    manager = VoiceManager(ready, runner=runner, settings_dir=saved_settings(ready, retainWavs=True))
+    answer = manager.speak({"text": "Hello"}, Player())
+    kept = Path(answer["path"])
+    assert kept.is_file() and kept.parent == manager.outputs()
+    assert list(ready.rglob("*.wav")) == [kept]
+
+
+def test_the_settings_schema_carries_the_retention_switch_off_by_default_acc_voice_229_retain_switch():
+    schema = json.loads((Path(__file__).parents[2] / "schema" / "plugin.json").read_text("utf-8"))
+
+    assert schema["properties"]["retainWavs"]["type"] == "boolean"
+    assert schema["properties"]["retainWavs"]["default"] is False
+
+
+def test_the_settings_schema_caps_the_keep_time_at_72_hours_acc_voice_230_retain_hours():
+    schema = json.loads((Path(__file__).parents[2] / "schema" / "plugin.json").read_text("utf-8"))
+    hours = schema["properties"]["retainHours"]
+
+    assert (hours["type"], hours["default"], hours["minimum"], hours["maximum"]) == ("integer", 72, 1, 72)
+
+
+def test_the_sweep_prunes_retained_wavs_past_the_keep_time_acc_voice_231_retain_prune(ready):
+    manager = VoiceManager(ready, settings_dir=saved_settings(ready, retainWavs=True, retainHours=2))
     outputs = manager.outputs()
     outputs.mkdir(parents=True)
-    for index in range(21):
-        path = outputs / f"voice-{index}.wav"
-        path.write_text("")
-        os.utime(path, (index, index))
-    manager._keep()
-    assert len(list(outputs.glob("*.wav"))) == 20
-    assert not (outputs / "voice-0.wav").exists()
+    old, fresh = outputs / "voice-old.wav", outputs / "voice-fresh.wav"
+    old.write_text("")
+    fresh.write_text("")
+    then = time.time() - 3 * 3600
+    os.utime(old, (then, then))
+
+    manager.sweep()
+
+    assert fresh.is_file() and not old.exists()
 
 
-def test_the_player_state_keeps_the_wavs_it_still_holds(data):
-    manager = VoiceManager(data)
+def test_the_prune_keeps_a_retained_wav_the_player_holds_acc_voice_231_retain_prune(ready):
+    manager = VoiceManager(ready, settings_dir=saved_settings(ready, retainWavs=True, retainHours=1))
     outputs = manager.outputs()
     outputs.mkdir(parents=True)
-    for index in range(23):
-        path = outputs / f"voice-{index}.wav"
+    held, queued, old = (outputs / name for name in ("voice-held.wav", "voice-held-queued.wav", "voice-old.wav"))
+    then = time.time() - 2 * 3600
+    for path in (held, queued, old):
         path.write_text("")
-        os.utime(path, (index, index))
-    state = {
-        "paused": False, "stopped": False,
-        "playing": [{"id": 1, "path": str(outputs / "voice-0.wav"), "position_s": 0.0}],
-        "queue": [{"id": 2, "path": str(outputs / "voice-1.wav")}],
-    }
-    manager._keep(state)
-    assert (outputs / "voice-0.wav").exists() and (outputs / "voice-1.wav").exists()
-    assert not (outputs / "voice-2.wav").exists()  # unheld and past the newest twenty
+        os.utime(path, (then, then))
 
-    manager._keep()  # a player stub whose play() returns nothing prunes as before
-    assert len(list(outputs.glob("*.wav"))) == 20
+    def runner(request):
+        path = outputs / f"voice-{request['id']}.wav"
+        path.write_bytes(speak_wav())
+        return {"id": request["id"], "ok": True, "path": str(path), "seconds": 1.0}
+
+    class Player:
+        """The player answers its play() with the state it reports, as the audio extension's player does."""
+
+        def play(self, path, mode="queue"):
+            return {"paused": False, "stopped": False,
+                    "playing": [{"id": 1, "path": str(held)}], "queue": [{"id": 2, "path": str(queued)}]}
+
+    answer = manager.speak({"text": "Hello"}, Player())
+
+    assert held.is_file() and queued.is_file()  # expired, but the player holds them
+    assert not old.exists()  # expired and unheld
+    assert Path(answer["path"]).is_file()  # just written, so under the keep time
+
+
+def test_the_readme_states_the_wav_policy_acc_voice_232_readme_wavs():
+    readme = (Path(__file__).parents[2] / "README.md").read_text("utf-8")
+
+    assert "streamed to the audio extension's player from memory" in readme
+    assert "not kept by default" in readme
+    assert "deletes it once the player has started it" in readme
+    assert "`retainWavs`" in readme and "72 hours by default and at most 72" in readme
 
 
 def test_speak_sends_the_resolved_voice_and_plays_the_wav_acc_voice_111_playback(ready):
     requests = []
     played = []
-    path = str(ready / "voice.wav")
+    data = speak_wav()
 
     def runner(request):
         requests.append(request)
-        return {"id": request["id"], "ok": True, "path": path, "seconds": 1.5}
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.5}
 
     class Player:
-        def play(self, played_path, mode="queue"):
-            played.append((played_path, mode))
+        def play_bytes(self, wav, mode="queue"):
+            played.append((wav, mode))
 
     manager = VoiceManager(ready, runner=runner)
     answer = manager.speak({"text": "Hello", "preset": "alba", "speed": 1.5}, Player())
 
-    assert answer == {"path": path, "seconds": 1.5, "style": "neutral"}
+    assert (answer["seconds"], answer["style"]) == (1.5, "neutral")
+    assert answer["path"].startswith("<stream wav 48000 Hz 1 ch 16 bit ")
     assert (requests[0]["action"], requests[0]["text"]) == ("speak", "Hello")
     assert requests[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (requests[0]["speed"], requests[0]["enhance"]) == (1.5, True)
     assert "style" not in requests[0]
-    assert played == [(path, "queue")]
+    assert played == [(data, "queue")]
 
 
 def test_a_speak_names_the_style_that_applies_and_never_sends_it_to_the_worker_acc_voice_196_style_speak(ready):
     requests = []
-    path = str(ready / "voice.wav")
+    data = speak_wav()
 
     def runner(request):
         requests.append(request)
-        return {"id": request["id"], "ok": True, "path": path, "seconds": 1.5}
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.5}
 
     class Player:
-        def play(self, played_path, mode="queue"):
+        def play_bytes(self, wav, mode="queue"):
             pass
 
     manager = VoiceManager(ready, runner=runner)

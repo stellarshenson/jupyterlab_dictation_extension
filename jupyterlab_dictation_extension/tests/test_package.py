@@ -21,7 +21,7 @@ REMOVED = (
 def test_depends_on_audio_extension_acc_deps_23_audio():
     dependencies = tomllib.loads(PYPROJECT.read_text())["project"]["dependencies"]
 
-    assert "jupyterlab_audio_extension>=1.0.53,<2" in dependencies
+    assert "jupyterlab_audio_extension>=1.0.71,<2" in dependencies
 
 
 def test_runs_on_onnxruntime_without_torch_acc_model_54_onnx():

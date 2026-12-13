@@ -1,5 +1,6 @@
 """Reference enhancement: VoiceFixer cleans a clone voice's clip once, behind its own download and licence."""
 
+import base64
 import importlib
 import json
 import os
@@ -12,7 +13,9 @@ from jupyterlab_dictation_extension.voice import GROUPS, runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
 from jupyterlab_dictation_extension.voice.onnx.clone import read_wav
 
+from .test_voice_routes import wav_file
 from .test_voice_runtime import _wait
+from .test_voice_segments import pcm, quiet
 
 
 @pytest.fixture
@@ -40,6 +43,9 @@ class Player:
     def play(self, path, mode="queue"):
         pass
 
+    def play_bytes(self, data, mode="queue"):
+        pass
+
 
 def files(*groups):
     """Every file of the named groups on disk in the cache."""
@@ -59,7 +65,7 @@ def clip(data, worker=None):
     if worker is None:
         path.write_text("")
     else:
-        worker.write(path, 0.3 * np.sin(2 * np.pi * 220 * np.arange(24000) / 24000), 24000)
+        path.write_bytes(worker.wav_bytes(0.3 * np.sin(2 * np.pi * 220 * np.arange(24000) / 24000), 24000))
     return folder.name
 
 
@@ -125,7 +131,10 @@ def test_without_the_download_or_the_acceptance_the_speak_is_refused_acc_voice_1
 
     def runner(request):
         calls.append(request)
-        return {"id": request["id"], "ok": True, "path": "voice.wav", "seconds": 0.5}
+        return {
+            "id": request["id"], "ok": True,
+            "wav": base64.b64encode(wav_file(pcm(quiet(0.5)))).decode("ascii"), "seconds": 0.5,
+        }
 
     files("core")
     runtime.accept_licence()

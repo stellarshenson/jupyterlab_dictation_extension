@@ -507,14 +507,17 @@ Packages this extension needs at run time
 
 - log: 2026-11-22T11:19:00Z @kj category created
 
-- [x] `ACC-DEPS-23-AUDIO` **Depends on the audio extension** - HIGH; pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0.53, ceiling 2
-  - evidence: PyPI 1.0.53 is the newest of 9 releases and its wheel ships the AudioStatus slot and AudioSettings cards factory; pyproject.toml and test_package.py read jupyterlab_audio_extension>=1.0.53,<2; verifier accept; make test Jest 87, pytest 77
+- [x] `ACC-DEPS-23-AUDIO` **Depends on the audio extension** - HIGH; pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0.71, ceiling 2
+  - evidence: pyproject.toml and test_package.py read jupyterlab_audio_extension>=1.0.71,<2 and pytest test_package.py passes; the 1.0.71 floor comes from its play_bytes stream API
+  - mechanism: 2026-12-13T19:46:19Z @kj floor jupyterlab_audio_extension>=1.0.71,<2; 1.0.71 adds Player.play_bytes, the in-memory playback the WAV policy streams speech through; it still ships the AudioStatus slot and the AudioSettings cards factory the earlier floor covered
   - mechanism: 2026-11-27T07:55:56Z @kj floor jupyterlab_audio_extension>=1.0.53,<2; PyPI wheel 1.0.53 ships the AudioStatus slot (static/803.a898d685ec0c78c9.js: createToolbarFactory(c,r,"AudioStatus",...); schemas/@stellarshenson/jupyterlab-audio-extension/plugin.json: jupyter.lab.toolbars.AudioStatus) and the AudioSettings cards factory (createToolbarFactory(...,"AudioSettings","@stellarshenson/jupyterlab-audio-extension:cards",...); schemas/@stellarshenson/jupyterlab-audio-extension/cards.json: jupyter.lab.toolbars.AudioSettings); wheels 1.0.51, 1.0.49, 1.0.43 and 1.0.42 ship both, 1.0.5 and older ship neither; inspection log tmp/workflows/audio-floor/logs/wheel-inspection.json
-  - test: pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0.53,<2
+  - test: pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0.71,<2
   - log: 2026-11-22T11:19:00Z @kj added
   - log: 2026-11-27T07:56:06Z @kj edited test "pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0,<2" -> "pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0.53,<2"
   - log: 2026-11-27T08:28:23Z @kj closed
   - log: 2026-11-27T11:52:20Z @kj amended text "pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0, ceiling 2" -> "pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0.53, ceiling 2"
+  - log: 2026-12-13T19:46:19Z @kj edited text "pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0.53, ceiling 2" -> "pyproject.toml lists jupyterlab_audio_extension as a runtime dependency, floor 1.0.71, ceiling 2"; test "pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0.53,<2" -> "pytest test_package.py: read pyproject.toml dependencies, assert jupyterlab_audio_extension>=1.0.71,<2"; reason: streaming playback needs the player's play_bytes, shipped in audio extension 1.0.71
+  - log: 2026-12-13T19:46:26Z @kj edited evidence "PyPI 1.0.53 is the newest of 9 releases and its wheel ships the AudioStatus slot and AudioSettings cards factory; pyproject.toml and test_package.py read jupyterlab_audio_extension>=1.0.53,<2; verifier accept; make test Jest 87, pytest 77" -> "pyproject.toml and test_package.py read jupyterlab_audio_extension>=1.0.71,<2 and pytest test_package.py passes; the 1.0.71 floor comes from its play_bytes stream API"
 
 ## Microphone `AUDIO`
 
@@ -882,7 +885,7 @@ jupyterlab-dictation, the command-line tool that initialises, configures and res
   - log: 2026-11-24T18:28:45Z @kj added
   - log: 2026-11-24T19:20:43Z @kj mechanism recorded; reason: names the route and the tab side, which do not fit 50 words
   - log: 2026-11-25T10:58:28Z @kj closed
-- [x] `ACC-CLI-81-SKILL` **The CLI's help and its agent skill** - MEDIUM; jupyterlab-dictation --help and each subcommand's --help are complete enough to run every command from, as the jupyterlab-extension skill's references/cli-agent-skill.md requires; the agent skill .agents/skills/jupyterlab-dictation-extension/SKILL.md, under 30 lines, points at the help and ships in the wheel's shared-data; README names it
+- [x] `ACC-CLI-81-SKILL` **The CLI's help and its agent skill** - MEDIUM; jupyterlab-dictation --help and each subcommand's --help are complete enough to run every command from, as the jupyterlab-extension skill's references/cli-agent-skill.md requires; the agent skill .agents/skills/jupyterlab-dictation-extension/SKILL.md, under 30 body lines with its improve-skill certificate lines excluded, points at the help and ships in the wheel's shared-data; README names it
   - evidence: the skill is 16 lines and its statements hold against the code; the 0.1.41 wheel and the installed copy carry share/jupyter/agents/skills/jupyterlab-dictation-extension/SKILL.md byte-identically; every subcommand's --help names its flags and an example; 2 tests pass
   - mechanism: 2026-11-24T19:20:51Z @kj argparse: a help line per subcommand, the environment and exit codes in the top epilog, a description and an examples epilog per subcommand; .agents/skills/jupyterlab-dictation-extension/SKILL.md (16 lines) points at the help and holds the licence, reset, focus and microphone rules; the pyproject shared-data line ships it at share/jupyter/agents/skills/jupyterlab-dictation-extension
   - test: pytest test_cli.py - every subcommand's help names its flags and an example; the built wheel holds share/jupyter/agents/skills/jupyterlab-dictation-extension/SKILL.md
@@ -891,6 +894,7 @@ jupyterlab-dictation, the command-line tool that initialises, configures and res
   - log: 2026-11-24T19:20:43Z @kj mechanism recorded; reason: names the help layout, the skill and the wheel line, which do not fit 50 words
   - log: 2026-11-24T19:20:51Z @kj mechanism updated "2026-11-24T19:20:43Z @kj argparse: a help line per subcommand, the environment and exit codes in the top epilog, a description and an examples epilog per subcommand; .agents/skills/jupyterlab-dictation-extension/SKILL.md (13 lines) points at the help and holds the licence, reset, focus and microphone rules; the pyproject shared-data line ships it at share/jupyter/agents/skills/jupyterlab-dictation-extension" -> "argparse: a help line per subcommand, the environment and exit codes in the top epilog, a description and an examples epilog per subcommand; .agents/skills/jupyterlab-dictation-extension/SKILL.md (16 lines) points at the help and holds the licence, reset, focus and microphone rules; the pyproject shared-data line ships it at share/jupyter/agents/skills/jupyterlab-dictation-extension"; reason: names the help layout, the skill and the wheel line, which do not fit 50 words
   - log: 2026-11-25T10:58:28Z @kj closed
+  - log: 2026-12-13T17:53:55Z @kj amended text "jupyterlab-dictation --help and each subcommand's --help are complete enough to run every command from, as the jupyterlab-extension skill's references/cli-agent-skill.md requires; the agent skill .agents/skills/jupyterlab-dictation-extension/SKILL.md, under 30 lines, points at the help and ships in the wheel's shared-data; README names it" -> "jupyterlab-dictation --help and each subcommand's --help are complete enough to run every command from, as the jupyterlab-extension skill's references/cli-agent-skill.md requires; the agent skill .agents/skills/jupyterlab-dictation-extension/SKILL.md, under 30 body lines with its improve-skill certificate lines excluded, points at the help and ships in the wheel's shared-data; README names it"
 - [x] `ACC-CLI-98-TRANSCRIBE` **The CLI transcribes an audio or video file to a text file** - HIGH; jupyterlab-dictation transcribe FILE writes the transcript of any audio or video file ffmpeg reads - mp3, mp4, m4a, ogg and the rest - to a text file, with the chosen installed model
   - evidence: test_transcribes_a_file_to_a_text_file passes; real Bark and Nemotron runs wrote the clip text; pytest 119, Jest 108, lint exit 0
   - test: pytest jupyterlab_dictation_extension/tests/test_cli.py::test_transcribes_a_file_to_a_text_file
@@ -903,6 +907,13 @@ jupyterlab-dictation, the command-line tool that initialises, configures and res
   - log: 2026-12-02T11:59:06Z @kj edited test "pytest test_cli.py: transcribe - prints the transcript to stdout, writes --output, refuses empty stdin" -> "pytest jupyterlab_dictation_extension/tests/test_cli.py::test_standard_input_is_transcribed_and_printed_acc_cli_101_stdin, ::test_standard_input_with_output_writes_the_file_acc_cli_101_stdin, ::test_empty_standard_input_is_refused_acc_cli_101_stdin"
   - log: 2026-12-02T12:13:26Z @kj edited text "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the agent skill's recipes show the recording pipe rec -q - trim 0 10 | jupyterlab-dictation transcribe -" -> "jupyterlab-dictation transcribe - reads the audio or video from standard input; with no --output the transcript goes to standard output, with --output to that file; an empty standard input is refused; the skill shows the pipe rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -"
   - log: 2026-12-02T12:13:26Z @kj closed
+- [x] `ACC-CLI-226-SKILL-TRIGGERS` **Skill description names its speaking triggers** - HIGH; The shipped skill's description also matches tell, tell me, say and speak when the words are to be spoken aloud
+  - evidence: test_the_skill_description_names_the_speaking_triggers_acc_cli_226_skill_triggers passed in the 84-pass run of 2026-12-13
+  - test: pytest test_skill.py::test_the_skill_description_names_the_speaking_triggers_acc_cli_226_skill_triggers
+  - test-tags: UNIT
+  - log: 2026-12-13T17:53:55Z @kj added
+  - log: 2026-12-13T17:53:55Z @kj edited test "pytest test_skill.py: the description names the speaking triggers" -> "pytest test_skill.py::test_the_skill_description_names_the_speaking_triggers_acc_cli_226_skill_triggers"
+  - log: 2026-12-13T17:58:11Z @kj closed: met: trigger test added and passing
 
 ## Settings entry `ENTRY`
 
@@ -1764,4 +1775,50 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - test-tags: UNIT
   - log: 2026-12-11T09:52:18Z @kj added
   - log: 2026-12-11T11:54:54Z @kj closed; reason: the evidence carries the test and the four gate counts
+- [-] `ACC-VOICE-227-OUTPUTS-TEMP` **Voice outputs in the temp folder** - HIGH; generated speech WAVs are written under the system temp directory, not the lab contents root
+  - test: unit: speak with retention off, assert the output path is under tempfile.gettempdir()
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:09Z @kj added
+  - log: 2026-12-13T18:41:01Z @kj rejected: not possible: the audio player refuses every path outside the contents root; owner chose ephemeral files under the root instead (option 2, 2026-12-13)
+- [x] `ACC-VOICE-228-OUTPUTS-ROOT` **Contents root only with retention** - HIGH; a generated WAV is written under the lab contents root only with retention on, kept for the keep time; the default stream path writes no file, and the fallback file is gone as soon as playback starts
+  - evidence: test_a_generated_wav_stays_under_the_contents_root_only_with_retention_acc_voice_228_outputs_root passes; pytest 165 targeted and 439 full passed
+  - test: unit: speak with retention off, assert the file is deleted after playback starts; with it on, assert the WAV stays under the root
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:09Z @kj added
+  - log: 2026-12-13T18:41:01Z @kj amended text "a generated WAV is written under the lab contents root only when WAV retention is on; with retention off no file is written there" -> "with retention off a generated WAV is written under the lab contents root only for playback and deleted as soon as playback starts; with retention on it is kept under the root for the keep time"
+  - log: 2026-12-13T18:41:01Z @kj edited test "unit: speak with retention off, assert no file under the contents root; with it on, assert the WAV exists under the root" -> "unit: speak with retention off, assert the file is deleted after playback starts; with it on, assert the WAV stays under the root"
+  - log: 2026-12-13T18:42:26Z @kj amended text "with retention off a generated WAV is written under the lab contents root only for playback and deleted as soon as playback starts; with retention on it is kept under the root for the keep time" -> "a generated WAV is written under the lab contents root only with retention on, kept for the keep time; the default stream path writes no file, and the fallback file is gone as soon as playback starts"
+  - log: 2026-12-13T19:25:27Z @kj closed
+- [x] `ACC-VOICE-229-RETAIN-SWITCH` **Retention switch, off by default** - HIGH; the extension's config carries a WAV retention switch, off by default
+  - evidence: test_the_settings_schema_carries_the_retention_switch_off_by_default_acc_voice_229_retain_switch passes; pytest 165 targeted and 439 full passed
+  - test: unit: read the settings schema, assert the retention switch exists and defaults to off
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:09Z @kj added
+  - log: 2026-12-13T19:25:27Z @kj closed
+- [x] `ACC-VOICE-230-RETAIN-HOURS` **Keep time default 72 hours** - HIGH; the config carries the WAV keep time in hours, default 72 and maximum 72; a value above 72 is refused
+  - evidence: test_the_settings_schema_caps_the_keep_time_at_72_hours_acc_voice_230_retain_hours and test_config_refuses_a_keep_time_above_72_hours_acc_voice_230_retain_hours pass; pytest 165 targeted and 439 full passed
+  - test: unit: assert the schema default and maximum are 72; save 73 and assert refusal
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:09Z @kj added
+  - log: 2026-12-13T19:25:27Z @kj closed
+- [x] `ACC-VOICE-231-RETAIN-PRUNE` **Old WAVs pruned at the keep time** - MEDIUM; with retention on, generated WAVs older than the keep time are pruned
+  - evidence: test_the_sweep_prunes_retained_wavs_past_the_keep_time_acc_voice_231_retain_prune passes; pytest 165 targeted and 439 full passed
+  - test: unit: retention on, age a WAV past the keep time, run the sweep, assert it is gone
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:09Z @kj added
+  - log: 2026-12-13T19:25:27Z @kj closed
+- [x] `ACC-VOICE-232-README-WAVS` **README states the WAV policy** - LOW; README states that generated WAVs are not kept by default, the contents root location, and the retention setting with its 72 h cap
+  - evidence: test_the_readme_states_the_wav_policy_acc_voice_232_readme_wavs passes; pytest 165 targeted and 439 full passed
+  - test: read README.md, assert the three statements
+  - test-tags: UNIT
+  - log: 2026-12-13T18:25:10Z @kj added
+  - log: 2026-12-13T19:25:27Z @kj closed
+  - log: 2026-12-13T19:46:19Z @kj edited text "README states that generated WAVs are not kept by default, the temp folder location, and the retention setting with its 72 h cap" -> "README states that generated WAVs are not kept by default, the contents root location, and the retention setting with its 72 h cap"
+- [x] `ACC-VOICE-233-OUTPUTS-NOKEEP` **No WAV kept by default** - CRITICAL; with retention off and the setting at its default, the speech is streamed to the audio player; no generated WAV remains after playback, and the fallback path deletes its temporary file as soon as playback starts
+  - evidence: test_a_speak_streams_the_wav_and_writes_no_file_acc_voice_233_outputs_nokeep and test_the_fallback_deletes_its_temporary_wav_as_soon_as_playback_starts_acc_voice_233_outputs_nokeep pass; pytest 165 targeted and 439 full passed
+  - test: functional: speak with retention off, wait for playback to finish, assert no generated WAV under the temp folder or the contents root
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-13T18:25:13Z @kj added
+  - log: 2026-12-13T18:42:26Z @kj amended text "with retention off and the setting at its default, no generated WAV remains after the speech has played; the output is streamed or its temporary file is deleted" -> "with retention off and the setting at its default, the speech is streamed to the audio player; no generated WAV remains after playback, and the fallback path deletes its temporary file as soon as playback starts"
+  - log: 2026-12-13T19:25:24Z @kj closed
 

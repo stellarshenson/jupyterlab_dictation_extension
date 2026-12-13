@@ -46,7 +46,8 @@ def test_the_skill_keeps_the_help_rule_and_stays_short_acc_voice_118_skill():
     text = skill()
 
     assert "`jupyterlab-dictation --help`" in text and "`jupyterlab-dictation <command> --help`" in text
-    assert len(text.splitlines()) < 30
+    body = [line for line in text.splitlines() if not line.startswith("<!-- improved")]
+    assert len(body) < 30
 
 
 def test_the_skill_backs_up_and_moves_profiles_acc_voice_202_portability_docs():
@@ -91,3 +92,9 @@ def test_the_skill_writes_mathematics_in_latex_delimiters_acc_voice_207_math_ski
     assert "LaTeX inside dollar delimiters" in text
     assert "`$x^2 + y^2 = z^2$`" in text
     assert "math outside the delimiters is spoken as written" in text
+
+
+def test_the_skill_description_names_the_speaking_triggers_acc_cli_226_skill_triggers():
+    text = skill()
+    description = [line for line in text.splitlines() if line.startswith("description:")][0]
+    assert '"tell", "tell me", "say" or "speak" and the words are to be spoken aloud' in description

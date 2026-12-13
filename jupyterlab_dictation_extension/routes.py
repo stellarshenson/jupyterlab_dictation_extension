@@ -57,7 +57,8 @@ group's licence acceptance and answers 204; another group gets 400, and 409 whil
 speech or a voice preparation runs. POST
 voice/speak {"text": ...} with optional profile, preset, clip, candidate, full, describe, style, speed,
 pitch, enhance, normalise and ref_enhance fields hands the generated WAV to the audio extension's
-player and answers with its path, seconds and "style": the request's style hint, else the profile's
+player - streamed from memory by default, or kept under the contents root while WAV retention is on -
+and answers with its path, seconds and "style": the request's style hint, else the profile's
 stored hint, else "neutral"; the style is metadata and never reaches the speech model. Without that
 player it answers 503, and 409 while a group the request needs is not ready or the profile it uses
 is unconfigured. GET and PUT voice/defaults read and save the default voice and the
@@ -524,7 +525,7 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
             pass  # the browser has gone; nobody reads the frame
 
 
-def setup_route_handlers(web_app):
+def setup_route_handlers(web_app, user_settings_dir=None):
     base = url_path_join(web_app.settings["base_url"], "jupyterlab-dictation-extension")
     web_app.settings["event_logger"].register_event_schema(SCHEMA)
     models = {}
@@ -532,7 +533,11 @@ def setup_route_handlers(web_app):
     waits = set()
     contents = web_app.settings["contents_manager"]
     # only file-based contents managers carry delete_to_trash; jupyter_server's default is the trash
-    voice = VoiceManager(contents.root_dir, delete_to_trash=getattr(contents, "delete_to_trash", True))
+    voice = VoiceManager(
+        contents.root_dir,
+        delete_to_trash=getattr(contents, "delete_to_trash", True),
+        settings_dir=user_settings_dir,
+    )
     voice.sweep()
     web_app.add_handlers(".*$", [
         (url_path_join(base, "stream"), StreamHandler, {"models": models, "running": running, "waits": waits}),

@@ -3,10 +3,12 @@
 The manager starts it with `sys.executable -m jupyterlab_dictation_extension.voice.worker`.
 Paths come from the manager's environment variables: VOICE_CORE_DIR holds the core model files,
 VOICE_ENHANCER_DIR the enhancer, VOICE_REFENHANCER_DIR the VoiceFixer reference enhancer,
-VOICE_OUTPUT_DIR where the audio player reads the WAV. The worker imports the vendored ONNX
+VOICE_OUTPUT_DIR where a retained speech WAV is written. The worker imports the vendored ONNX
 runtime, with no torch and no venv. Logs go to stderr.
 """
 
+import base64
+import io
 import json
 import os
 import sys
@@ -41,14 +43,16 @@ def engine():
     return _engine
 
 
-def write(path, audio, rate):
-    """Write mono float32 audio as 16-bit PCM WAV at the given rate."""
+def wav_bytes(audio, rate):
+    """The mono float32 audio as a 16-bit PCM WAV in memory."""
     pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
-    with wave.open(str(path), "wb") as out:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(rate)
         out.writeframes(pcm)
+    return buffer.getvalue()
 
 
 def normalise(audio, rate):
@@ -77,7 +81,7 @@ def enhanced(path):
 
 def speak(request):
     """Generate the request's text in its voice, time-stretch, pitch-shift and normalise it, put the quiet lead-in
-    before it and save the WAV."""
+    before it and answer the WAV bytes, base64-encoded for a streaming request, or save the WAV for retention."""
     enhance = bool(request.get("enhance", True))
     voice = request["voice"]
     tts = engine()
@@ -102,9 +106,14 @@ def speak(request):
         audio = normalise(audio, rate)
     lead = np.random.default_rng(0).standard_normal(round(LEAD_IN_SECONDS * rate)) * 10 ** (LEAD_IN_DBFS / 20)
     audio = np.concatenate([lead.astype(np.float32), audio])
+    data = wav_bytes(audio, rate)
+    seconds = round(len(audio) / rate, 3)
+    if request.get("memory"):  # the default: the manager streams the bytes, so no file is written
+        return {"wav": base64.b64encode(data).decode("ascii"), "seconds": seconds}
+    OUTPUTS.mkdir(parents=True, exist_ok=True)
     path = OUTPUTS / f"voice-{uuid.uuid4().hex}.wav"
-    write(path, audio, rate)
-    return {"path": str(path), "seconds": round(len(audio) / rate, 3)}
+    path.write_bytes(data)
+    return {"path": str(path), "seconds": seconds}
 
 
 def prepare(request):
@@ -128,7 +137,6 @@ ACTIONS = {"speak": speak, "prepare": prepare}
 def main():
     # A print on stdout would corrupt the protocol, so the replies keep the real stdout.
     sys.stdout = sys.stderr
-    OUTPUTS.mkdir(parents=True, exist_ok=True)
     for line in sys.stdin:
         request = {}
         try:

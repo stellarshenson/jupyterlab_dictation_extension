@@ -23,7 +23,8 @@ classifiers = [
 ]
 dependencies = [
     "jupyter_server>=2.21,<3",
-    "jupyterlab_audio_extension>=1.0.53,<2",
+    "jupyterlab_audio_extension>=1.0.71,<2",
+    "json5>=0.12,<1",
     "onnxruntime>=1.32,<2",
     "brotli>=1.2,<2",
     "numpy>=2.5,<3",

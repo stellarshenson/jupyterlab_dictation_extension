@@ -1,6 +1,7 @@
 """The voice API: status, configure, speak, defaults, profiles and the clip upload, against a pytest-jupyter server."""
 
 import asyncio
+import base64
 import importlib
 import io
 import json
@@ -68,6 +69,9 @@ class Player:
     def play(self, path, mode="queue"):
         self.played.append((path, mode))
 
+    def play_bytes(self, data, mode="queue"):
+        self.played.append((data, mode))
+
 
 @pytest.fixture
 def player(ready, jp_serverapp):
@@ -79,14 +83,15 @@ def player(ready, jp_serverapp):
 
 @pytest.fixture
 def speaker(ready, monkeypatch):
-    """Stand in for the worker: record each speak request and answer with a WAV path; the preparation requests a
-    save starts are answered and not recorded."""
+    """Stand in for the worker: record each speak request and answer with the WAV bytes the default streaming
+    speak asks for; the preparation requests a save starts are answered and not recorded."""
     requests = []
+    data = wav_file(pcm(quiet(0.5), tone(1.0), quiet(0.5)))
 
     def run(self, request):
         if request["action"] == "speak":
             requests.append(request)
-        return {"id": request["id"], "ok": True, "path": str(ready / "voice.wav"), "seconds": 1.5}
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.5}
 
     monkeypatch.setattr(VoiceManager, "_run_worker", run)
     return requests
@@ -231,8 +236,11 @@ async def test_speak_plays_the_generated_wav_through_the_audio_player_acc_voice_
     )
 
     answer = json.loads(response.body)
-    assert answer == {"path": str(voice_data / "voice.wav"), "seconds": 1.5, "style": "neutral"}
-    assert player.played == [(answer["path"], "queue")]
+    assert (answer["seconds"], answer["style"]) == (1.5, "neutral")
+    assert answer["path"].startswith("<stream wav 48000 Hz 1 ch 16 bit ")
+    assert len(player.played) == 1
+    streamed, mode = player.played[0]
+    assert mode == "queue" and streamed == wav_file(pcm(quiet(0.5), tone(1.0), quiet(0.5)))
     assert (speaker[0]["action"], speaker[0]["text"]) == ("speak", "Hello")
     assert speaker[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (speaker[0]["speed"], speaker[0]["enhance"]) == (1.5, True)
@@ -808,7 +816,10 @@ async def test_a_model_reset_answers_409_while_a_download_or_a_speech_runs_acc_v
 
         def readline(self):
             release.wait(5)
-            return json.dumps({"id": self.id, "ok": True, "path": str(ready / "voice.wav")}) + "\n"
+            return json.dumps({
+                "id": self.id, "ok": True,
+                "wav": base64.b64encode(wav_file(pcm(quiet(1.0)))).decode("ascii"), "seconds": 1.0,
+            }) + "\n"
 
     monkeypatch.setattr(VoiceManager, "_start_worker", lambda self: Worker())
     request = asyncio.ensure_future(

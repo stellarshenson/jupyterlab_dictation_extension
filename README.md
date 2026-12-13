@@ -66,6 +66,12 @@ In Settings → Settings Editor → Dictation Extension:
 - **Dictation button in the audio status section** (`statusButton`) - on by default; off removes the status section button
 - **Punctuation recognition** (`punctuation`) - on by default; off writes no marks the model recognises and no automatic full stop at the end of a dictation, while spoken punctuation words still write their marks
 - **Stop playback on start** (`stopPlayback`) - on by default; a start of dictation stops every playing and paused file of the audio extension's player; off leaves playback running
+- **Keep generated WAVs** (`retainWavs`) - off by default; on keeps generated speech WAVs under the lab contents root
+- **Keep generated WAVs for (hours)** (`retainHours`) - the keep time in hours, 1 to 72 and 72 by default
+
+### Voice output
+
+A generated speech WAV is streamed to the audio extension's player from memory, so WAVs are not kept by default. If the installed player cannot play from memory, the extension writes a temporary WAV under the lab contents root, enqueues it and deletes it once the player has started it; a speech that never starts leaves the file to the next server start. With **Keep generated WAVs** (`retainWavs`) on, each WAV stays under `.jupyterlab-dictation-voice/outputs` in the lab contents root for the keep time: 72 hours by default and at most 72, and older WAVs are pruned when the server starts and after each kept speech.
 
 ## Command line
 

@@ -11,9 +11,12 @@ delete_to_trash setting. A save of a configured profile, whose model groups are 
 voice in the worker in the background, so its next speak prepares nothing (ACC-VOICE-173). A profile
 also carries an optional style hint, trimmed and at most STYLE_WORDS words; it is metadata, stored and
 listed but never sent to the worker (ACC-VOICE-195). A speak request names the style that applies: its
-own hint, else the profile's, else "neutral", and the answer carries it (ACC-VOICE-196).
+own hint, else the profile's, else "neutral", and the answer carries it (ACC-VOICE-196). A speak
+streams its WAV to the player from memory, so nothing is kept; with WAV retention on, the WAV stays
+under the contents root for the saved keep time instead (ACC-VOICE-228, ACC-VOICE-233).
 """
 
+import base64
 import io
 import json
 import logging
@@ -26,16 +29,22 @@ import sys
 import threading
 import time
 import uuid
+import wave
 from pathlib import Path
 
+import json5
 from send2trash import send2trash
 
 from . import CACHE, CLIPS, CORE, DEFAULT_PRESET, DEFAULTS, ENHANCER, LOG, PRESETS, PROFILES, REFENHANCER, data_dir
 from . import runtime
 from .media import RATE, cut, decode, segment, write
 
-OUTPUTS = ".jupyterlab-dictation-voice/outputs"  # under the contents root, where the player reads it
-KEEP = 20  # generated WAVs kept under OUTPUTS
+OUTPUTS = ".jupyterlab-dictation-voice/outputs"  # under the contents root, where the player reads a kept WAV
+EPHEMERAL = "ephemeral-voice-"  # the fallback WAV under OUTPUTS, deleted once its playback starts
+SETTINGS = Path("@stellarshenson") / "jupyterlab-dictation-extension" / "plugin.jupyterlab-settings"
+KEEP_HOURS = 72  # the default and the maximum of the WAV keep time
+RELEASE_POLL = 0.2  # seconds between player status reads while a fallback WAV waits to start
+RELEASE_WAIT = 300  # seconds; a playback that never starts leaves the file to the start sweep
 RECEIVED = "received"  # the uploaded file as received, in its clip folder
 CANDIDATES = "candidates.json"  # the candidate list of an upload, in its clip folder
 SWEEP_AGE = 3600  # seconds; the start sweep keeps a younger unsaved upload, which another server's user may be editing
@@ -56,14 +65,25 @@ def audio_file(folder, stem):
     return path if path.is_file() else folder / f"{stem}.wav"
 
 
+def _stream_name(data):
+    """The audio player's status name for a streamed WAV: '<stream wav 48000 Hz 1 ch 16 bit 1.400 s>'."""
+    with wave.open(io.BytesIO(data)) as audio:
+        rate = audio.getframerate()
+        return (
+            f"<stream wav {rate} Hz {audio.getnchannels()} ch {audio.getsampwidth() * 8} bit "
+            f"{audio.getnframes() / rate:.3f} s>"
+        )
+
+
 class VoiceManager:
     """The voice API's state: the files in the cache, the clips, the saved config and one worker process."""
 
-    def __init__(self, root_dir, runner=None, delete_to_trash=True):
+    def __init__(self, root_dir, runner=None, delete_to_trash=True, settings_dir=None):
         self.root_dir = Path(root_dir)
         self.data = data_dir()
         self.clips_dir = self.data / CLIPS
         self.delete_to_trash = delete_to_trash
+        self.settings_dir = Path(settings_dir) if settings_dir is not None else None
         self.runner = runner or self._run_worker
         self._worker = None
         self._lock = threading.Lock()  # one worker request at a time
@@ -227,16 +247,21 @@ class VoiceManager:
 
     def sweep(self):
         """At server start: remove the clip folders no profile and no saved default names, the uploads never saved,
-        once the newest file of the folder is SWEEP_AGE seconds old."""
+        once the newest file of the folder is SWEEP_AGE seconds old; remove the fallback WAVs a crash left behind
+        and the retained WAVs older than the keep time."""
         try:
             referenced = self._referenced()
         except ValueError:
             log.warning("voice clips not swept: the profiles or defaults file is not valid JSON")
-            return  # an unreadable file may name any clip, so none is removed
-        cutoff = time.time() - SWEEP_AGE
-        old = {folder.name for folder in self.clips_dir.glob("*") if folder.is_dir()
-               and max(path.stat().st_mtime for path in (folder, *folder.iterdir())) < cutoff}
-        self._remove_clips(old - referenced)
+            referenced = None  # an unreadable file may name any clip, so none is removed
+        if referenced is not None:
+            cutoff = time.time() - SWEEP_AGE
+            old = {folder.name for folder in self.clips_dir.glob("*") if folder.is_dir()
+                   and max(path.stat().st_mtime for path in (folder, *folder.iterdir())) < cutoff}
+            self._remove_clips(old - referenced)
+        for path in self.outputs().glob(f"{EPHEMERAL}*.wav"):
+            path.unlink(missing_ok=True)  # a fallback lives only during its playback; a restart ends playback
+        self._prune(self._retention()[1])
 
     def _referenced(self):
         """The clip ids the saved defaults and the profiles name."""
@@ -338,20 +363,43 @@ class VoiceManager:
         }
 
     def speak(self, payload, player):
-        """Generate the text in the resolved voice and hand the WAV to the audio extension's player; the answer
-        carries the style the speech is rephrased in (ACC-VOICE-196)."""
+        """Generate the text in the resolved voice and hand the WAV to the audio extension's player: streamed from
+        memory by default, so nothing is kept (ACC-VOICE-233), or kept under the contents root for the keep time
+        with WAV retention on (ACC-VOICE-228). The answer carries the style the speech is rephrased in
+        (ACC-VOICE-196)."""
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("the text to speak is empty")
         resolved = self.resolve(payload)  # an unconfigured profile is refused whatever the model's state
         self._check(resolved)
         style = resolved.pop("style")  # for the caller, never for the worker
-        answer = self.runner({"id": uuid.uuid4().hex, "action": "speak", "text": text, **resolved})
+        retain, hours = self._retention()
+        request = {"id": uuid.uuid4().hex, "action": "speak", "text": text, **resolved}
+        if not retain:
+            request["memory"] = True  # the default stream path writes no WAV at all
+        answer = self.runner(request)
         if not answer.get("ok"):
             raise RuntimeError(answer.get("error") or "the voice worker failed")
-        path = answer["path"]
-        state = player.play(path)
-        self._keep(state)
+        if retain:
+            path = answer["path"]
+            state = player.play(path)
+            self._prune(hours, state)
+            return {"path": path, "seconds": answer.get("seconds"), "style": style}
+        data = base64.b64decode(answer["wav"])
+        if hasattr(player, "play_bytes"):
+            player.play_bytes(data)
+            path = _stream_name(data)
+        else:
+            ephemeral = self.outputs() / f"{EPHEMERAL}{uuid.uuid4().hex}.wav"
+            ephemeral.parent.mkdir(parents=True, exist_ok=True)
+            ephemeral.write_bytes(data)
+            try:
+                player.play(str(ephemeral))
+            except Exception:
+                ephemeral.unlink(missing_ok=True)
+                raise
+            self._release(player, str(ephemeral))
+            path = str(ephemeral)
         return {"path": path, "seconds": answer.get("seconds"), "style": style}
 
     @staticmethod
@@ -374,15 +422,63 @@ class VoiceManager:
         """The contents-root directory whose WAVs the audio extension plays."""
         return self.root_dir / OUTPUTS
 
-    def _keep(self, state=None):
-        """Drop all but the last generated WAVs, except the ones the player's state still holds."""
+    def _retention(self):
+        """The saved WAV retention switch and its keep time in hours; an absent file or key means off and 72 hours."""
+        saved = {}
+        if self.settings_dir is not None:
+            path = self.settings_dir / SETTINGS
+            try:
+                saved = json5.loads(path.read_text("utf-8")) if path.is_file() else {}
+            except (OSError, ValueError) as error:
+                log.warning("voice WAV retention settings not read: %s", error)
+        keep = saved.get("retainHours", KEEP_HOURS)
+        try:
+            keep = min(max(float(keep), 1), KEEP_HOURS)
+        except (TypeError, ValueError):
+            keep = KEEP_HOURS
+        return saved.get("retainWavs") is True, keep
+
+    def _prune(self, hours, state=None):
+        """Delete retained WAVs older than the keep time, never one the player holds in its playing or queue list;
+        with no state, as at server start, the keep time is the only rule (ACC-VOICE-231)."""
+        cutoff = time.time() - hours * 3600
         held = set()
         if state is not None:
             held = {os.path.realpath(entry["path"]) for entry in state["playing"] + state["queue"]}
-        files = sorted(self.outputs().glob("*.wav"), key=lambda path: path.stat().st_mtime, reverse=True)
-        for path in files[KEEP:]:
-            if os.path.realpath(path) not in held:
-                path.unlink()
+        for path in self.outputs().glob("voice-*.wav"):
+            try:
+                if path.stat().st_mtime < cutoff and os.path.realpath(path) not in held:
+                    path.unlink()
+            except OSError:
+                pass
+
+    def _release(self, player, path):
+        """Delete a fallback WAV one poll after a status read saw the path leave the player's queue; the poll
+        sleep gives paplay the same start grace the player keeps for it, since the queue drops before the file is
+        opened. A status read that raises, and a wait that expires with the path still queued, end the thread and
+        leave the file to the start sweep."""
+        def release():
+            deadline = time.time() + RELEASE_WAIT
+            while time.time() < deadline:
+                try:
+                    queued = any(
+                        os.path.realpath(entry["path"]) == os.path.realpath(path)
+                        for entry in player.status()["queue"]
+                    )
+                except Exception:  # the player answered nothing; the start sweep removes the file
+                    return
+                if not queued:
+                    time.sleep(RELEASE_POLL)
+                    break
+                time.sleep(RELEASE_POLL)
+            else:
+                return  # the wait expired with the path still queued; the start sweep removes the file
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+        threading.Thread(target=release, daemon=True).start()
 
     @staticmethod
     def _write(path, value):
@@ -515,7 +611,6 @@ class VoiceManager:
         if not runtime.status()["usable"]:
             raise RuntimeError("the voice model is not ready")
         outputs = self.outputs()
-        outputs.mkdir(parents=True, exist_ok=True)
         log = self.data / LOG
         log.parent.mkdir(parents=True, exist_ok=True)
         env = {

@@ -72,6 +72,20 @@
       "title": "Stop playback on start",
       "description": "Stop all audio playback when dictation starts.",
       "default": true
+    },
+    "retainWavs": {
+      "type": "boolean",
+      "title": "Keep generated WAVs",
+      "description": "Keep generated speech WAVs under the lab contents root.",
+      "default": false
+    },
+    "retainHours": {
+      "type": "integer",
+      "title": "Keep generated WAVs for (hours)",
+      "description": "Hours to keep a generated speech WAV before the sweep deletes it.",
+      "default": 72,
+      "minimum": 1,
+      "maximum": 72
     }
   },
   "additionalProperties": false

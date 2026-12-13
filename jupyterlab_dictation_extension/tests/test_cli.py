@@ -3,6 +3,7 @@ pytest-jupyter server. A fake `jupyter` first on PATH lists the servers; each co
 test server answers on the test's own event loop."""
 
 import asyncio
+import base64
 import io
 import json
 import os
@@ -265,7 +266,7 @@ async def test_a_failed_or_ended_init_exits_non_zero_acc_cli_76_init(lab, capsys
 # ---- ACC-CLI-77-CONFIG ----
 
 
-async def test_config_prints_the_five_settings_acc_cli_77_config(lab, capsys):
+async def test_config_prints_the_settings_acc_cli_77_config(lab, capsys):
     code, out, err = await run(capsys, "config")
 
     assert code == 0, err
@@ -275,6 +276,8 @@ async def test_config_prints_the_five_settings_acc_cli_77_config(lab, capsys):
         'language: "en"',
         "punctuation: true",
         "stopPlayback: true",
+        "retainWavs: false",
+        "retainHours: 72",
     ]
 
 
@@ -300,6 +303,18 @@ async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_
     with pytest.raises(SystemExit) as refused:
         cli.main(["config", "model"])
     assert refused.value.code == 2 and "config takes KEY VALUE, or nothing" in capsys.readouterr().err
+
+
+async def test_config_refuses_a_keep_time_above_72_hours_acc_voice_230_retain_hours(lab, capsys, jp_fetch):
+    code, out, err = await run(capsys, "config", "retainHours", "73")
+
+    assert code == 1
+    assert "73 is greater than the maximum of 72" in err and "config --help" in err
+    assert "retainHours" not in json.loads((await jp_fetch(*SETTINGS)).body)["settings"]
+
+    code, out, err = await run(capsys, "config", "retainHours", "72")
+    assert code == 0, err
+    assert (await saved(jp_fetch))["retainHours"] == 72
 
 
 async def test_config_takes_only_the_languages_of_the_chosen_model_acc_model_89_langfit(
@@ -537,7 +552,8 @@ def test_the_skill_points_at_the_help_and_ships_in_the_wheel_acc_cli_81_skill():
     )
     assert re.search(r"^name: jupyterlab-dictation-extension$", skill, re.MULTILINE)
     assert "`jupyterlab-dictation --help`" in skill and "`jupyterlab-dictation <command> --help`" in skill
-    assert len(skill.splitlines()) < 30
+    body = [line for line in skill.splitlines() if not line.startswith("<!-- improved")]
+    assert len(body) < 30
 
 
 # ---- ACC-CLI-98-TRANSCRIBE ----
@@ -831,14 +847,15 @@ def voice_download(voice_data, monkeypatch):
 
 @pytest.fixture
 def voice_runner(voice_ready, monkeypatch):
-    """Stand in for the worker: record each speak request and answer with a WAV path, the preparation requests a
-    save starts unrecorded; patched before the server starts."""
+    """Stand in for the worker: record each speak request and answer with the WAV bytes the default streaming
+    speak asks for, the preparation requests a save starts unrecorded; patched before the server starts."""
     requests = []
+    data = wav_file(pcm(quiet(0.5), tone(1.0), quiet(0.5)))
 
     def run(self, request):
         if request["action"] == "speak":
             requests.append(request)
-        return {"id": request["id"], "ok": True, "path": str(voice_ready / "voice.wav"), "seconds": 1.0}
+        return {"id": request["id"], "ok": True, "wav": base64.b64encode(data).decode("ascii"), "seconds": 1.0}
 
     monkeypatch.setattr(VoiceManager, "_run_worker", run)
     return requests
@@ -850,9 +867,13 @@ def voice_player(voice_ready, jp_serverapp):
     class Player:
         def __init__(self):
             self.played = []
+            self.streamed = []
 
         def play(self, path, mode="queue"):
             self.played.append((path, mode))
+
+        def play_bytes(self, data, mode="queue"):
+            self.streamed.append((data, mode))
 
     player = Player()
     jp_serverapp.web_app.settings["audio_capture_player"] = player
@@ -939,7 +960,10 @@ async def test_voice_speak_uses_the_profile_and_the_flag_overrides_acc_voice_117
     code, out, err = await run(capsys, "voice", "speak", "--profile", "chat-42", "--text", "Hello", "--json")
 
     assert code == 0, err
-    assert json.loads(out) == {"path": str(voice_ready / "voice.wav"), "seconds": 1.0, "style": "neutral"}
+    answer = json.loads(out)
+    assert (answer["seconds"], answer["style"]) == (1.0, "neutral")
+    assert answer["path"].startswith("<stream wav 48000 Hz 1 ch 16 bit ")
+    assert len(voice_player.streamed) == 1
     assert voice_runner[0]["voice"] == {"type": "preset", "name": "alba"}
     assert (voice_runner[0]["speed"], voice_runner[0]["enhance"]) == (1.2, False)
 
