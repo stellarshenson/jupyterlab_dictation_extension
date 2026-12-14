@@ -2,6 +2,22 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.35] - 2026-12-14
+
+### Added
+
+- Continue switch (`terminalFinishContinue`, on by default) in the Transcription card and schema: when on, dictation keeps listening after the finishing phrase runs the command and the next command starts on a fresh line; off finishes dictation as before
+- The terminal finishing phrase matches when spoken with commas, other punctuation or any capitalisation, and when the phrase setting itself carries punctuation or capitals
+- Switching the Send transcription for execution switch off disables and dims the Phrase field, Key to send dropdown and Continue switch below it; switching it back on enables them
+
+### Changed
+
+- The Send transcription for execution section in the Transcription card shows the new switch after the Key to send row; `jupyterlab-dictation config --help` names every finishing phrase setting and says the phrase sends the finishing key rather than pressing Enter
+
+### Fixed
+
+- A finishing phrase sent with the continue switch on no longer sends a second key when Enter stops dictation while the phrase is held, and the server's standalone end-mark full stop is not typed into the terminal after a continue-on phrase
+
 ## [1.1.34] - 2026-12-14
 
 ### Fixed

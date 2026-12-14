@@ -27,7 +27,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 - Download and Reset: Download opens the initialisation dialog; Reset deletes a model's files
 - No top-bar button: the top bar and the View menu hold no dictation item
 - Any-key stop: any key press stops dictation; Enter then reaches the place you type
-- Terminal finishing phrase: say the configured phrase as the last words in a terminal to press Enter and finish dictation; the phrase is not written
+- Terminal finishing phrase: in the Transcription card under Send transcription for execution, an enable switch, a key from Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, and a continue switch on by default; say the configured phrase as the last words in a terminal to send the key and run the command, and the phrase is not written; the phrase matches with commas, other punctuation and any capitalisation; dictation continues after the phrase unless the continue switch is off; switching the Send transcription for execution switch off disables and dims the Phrase, Key to send and Continue controls below it
 - Configurable keys: change the binding in Settings → Keyboard Shortcuts
 - Floating panel: while dictation runs, a red panel shows a timer and a stop button
 - One microphone path: audio comes only from `jupyterlab_audio_extension`
@@ -69,7 +69,10 @@ In Settings → Settings Editor → Dictation Extension:
 - **Stop playback on start** (`stopPlayback`) - on by default; a start of dictation stops every playing and paused file of the audio extension's player; off leaves playback running
 - **Keep generated WAVs** (`retainWavs`) - off by default; on keeps generated speech WAVs under the lab contents root
 - **Keep generated WAVs for (hours)** (`retainHours`) - the keep time in hours, 1 to 72 and 72 by default
-- **Terminal finishing phrase** (`terminalFinishPhrase`) - empty by default; when set, its words as the last words of terminal dictation press Enter and finish dictation, and the phrase itself is not written
+- **Send transcription for execution** (`terminalFinishPhrase`) - empty by default; when set, its words as the last words of terminal dictation send the finishing key and run the command, and the phrase itself is not written; dictation continues unless the continue switch is off; with the enable switch off, the Phrase, Key to send and Continue controls below it are disabled and dimmed
+- **Terminal finishing key** (`terminalFinishKey`) - the key sent after the finishing phrase: `enter` by default, `shift+enter`, `ctrl+enter` or `cmd+enter`
+- **Enable terminal finishing phrase** (`terminalFinishEnabled`) - on by default; off keeps the phrase saved and types it as ordinary text without sending a key
+- **Continue transcription after the finishing phrase** (`terminalFinishContinue`) - on by default; when on, dictation continues after the finishing phrase runs the command; off finishes dictation as before
 
 ### Voice output
 

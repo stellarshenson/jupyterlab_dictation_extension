@@ -145,8 +145,40 @@ describe('schema/plugin.json', () => {
       .terminalFinishPhrase;
     expect(phrase).toMatchObject({
       type: 'string',
+      title: 'Send transcription for execution',
+      description:
+        'Phrase that sends the terminal command at the end of dictation.',
       default: ''
     });
-    expect(phrase.title).toBeTruthy();
+  });
+
+  it('ACC-TEXT-239-FINISH-KEY: the terminal finishing key is an enum of Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, enter by default', () => {
+    const key = (schema.properties as Record<string, any>).terminalFinishKey;
+    expect(key).toMatchObject({
+      type: 'string',
+      enum: ['enter', 'shift+enter', 'ctrl+enter', 'cmd+enter'],
+      default: 'enter'
+    });
+  });
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: the terminal finishing phrase enable setting is a boolean, on by default', () => {
+    const enabled = (schema.properties as Record<string, any>)
+      .terminalFinishEnabled;
+    expect(enabled).toMatchObject({
+      type: 'boolean',
+      default: true
+    });
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: the continue-after-phrase setting is a boolean, on by default, with its title and description', () => {
+    const cont = (schema.properties as Record<string, any>)
+      .terminalFinishContinue;
+    expect(cont).toMatchObject({
+      type: 'boolean',
+      default: true,
+      title: 'Continue transcription after the finishing phrase',
+      description:
+        'When on, dictation continues after the finishing phrase runs the command.'
+    });
   });
 });

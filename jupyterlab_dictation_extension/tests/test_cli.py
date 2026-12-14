@@ -279,6 +279,9 @@ async def test_config_prints_the_settings_acc_cli_77_config(lab, capsys):
         "retainWavs: false",
         "retainHours: 72",
         'terminalFinishPhrase: ""',
+        'terminalFinishKey: "enter"',
+        "terminalFinishEnabled: true",
+        "terminalFinishContinue: true",
     ]
 
 

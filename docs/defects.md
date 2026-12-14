@@ -341,6 +341,20 @@ The extension's entry in the Settings Editor list
   - root-cause: 2026-12-14T11:19:59Z @kj TranscriptionCard in src/card.ts renders only the model list and the language select; the setting was added to schema/plugin.json, which feeds the Settings Editor, not the card
   - log: 2026-12-14T11:19:59Z @kj added
   - log: 2026-12-14T11:41:26Z @kj closed
+- [x] `DEF-ENTRY-54-PHRASE-UI` **Terminal finishing phrase controls are unclear** - MEDIUM; the Transcription card shows a bare grey label and empty input with no description, tooltip, key choice or enable control; the owner cannot tell what the phrase does or how to turn it off
+  - evidence: Card reworked per mockup comments: title Send transcription for execution, short description, label and field tooltips without info icons, enable switch and key dropdown; Jest 260 and Galata 175 passed 0 failed; gates run wf_a36a0159-a95.
+  - repro: open the audio settings panel from the gear; the Transcription card under the models shows Terminal finishing phrase with an empty input and no help
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-14T12:06:13Z @kj the phrase field was added as one plain audio row without description, tooltip, key choice or enable switch
+  - log: 2026-12-14T12:06:13Z @kj added
+  - log: 2026-12-14T12:40:29Z @kj closed
+- [x] `DEF-ENTRY-55-SWITCH-DISABLED` **Settings below the Send transcription for execution switch stay enabled when it is off** - MEDIUM; When the Send transcription for execution switch is switched off in the Transcription card, the Phrase field, Key to send dropdown and Continue after phrase switch below it stay enabled and bright; expected them visibly disabled and dimmed, with the switch still usable to turn back on
+  - evidence: Card reworked: enable switch off disables and dims Phrase input, Key to send select and Continue switch; switch stays usable; Jest 282, targeted Galata 13/13, full Galata 178 passed 0 failed; gates wf_cc32a294-b51.
+  - repro: open the audio settings panel, set a phrase, switch Send transcription for execution off; the controls below do not grey out or disable
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-14T15:26:43Z @kj src/card.ts disables the section controls from the empty-phrase state instead of the terminalFinishEnabled setting
+  - log: 2026-12-14T15:26:43Z @kj added
+  - log: 2026-12-14T15:59:09Z @kj closed
 
 ## Voice generation `VOICE`
 

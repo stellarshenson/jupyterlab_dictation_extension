@@ -713,6 +713,48 @@ Where the transcribed text is written
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-14T11:19:59Z @kj added
   - log: 2026-12-14T11:41:26Z @kj closed
+- [x] `ACC-TEXT-239-FINISH-KEY` **The finishing key is chosen from a dropdown** - HIGH; the key sent after the finishing phrase is a setting chosen in the Transcription card and Settings Editor: Enter by default, Shift+Enter, Ctrl+Enter and Cmd+Enter; the chosen sequence is written to the terminal input
+  - evidence: jlpm jest 260 passed incl dictation.spec ACC-TEXT-239-FINISH-KEY; targeted Galata 10/10 and full Galata 175 passed 0 failed incl text.spec shift+enter and enter stdin capture tests and statusbar.spec dropdown test; gates run wf_a36a0159-a95.
+  - test: unit: schema terminalFinishKey enum enter, shift+enter, ctrl+enter, cmd+enter, default enter; card dropdown shows and saves; finish sends each sequence; functional: panel dropdown saves and the phrase sends it
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T12:06:13Z @kj added
+  - log: 2026-12-14T12:40:24Z @kj closed
+- [x] `ACC-TEXT-240-FINISH-TOGGLE` **The finishing phrase can be switched off** - HIGH; the finishing phrase has an enable switch in the Transcription card and the schema, on by default; when off the phrase is dictated as ordinary text and no key is sent; the saved phrase stays
+  - evidence: jlpm jest 260 passed incl schema, card and dictation ACC-TEXT-240-FINISH-TOGGLE tests; targeted Galata 10/10 and full Galata 175 passed 0 failed incl statusbar.spec toggle test; gates run wf_a36a0159-a95.
+  - test: unit: schema boolean terminalFinishEnabled default true; card switch saves; off writes the phrase words with no key and no stop; functional: panel switch saves and controls the phrase
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T12:06:13Z @kj added
+  - log: 2026-12-14T12:40:25Z @kj closed
+- [x] `ACC-TEXT-241-FINISH-HELP` **The finishing phrase controls are clear and have tooltips** - MEDIUM; the Transcription card's finishing phrase controls carry a short description, the title Send transcription for execution, and tooltips on the labels and fields (no separate info icons) explaining what the phrase does and where the key goes; the field, key dropdown and switch are labelled and styled like the card
+  - evidence: jlpm jest 260 passed incl card.spec ACC-TEXT-241-FINISH-HELP; targeted Galata 10/10 and full Galata 175 passed 0 failed incl statusbar.spec title, description, tooltip, label and bounds test; gates run wf_a36a0159-a95.
+  - test: unit: card tests check title, description, tooltip title attributes and labels; functional: panel card shows description and tooltips and has no overflow
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T12:06:14Z @kj added
+  - log: 2026-12-14T12:12:23Z @kj amended text "the Transcription card's finishing phrase controls carry clear wording, a short description and tooltips explaining what the phrase does and where the key goes; the field, key dropdown and switch are labelled and styled like the card" -> "the Transcription card's finishing phrase controls carry a short description, the title Send transcription for execution, and tooltips on the labels and fields (no separate info icons) explaining what the phrase does and where the key goes; the field, key dropdown and switch are labelled and styled like the card"
+  - log: 2026-12-14T12:40:27Z @kj closed
+- [x] `ACC-TEXT-242-FINISH-VARIANT` **Finishing phrase matches punctuation and capitalisation variants** - HIGH; the terminal finishing phrase matches when spoken with different punctuation such as a comma and with different capitalisation; the phrase setting itself may also carry punctuation or capitals
+  - evidence: Jest 281 passed incl text.spec ACC-TEXT-242-FINISH-VARIANT (comma, punctuation, capitalisation, punctuated setting); full Galata 178 passed 0 failed; make test Jest 281, pytest 444, auth pass; review SHIP round 3; gates wf_4e031a7c-90e.
+  - test: unit: finishPhrase matches Please, execute command. and a capitalised or punctuated phrase setting; dictation ending in the phrase with comma and capitals sends the key and drops the phrase
+  - test-tags: UNIT
+  - log: 2026-12-14T13:58:06Z @kj added
+  - log: 2026-12-14T15:21:04Z @kj closed
+- [x] `ACC-TEXT-243-FINISH-CONTINUE` **Transcription continues after the finishing phrase** - HIGH; a switch in the Transcription card and schema, on by default; when on, after the finishing phrase runs the command, dictation keeps listening and does not stop; when off the phrase finishes dictation as before; the saved switch persists
+  - evidence: Jest 281 passed incl dictation, card and schema ACC-TEXT-243-FINISH-CONTINUE (on sends key once and keeps listening, off stops, focus sent-hold cases); targeted Galata 13/13 and full Galata 178 passed 0 failed; make test green; review SHIP round 3.
+  - test: unit: schema boolean terminalFinishContinue default true; card switch saves; on sends the key once without stopping; off stops as before; functional: panel switch and the phrase sends the key while dictation continues
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T14:00:03Z @kj added
+  - log: 2026-12-14T15:21:04Z @kj closed
+- [x] `ACC-TEXT-244-FINISH-DISABLED` **Settings below the Send transcription for execution switch are disabled visually when it is off** - MEDIUM; when the Send transcription for execution switch is off, the settings below it, the Phrase field, Key to send dropdown and Continue after phrase switch, are disabled visually and cannot be changed; the switch stays usable to turn back on; when it is on those controls enable
+  - evidence: Jest 282 passed incl card ACC-TEXT-244-FINISH-DISABLED; targeted Galata 13/13 and full Galata 178 passed 0 failed incl statusbar.spec switch-off test; gates wf_cc32a294-b51; fix verified wf_18d125d7-3ff.
+  - test: unit: card disables Phrase input, Key to send select and Continue switch when terminalFinishEnabled is false and enables them when true; functional: panel shows those controls disabled and dimmed with the switch off and enabled with it on
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T14:25:53Z @kj added
+  - log: 2026-12-14T15:21:05Z @kj closed
+  - log: 2026-12-14T15:27:00Z @kj amended title "Finishing phrase controls are disabled visually when the phrase is unset" -> "Settings below the Send transcription for execution switch are disabled vertically when it is off"; text "when terminalFinishPhrase is empty the other controls of the Send transcription for execution section, the enable switch, Key to send dropdown and Continue after phrase switch, are disabled visually and cannot be changed; the Phrase field stays editable; when a phrase is saved the controls enable" -> "MEDIUM; when the Send transcription for execution switch is off, the settings below it, the Phrase field, Key to send dropdown and Continue after phrase switch, are disabled visually and cannot be changed; the switch stays usable to turn back on; when it is on those controls enable"
+  - log: 2026-12-14T15:27:02Z @kj amended title "Settings below the Send transcription for execution switch are disabled vertically when it is off" -> "Settings below the Send transcription for execution switch are disabled visually when it is off"
+  - log: 2026-12-14T15:27:02Z @kj reopened; evidence retired: Jest 281 passed incl card ACC-TEXT-244-FINISH-DISABLED; targeted Galata 13/13 and full Galata 178 passed 0 failed incl statusbar.spec disabled-when-empty test; make test Jest 281, pytest 444, auth pass; review SHIP round 3; gates wf_4e031a7c-90e.; reason: owner clarified the switch off disables the controls below; previous code disabled on empty phrase instead
+  - log: 2026-12-14T15:45:34Z @kj edited test "unit: card disables the enable switch, key dropdown and continue switch when the phrase is empty and enables them when a phrase is saved; functional: panel shows those controls disabled with an empty phrase and enabled after saving one" -> "unit: card disables Phrase input, Key to send select and Continue switch when terminalFinishEnabled is false and enables them when true; functional: panel shows those controls disabled and dimmed with the switch off and enabled with it on"
+  - log: 2026-12-14T15:59:10Z @kj closed
 
 ## Audio status bar control `STATUS`
 
@@ -1851,4 +1893,24 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-13T18:25:13Z @kj added
   - log: 2026-12-13T18:42:26Z @kj amended text "with retention off and the setting at its default, no generated WAV remains after the speech has played; the output is streamed or its temporary file is deleted" -> "with retention off and the setting at its default, the speech is streamed to the audio player; no generated WAV remains after playback, and the fallback path deletes its temporary file as soon as playback starts"
   - log: 2026-12-13T19:25:24Z @kj closed
+
+## Dictation pause for audio playback `PAUSE`
+
+Dictation pauses while TTS audio plays and resumes when playback finishes
+
+- log: 2026-12-14T15:28:23Z @kj category created
+- log: 2026-12-14T15:28:29Z @kj description added "Dictation pauses while TTS audio plays and resumes when playback finishes"
+
+- [ ] `ACC-PAUSE-245-PAUSE-TTS` **Dictation pauses when TTS audio starts playing** - HIGH; while dictation is running and TTS speech starts playing through the audio extension's speaker, dictation pauses instead of stopping; the dictation toggle stays on and the played audio is not transcribed into the text target
+  - test: unit and functional: with dictation running and a TTS speech playing, assert dictation is paused and no played speech is written; assert the toggle stays on
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T15:28:23Z @kj added
+- [ ] `ACC-PAUSE-246-RESUME-TTS` **Dictation resumes when TTS audio finishes playing** - HIGH; when the TTS playback that paused dictation finishes, dictation unpauses by itself and resumes listening and writing; no key press or toggle is needed
+  - test: unit and functional: finish the TTS playback while dictation is paused and assert it resumes listening and writes the next dictated text without a key press
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T15:28:26Z @kj added
+- [ ] `ACC-PAUSE-247-PAUSE-CUE` **A visual cue shows dictation is paused, not stopped** - HIGH; while dictation is paused for audio playback, a visible cue shows it is paused and not stopped, distinct from the running and hidden stopped states; the stop control stays available; the running cue returns when playback ends
+  - test: unit and functional: while paused assert the paused cue is visible and differs from running and stopped; after playback finishes assert the running cue is shown
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T15:28:26Z @kj added
 

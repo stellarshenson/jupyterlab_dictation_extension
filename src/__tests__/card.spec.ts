@@ -158,12 +158,34 @@ function radio(card: TranscriptionCard, id: string): HTMLInputElement {
 
 /** The Language control: the native select of JupyterLab's HTMLSelect. */
 function language(card: TranscriptionCard): HTMLSelectElement {
-  return card.node.querySelector('select')!;
+  return card.node.querySelector('select[data-setting="language"]')!;
 }
 
-/** The Terminal finishing phrase field. */
+/** The Phrase field of the finishing phrase section. */
 function phraseInput(card: TranscriptionCard): HTMLInputElement {
-  return card.node.querySelector('.jp-Dictation-phraseInput')!;
+  return card.node.querySelector('input[data-setting="terminalFinishPhrase"]')!;
+}
+
+/** The Key to send dropdown of the finishing phrase section. */
+function keySelect(card: TranscriptionCard): HTMLSelectElement {
+  return card.node.querySelector('select[data-setting="terminalFinishKey"]')!;
+}
+
+/** The enable switch of the finishing phrase section. */
+function finishSwitch(card: TranscriptionCard): HTMLButtonElement {
+  return card.node.querySelector('button[role="switch"]') as HTMLButtonElement;
+}
+
+/** The continue switch of the finishing phrase section. */
+function continueSwitch(card: TranscriptionCard): HTMLButtonElement {
+  return card.node.querySelector(
+    'button[data-setting="terminalFinishContinue"]'
+  ) as HTMLButtonElement;
+}
+
+/** The finishing phrase section. */
+function finishSection(card: TranscriptionCard): HTMLElement {
+  return card.node.querySelector('.jp-Dictation-finish') as HTMLElement;
 }
 
 /** The values and labels of the Language control's options. */
@@ -235,7 +257,7 @@ describe('Transcription card', () => {
     expect(Notification.error).not.toHaveBeenCalled();
   });
 
-  it('ACC-TEXT-238-FINISH-CARD: the Terminal finishing phrase field follows the Language row, is empty by default and shows a saved phrase', async () => {
+  it('ACC-TEXT-238-FINISH-CARD: the Phrase field sits in the Send transcription for execution section after the Language row, is empty by default and shows a saved phrase', async () => {
     const { settings } = await load();
     const card = await open(settings);
     const field = phraseInput(card);
@@ -243,15 +265,24 @@ describe('Transcription card', () => {
     expect(field).toBeInstanceOf(HTMLInputElement);
     expect(field.type).toBe('text');
     expect(field.dataset.setting).toBe('terminalFinishPhrase');
-    expect(field.getAttribute('aria-label')).toBe('Terminal finishing phrase');
-    expect(field.getAttribute('placeholder')).toBeNull();
+    expect(field.getAttribute('placeholder')).toBe('please execute command');
     expect(field.value).toBe('');
-    const row = field.closest('.jp-AudioSettings-row') as HTMLElement;
-    expect(row.firstElementChild!.textContent).toBe(
-      'Terminal finishing phrase'
+    const section = finishSection(card);
+    expect(section.previousElementSibling).toBe(
+      language(card).closest('.jp-AudioSettings-row')
     );
-    expect(row.previousElementSibling!.firstElementChild!.textContent).toBe(
-      'Language'
+    const phraseLabel = field
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label')!;
+    expect(phraseLabel.textContent).toBe('Phrase');
+    expect(field.labels).toContain(phraseLabel);
+    expect(
+      section.querySelector('.jp-AudioSettings-settingTitle')!.textContent
+    ).toBe('Send transcription for execution');
+    expect(
+      section.querySelector('.jp-AudioSettings-settingDescription')!.textContent
+    ).toBe(
+      'Say this phrase last when dictating into a terminal to run the command. The phrase is not typed.'
     );
 
     const saved = await load();
@@ -264,7 +295,7 @@ describe('Transcription card', () => {
     expect(phraseInput(savedCard).value).toBe('please execute command');
   });
 
-  it('ACC-TEXT-238-FINISH-CARD: a change of the Terminal finishing phrase field is saved to the dictation settings', async () => {
+  it('ACC-TEXT-238-FINISH-CARD: a change of the Phrase field is saved to the dictation settings', async () => {
     const { registry, settings } = await load();
     const card = await open(settings);
     const field = phraseInput(card);
@@ -280,7 +311,7 @@ describe('Transcription card', () => {
     expect(Notification.error).not.toHaveBeenCalled();
   });
 
-  it('ACC-TEXT-238-FINISH-CARD: the Terminal finishing phrase field follows a settings change made elsewhere', async () => {
+  it('ACC-TEXT-238-FINISH-CARD: the Phrase field follows a settings change made elsewhere', async () => {
     const { registry, settings } = await load();
     const card = await open(settings);
     expect(phraseInput(card).value).toBe('');
@@ -293,7 +324,7 @@ describe('Transcription card', () => {
     expect(phraseInput(card).value).toBe('please execute command');
   });
 
-  it('ACC-TEXT-238-FINISH-CARD: a refused save of the Terminal finishing phrase resets the field to the saved value and shows the error', async () => {
+  it('ACC-TEXT-238-FINISH-CARD: a refused save of the Phrase field resets it to the saved value and shows the error', async () => {
     const { registry, settings } = await load();
     await settings.set('terminalFinishPhrase', 'please execute command');
     const card = await open(settings);
@@ -312,6 +343,369 @@ describe('Transcription card', () => {
     expect((await registry.get(PLUGIN, 'terminalFinishPhrase')).user).toBe(
       'please execute command'
     );
+  });
+
+  it('ACC-TEXT-239-FINISH-KEY: the Key to send dropdown lists Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, enter by default, and shows a saved key', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+    const select = keySelect(card);
+
+    expect(select).toBeInstanceOf(HTMLSelectElement);
+    expect(select.dataset.setting).toBe('terminalFinishKey');
+    expect(
+      Array.from(select.options).map(option => [
+        option.value,
+        option.textContent
+      ])
+    ).toEqual([
+      ['enter', 'Enter'],
+      ['shift+enter', 'Shift+Enter'],
+      ['ctrl+enter', 'Ctrl+Enter'],
+      ['cmd+enter', 'Cmd+Enter']
+    ]);
+    expect(select.value).toBe('enter');
+    const label = select
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label')!;
+    expect(label.textContent).toBe('Key to send');
+    expect(select.labels).toContain(label);
+
+    const saved = await load();
+    await saved.registry.set(PLUGIN, 'terminalFinishKey', 'shift+enter');
+    const savedCard = await open(saved.settings);
+    expect(keySelect(savedCard).value).toBe('shift+enter');
+  });
+
+  it('ACC-TEXT-239-FINISH-KEY: a change of the Key to send dropdown is saved and follows a settings change made elsewhere', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    const select = keySelect(card);
+
+    select.value = 'ctrl+enter';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+
+    expect(settings.user.terminalFinishKey).toBe('ctrl+enter');
+    expect((await registry.get(PLUGIN, 'terminalFinishKey')).user).toBe(
+      'ctrl+enter'
+    );
+    expect(Notification.error).not.toHaveBeenCalled();
+
+    await registry.set(PLUGIN, 'terminalFinishKey', 'cmd+enter');
+    expect(select.value).toBe('cmd+enter');
+  });
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: the enable switch is on by default and clicking it saves terminalFinishEnabled false', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const toggle = finishSwitch(card);
+
+    expect(toggle).toBeInstanceOf(HTMLButtonElement);
+    expect(toggle.classList).toContain('jp-switch');
+    expect(toggle.getAttribute('role')).toBe('switch');
+    expect(toggle.getAttribute('aria-label')).toBe(
+      'Enable send transcription for execution'
+    );
+    expect(toggle.querySelector('div.jp-switch-track')).not.toBeNull();
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    toggle.click();
+    await flush();
+
+    expect(settings.user.terminalFinishEnabled).toBe(false);
+    expect((await registry.get(PLUGIN, 'terminalFinishEnabled')).user).toBe(
+      false
+    );
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: the enable switch shows a saved false and follows a settings change made elsewhere', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishEnabled', false);
+    const card = await open(settings);
+    const toggle = finishSwitch(card);
+
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await registry.set(PLUGIN, 'terminalFinishEnabled', true);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await registry.set(PLUGIN, 'terminalFinishEnabled', false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: a refused save of the enable switch resets it to the saved value and shows the error', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const toggle = finishSwitch(card);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    jest
+      .spyOn(settings, 'set')
+      .mockRejectedValueOnce(new Error('The settings save failed'));
+    toggle.click();
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect((await registry.get(PLUGIN, 'terminalFinishEnabled')).user).toBe(
+      undefined
+    );
+  });
+
+  it('ACC-TEXT-241-FINISH-HELP: the section shows the title and description, labels and controls carry title tooltips, labels are associated with controls and no separate info icon exists', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+    const section = finishSection(card);
+    const phraseTip =
+      'The last words you say when dictating into a terminal. The phrase is not typed.';
+    const keyTip =
+      'Written into the terminal after the command. Enter runs it; Shift+Enter sends a line feed; Ctrl+Enter and Cmd+Enter send Enter.';
+    const switchTip =
+      'Turn the finishing phrase on or off. Off keeps the phrase saved and types it as ordinary text.';
+    const continueTip =
+      'When on, dictation continues after the finishing phrase runs the command. Off finishes dictation.';
+
+    expect(
+      section.querySelector('.jp-AudioSettings-settingTitle')!.textContent
+    ).toBe('Send transcription for execution');
+    expect(
+      section.querySelector('.jp-AudioSettings-settingDescription')!.textContent
+    ).toBe(
+      'Say this phrase last when dictating into a terminal to run the command. The phrase is not typed.'
+    );
+
+    const phrase = phraseInput(card);
+    const phraseLabel = phrase
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label') as HTMLLabelElement;
+    expect(phraseLabel.textContent).toBe('Phrase');
+    expect(phraseLabel.title).toBe(phraseTip);
+    expect(phrase.title).toBe(phraseTip);
+    expect(phrase.labels).toContain(phraseLabel);
+
+    const key = keySelect(card);
+    const keyLabel = key
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label') as HTMLLabelElement;
+    expect(keyLabel.textContent).toBe('Key to send');
+    expect(keyLabel.title).toBe(keyTip);
+    expect(key.title).toBe(keyTip);
+    expect(key.labels).toContain(keyLabel);
+
+    const toggle = finishSwitch(card);
+    expect(toggle.title).toBe(switchTip);
+    expect(toggle.getAttribute('aria-label')).toBe(
+      'Enable send transcription for execution'
+    );
+
+    const cont = continueSwitch(card);
+    const continueLabel = cont
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label') as HTMLLabelElement;
+    expect(continueLabel.textContent).toBe('Continue after phrase');
+    expect(continueLabel.title).toBe(continueTip);
+    expect(continueLabel.htmlFor).toBe(cont.id);
+    expect(cont.labels).toContain(continueLabel);
+    expect(cont.title).toBe(continueTip);
+    expect(cont.getAttribute('aria-label')).toBe(
+      'Continue transcription after the finishing phrase'
+    );
+
+    // No separate info icons: the labels hold only their text and no info element exists.
+    expect(
+      Array.from(section.querySelectorAll('label')).map(
+        label => label.childElementCount
+      )
+    ).toEqual([0, 0, 0]);
+    expect(
+      section.querySelectorAll('[class*="info"], [class*="Info"], [data-info]')
+    ).toHaveLength(0);
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: the continue switch is on by default, associated with its label, and clicking it saves terminalFinishContinue false', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const toggle = continueSwitch(card);
+    const label = toggle
+      .closest('.jp-Dictation-finishRow')!
+      .querySelector('label') as HTMLLabelElement;
+    const tip =
+      'When on, dictation continues after the finishing phrase runs the command. Off finishes dictation.';
+
+    expect(toggle).toBeInstanceOf(HTMLButtonElement);
+    expect(toggle.classList).toContain('jp-switch');
+    expect(toggle.getAttribute('role')).toBe('switch');
+    expect(toggle.id).toMatch(/-continue$/);
+    expect(label.htmlFor).toBe(toggle.id);
+    expect(label.textContent).toBe('Continue after phrase');
+    expect(label.title).toBe(tip);
+    expect(toggle.labels).toContain(label);
+    expect(toggle.dataset.setting).toBe('terminalFinishContinue');
+    expect(toggle.getAttribute('aria-label')).toBe(
+      'Continue transcription after the finishing phrase'
+    );
+    expect(toggle.title).toBe(tip);
+    expect(toggle.querySelector('div.jp-switch-track')).not.toBeNull();
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    toggle.click();
+    await flush();
+
+    expect(settings.user.terminalFinishContinue).toBe(false);
+    expect((await registry.get(PLUGIN, 'terminalFinishContinue')).user).toBe(
+      false
+    );
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: the continue switch shows a saved false and follows a settings change made elsewhere', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishContinue', false);
+    const card = await open(settings);
+    const toggle = continueSwitch(card);
+
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await registry.set(PLUGIN, 'terminalFinishContinue', true);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await registry.set(PLUGIN, 'terminalFinishContinue', false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: a refused save of the continue switch resets it to the saved value and shows the error', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const toggle = continueSwitch(card);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    jest
+      .spyOn(settings, 'set')
+      .mockRejectedValueOnce(new Error('The settings save failed'));
+    toggle.click();
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect((await registry.get(PLUGIN, 'terminalFinishContinue')).user).toBe(
+      undefined
+    );
+  });
+
+  it('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on and the phrase empty the Phrase field, Key to send and continue switch are enabled', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+
+    expect(phraseInput(card).disabled).toBe(false);
+    expect(finishSwitch(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
+    expect(
+      Array.from(
+        finishSection(card).querySelectorAll('.jp-Dictation-finishRow')
+      ).map(row => row.classList.contains('jp-Dictation-finishRowDisabled'))
+    ).toEqual([false, false, false]);
+    expect(finishSwitch(card).getAttribute('aria-checked')).toBe('true');
+    expect(continueSwitch(card).getAttribute('aria-checked')).toBe('true');
+    expect(keySelect(card).value).toBe('enter');
+  });
+
+  it('ACC-TEXT-244-FINISH-DISABLED: switching the enable switch off disables the Phrase field, Key to send and continue switch and marks their rows disabled; switching it back on enables them', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+    const toggle = finishSwitch(card);
+    const rows = () =>
+      Array.from(
+        finishSection(card).querySelectorAll('.jp-Dictation-finishRow')
+      ).map(row => row.classList.contains('jp-Dictation-finishRowDisabled'));
+
+    toggle.click();
+    await flush();
+
+    expect(settings.user.terminalFinishEnabled).toBe(false);
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(phraseInput(card).disabled).toBe(true);
+    expect(keySelect(card).disabled).toBe(true);
+    expect(continueSwitch(card).disabled).toBe(true);
+    expect(rows()).toEqual([true, true, true]);
+    expect(Notification.error).not.toHaveBeenCalled();
+
+    toggle.click();
+    await flush();
+
+    expect(settings.user.terminalFinishEnabled).toBe(true);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(phraseInput(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
+    expect(rows()).toEqual([false, false, false]);
+  });
+
+  it('ACC-TEXT-244-FINISH-DISABLED: a terminalFinishEnabled change made elsewhere disables and enables the three controls', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    expect(phraseInput(card).disabled).toBe(false);
+
+    await registry.set(PLUGIN, 'terminalFinishEnabled', false);
+    expect(finishSwitch(card).getAttribute('aria-checked')).toBe('false');
+    expect(finishSwitch(card).disabled).toBe(false);
+    expect(phraseInput(card).disabled).toBe(true);
+    expect(keySelect(card).disabled).toBe(true);
+    expect(continueSwitch(card).disabled).toBe(true);
+
+    await registry.set(PLUGIN, 'terminalFinishEnabled', true);
+    expect(finishSwitch(card).getAttribute('aria-checked')).toBe('true');
+    expect(phraseInput(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
+  });
+
+  it('ACC-TEXT-244-FINISH-DISABLED: a refused save of the enable switch resets the controls to the saved state and shows the error', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    const toggle = finishSwitch(card);
+
+    jest
+      .spyOn(settings, 'set')
+      .mockRejectedValueOnce(new Error('The settings save failed'));
+    toggle.click();
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect((await registry.get(PLUGIN, 'terminalFinishEnabled')).user).toBe(
+      undefined
+    );
+    expect(phraseInput(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
+  });
+
+  it('ACC-TEXT-244-FINISH-DISABLED: a refused save of the Phrase field leaves the saved phrase and control states', async () => {
+    const { settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const field = phraseInput(card);
+    expect(finishSwitch(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
+
+    jest
+      .spyOn(settings, 'set')
+      .mockRejectedValueOnce(new Error('The settings save failed'));
+    field.value = 'another phrase';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
+    expect(field.value).toBe('please execute command');
+    expect(finishSwitch(card).disabled).toBe(false);
+    expect(keySelect(card).disabled).toBe(false);
+    expect(continueSwitch(card).disabled).toBe(false);
   });
 
   it('ACC-STATUS-68-CARD: the card follows a settings change made elsewhere, until it is disposed', async () => {
@@ -469,7 +863,11 @@ describe('Transcription card: models on disk', () => {
     ]);
     // Each button names its model, and only Reset is the destructive one.
     expect(
-      Array.from(card.node.querySelectorAll('button')).map(button => [
+      Array.from(
+        card.node.querySelectorAll<HTMLButtonElement>(
+          '.jp-Dictation-model button'
+        )
+      ).map(button => [
         button.type,
         button.getAttribute('aria-label'),
         button.classList.contains('jp-mod-danger')

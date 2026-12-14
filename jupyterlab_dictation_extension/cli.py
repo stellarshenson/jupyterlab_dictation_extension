@@ -912,7 +912,10 @@ examples:
         "  stopPlayback  true or false: stop all audio playback when dictation starts\n"
         "  retainWavs    true or false: keep generated speech WAVs under the lab contents root\n"
         "  retainHours   1 to 72: hours a kept speech WAV stays before the sweep deletes it\n"
-        "  terminalFinishPhrase  the phrase that presses Enter at the end of terminal dictation; empty for none",
+        "  terminalFinishPhrase  the phrase that sends the finishing key at the end of terminal dictation; empty for none\n"
+        "  terminalFinishKey      enter, shift+enter, ctrl+enter or cmd+enter: the key sent after the finishing phrase\n"
+        "  terminalFinishEnabled  true or false: when off, the phrase is dictated as ordinary text\n"
+        "  terminalFinishContinue  true or false: when on, dictation continues after the finishing phrase runs the command",
         "examples:\n  jupyterlab-dictation config\n  jupyterlab-dictation config statusButton false\n"
         f"  jupyterlab-dictation config model {ids[0]}",
     )

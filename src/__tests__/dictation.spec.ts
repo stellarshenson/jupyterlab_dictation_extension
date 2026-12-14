@@ -160,6 +160,9 @@ async function activate(
     punctuation: true,
     stopPlayback: true,
     terminalFinishPhrase: '',
+    terminalFinishKey: 'enter',
+    terminalFinishEnabled: true,
+    terminalFinishContinue: true,
     ...saved
   };
   const settings = {
@@ -1334,7 +1337,7 @@ describe('terminal finishing phrase', () => {
   /** Starts dictation with the saved settings in the focused terminal. */
   async function started(saved: Record<string, unknown> = {}) {
     const target = terminalTarget();
-    const { commands } = await activate(
+    const { commands, settings } = await activate(
       undefined,
       { terminals: target.terminals },
       saved
@@ -1344,8 +1347,17 @@ describe('terminal finishing phrase', () => {
     const socket = FakeSocket.last!;
     socket.open();
     socket.receive({ type: 'status', state: 'listening' });
-    return { ...target, commands, socket };
+    return { ...target, commands, socket, settings };
   }
+
+  /** The setting values and the stdin sequence each finishing key sends. */
+  const keys: Array<[string, string]> = [
+    ['enter', '\r'],
+    ['shift+enter', '\n'],
+    ['ctrl+enter', '\r'],
+    ['cmd+enter', '\r'],
+    ['unknown', '\r']
+  ];
 
   /** Two terminal widgets the tracker finds, the first focused. */
   function terminalPair() {
@@ -1385,7 +1397,8 @@ describe('terminal finishing phrase', () => {
 
   it('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: a terminal dictation ending in the phrase writes the text before it, never writes the phrase, presses Enter and finishes', async () => {
     const { node, send, socket, commands } = await started({
-      terminalFinishPhrase: PHRASE
+      terminalFinishPhrase: PHRASE,
+      terminalFinishContinue: false
     });
     try {
       socket.receive({ type: 'text', text: 'echo hi' });
@@ -1404,6 +1417,288 @@ describe('terminal finishing phrase', () => {
 
       socket.receive({ type: 'status', state: 'stopped' });
       expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it.each(keys)(
+    'ACC-TEXT-239-FINISH-KEY: with the finishing key %s, the phrase sends the configured sequence and finishes',
+    async (key, sequence) => {
+      const { node, send, socket } = await started({
+        terminalFinishPhrase: PHRASE,
+        terminalFinishKey: key,
+        terminalFinishContinue: false
+      });
+      try {
+        socket.receive({ type: 'text', text: 'echo hi' });
+        socket.receive({ type: 'text', text: ' Please execute command.' });
+        expect(sent(send)).toEqual(['echo hi']);
+
+        socket.receive({ type: 'draft', text: '' });
+        socket.receive({ type: 'status', state: 'stopped' });
+        expect(sent(send)).toEqual(['echo hi', sequence]);
+      } finally {
+        node.remove();
+      }
+    }
+  );
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: with the finishing phrase off, the phrase words are written as ordinary text with no stop and no key sent', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE,
+      terminalFinishEnabled: false
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-240-FINISH-TOGGLE: a change of terminalFinishEnabled through loaded.changed updates the behaviour', async () => {
+    const { node, send, socket, commands, settings } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      await settings.set('terminalFinishEnabled', false);
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: with the continue switch on by default, the phrase sends the key and dictation keeps listening for the next command on a fresh line', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' Please execute command.' });
+      expect(sent(send)).toEqual(['echo hi']);
+
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+      expect(socket.readyState).toBe(FakeSocket.OPEN);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+      // Repeated empty drafts send no second key.
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+
+      // The next command starts a new line, with no leading space.
+      socket.receive({ type: 'text', text: 'ls' });
+      expect(sent(send)).toEqual(['echo hi', '\r', 'ls']);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+      // Stopping later finishes without sending another key.
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r', 'ls']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: with the continue switch on, the configured finishing key is sent and dictation keeps listening', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE,
+      terminalFinishKey: 'shift+enter'
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' Please execute command.' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\n']);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+      socket.receive({ type: 'text', text: 'ls' });
+      expect(sent(send)).toEqual(['echo hi', '\n', 'ls']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: with the continue switch off, the empty draft stops dictation and only status stopped sends the key', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE,
+      terminalFinishContinue: false
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' Please execute command.' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(sent(send)).toEqual(['echo hi']);
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: a change of terminalFinishContinue through loaded.changed updates the behaviour', async () => {
+    const { node, send, socket, settings } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      await settings.set('terminalFinishContinue', false);
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' Please execute command.' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+      expect(sent(send)).toEqual(['echo hi']);
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: after the continue-on phrase sends its key, the end mark of the stopped dictation is not typed and no second key is sent; a following word still writes', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      expect(sent(send)).toEqual(['echo hi']);
+
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+      // Stopping later drains the server's standalone end mark: it stays untyped, with no second key.
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'text', text: '.' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+
+      // A following word-bearing text is ordinary new dictation.
+      socket.receive({ type: 'text', text: 'ls' });
+      expect(sent(send)).toEqual(['echo hi', '\r', 'ls']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: after the continue-on phrase sends its key, a draft while focus is elsewhere keeps the sent hold so the end mark after refocus and stop stays untyped', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+
+      const textarea = node.querySelector('textarea')!;
+      textarea.blur();
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+
+      textarea.focus();
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'text', text: '.' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-243-FINISH-CONTINUE: after the continue-on phrase sends its key, focus moving to another terminal before stop still keeps the end mark untyped in both terminals', async () => {
+    const { a, b, socket, commands } = await startedPair({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(a.send)).toEqual(['echo hi', '\r']);
+
+      b.node.querySelector('textarea')!.focus();
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'text', text: '.' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(a.send)).toEqual(['echo hi', '\r']);
+      expect(sent(b.send)).toEqual([]);
+    } finally {
+      a.node.remove();
+      b.node.remove();
+    }
+  });
+
+  it.each(['enter', 'shift+enter'])(
+    'ACC-TEXT-234-FINISH-ENTER ACC-KEYS-84-ENTER: stopping with Enter while the complete phrase is held sends one replayed key after the text with %s configured',
+    async terminalFinishKey => {
+      const { node, send, socket, commands } = await started({
+        terminalFinishPhrase: PHRASE,
+        terminalFinishKey
+      });
+      try {
+        socket.receive({
+          type: 'text',
+          text: 'echo hi please execute command'
+        });
+        expect(sent(send)).toEqual(['echo hi']);
+
+        const enter = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          keyCode: 13,
+          bubbles: true,
+          cancelable: true
+        });
+        node.querySelector('textarea')!.dispatchEvent(enter);
+        expect(enter.defaultPrevented).toBe(true);
+        expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+
+        socket.receive({ type: 'text', text: '.' });
+        socket.receive({ type: 'draft', text: '' });
+        socket.receive({ type: 'status', state: 'stopped' });
+        expect(sent(send)).toEqual(['echo hi', '\r']);
+      } finally {
+        node.remove();
+      }
+    }
+  );
+
+  it('ACC-TEXT-240-FINISH-TOGGLE ACC-TEXT-243-FINISH-CONTINUE: stopping without Enter while the complete phrase is held sends the configured key once', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE,
+      terminalFinishKey: 'shift+enter'
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      expect(sent(send)).toEqual(['echo hi']);
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'text', text: '.' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\n']);
     } finally {
       node.remove();
     }
@@ -1491,7 +1786,8 @@ describe('terminal finishing phrase', () => {
 
   it('ACC-TEXT-236-FINISH-LAST: a non-empty draft arriving while the phrase stops dictation cancels the Enter', async () => {
     const { node, send, socket } = await started({
-      terminalFinishPhrase: PHRASE
+      terminalFinishPhrase: PHRASE,
+      terminalFinishContinue: false
     });
     try {
       socket.receive({ type: 'text', text: 'echo please execute command' });
@@ -1569,6 +1865,55 @@ describe('terminal finishing phrase', () => {
     } finally {
       a.node.remove();
       b.node.remove();
+    }
+  });
+
+  it('a change of terminalFinishPhrase through loaded.changed flushes a held complete phrase as ordinary text with no stop and no key', async () => {
+    const NEXT = 'submit now';
+    const { node, send, socket, commands, settings } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo']);
+
+      await settings.set('terminalFinishPhrase', NEXT);
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo', ' please execute command']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo', ' please execute command']);
+      expect(settings.composite.terminalFinishPhrase).toBe(NEXT);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('a punctuation-only draft leaves a complete finishing phrase held until an empty draft stops and sends the key', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE,
+      terminalFinishContinue: false
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo']);
+
+      socket.receive({ type: 'draft', text: '.' });
+      expect(sent(send)).toEqual(['echo']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo', '\r']);
+    } finally {
+      node.remove();
     }
   });
 });

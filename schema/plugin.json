@@ -89,9 +89,28 @@
     },
     "terminalFinishPhrase": {
       "type": "string",
-      "title": "Terminal finishing phrase",
-      "description": "Phrase that presses Enter at the end of terminal dictation.",
+      "title": "Send transcription for execution",
+      "description": "Phrase that sends the terminal command at the end of dictation.",
       "default": ""
+    },
+    "terminalFinishKey": {
+      "type": "string",
+      "title": "Terminal finishing key",
+      "description": "Key sent to the terminal after the finishing phrase.",
+      "enum": ["enter", "shift+enter", "ctrl+enter", "cmd+enter"],
+      "default": "enter"
+    },
+    "terminalFinishEnabled": {
+      "type": "boolean",
+      "title": "Enable terminal finishing phrase",
+      "description": "When off, the phrase is dictated as ordinary text.",
+      "default": true
+    },
+    "terminalFinishContinue": {
+      "type": "boolean",
+      "title": "Continue transcription after the finishing phrase",
+      "description": "When on, dictation continues after the finishing phrase runs the command.",
+      "default": true
     }
   },
   "additionalProperties": false

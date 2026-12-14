@@ -18,6 +18,9 @@ import { add, IModel, megabytes } from './init';
 
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 
+// Prefix of the card's control ids, unique for the cards built on the page.
+let nextCardId = 0;
+
 /** What the card's Download and Reset buttons do, and the model dictation runs with. */
 export interface IModelActions {
   /** Opens the initialisation dialog for the model; resolves when the dialog has ended. */
@@ -155,17 +158,141 @@ export class TranscriptionCard extends Widget {
           })
         );
 
-        // A text field: Enter or leaving it fires change, which saves the phrase
-        // (ACC-TEXT-238).
-        const phraseRow = label('Terminal finishing phrase').parentElement!;
+        // The terminal finishing phrase controls (ACC-TEXT-238, ACC-TEXT-239,
+        // ACC-TEXT-240, ACC-TEXT-241): a title and description with an enable switch,
+        // then the phrase field and the key dropdown.
+        const phraseTip = trans.__(
+          'The last words you say when dictating into a terminal. The phrase is not typed.'
+        );
+        const keyTip = trans.__(
+          'Written into the terminal after the command. Enter runs it; Shift+Enter sends a line feed; Ctrl+Enter and Cmd+Enter send Enter.'
+        );
+        const finish = add(this.node, 'section', 'jp-Dictation-finish');
+        const head = add(finish, 'div', 'jp-Dictation-finishHead');
+        const intro = add(head, 'div', 'jp-Dictation-finishIntro');
+        add(
+          intro,
+          'div',
+          'jp-AudioSettings-settingTitle jp-Dictation-finishTitle',
+          trans.__('Send transcription for execution')
+        );
+        add(
+          intro,
+          'div',
+          'jp-AudioSettings-settingDescription jp-Dictation-finishDescription',
+          trans.__(
+            'Say this phrase last when dictating into a terminal to run the command. The phrase is not typed.'
+          )
+        );
+        const finishSwitch = add(
+          head,
+          'button',
+          'jp-switch jp-Dictation-finishSwitch'
+        );
+        finishSwitch.type = 'button';
+        finishSwitch.setAttribute('role', 'switch');
+        finishSwitch.setAttribute(
+          'aria-label',
+          trans.__('Enable send transcription for execution')
+        );
+        finishSwitch.title = trans.__(
+          'Turn the finishing phrase on or off. Off keeps the phrase saved and types it as ordinary text.'
+        );
+        const track = add(finishSwitch, 'div', 'jp-switch-track');
+        track.setAttribute('aria-hidden', 'true');
+
+        const id = `jp-dictation-${++nextCardId}`;
+        const phraseRow = add(finish, 'div', 'jp-Dictation-finishRow');
+        const phraseLabel = add(
+          phraseRow,
+          'label',
+          'jp-Dictation-finishLabel',
+          trans.__('Phrase')
+        );
+        phraseLabel.htmlFor = `${id}-phrase`;
+        phraseLabel.title = phraseTip;
         const phrase = add(phraseRow, 'input', 'jp-Dictation-phraseInput');
+        phrase.id = `${id}-phrase`;
         phrase.type = 'text';
         phrase.dataset.setting = 'terminalFinishPhrase';
-        phrase.setAttribute(
-          'aria-label',
-          trans.__('Terminal finishing phrase')
+        phrase.placeholder = trans.__('please execute command');
+        phrase.title = phraseTip;
+
+        const keyRow = add(finish, 'div', 'jp-Dictation-finishRow');
+        const keyLabel = add(
+          keyRow,
+          'label',
+          'jp-Dictation-finishLabel',
+          trans.__('Key to send')
+        );
+        keyLabel.htmlFor = `${id}-key`;
+        keyLabel.title = keyTip;
+        const keyWrapper = add(
+          keyRow,
+          'div',
+          'jp-HTMLSelect jp-DefaultStyle jp-Dictation-finishSelect'
+        );
+        const keySelect = add(keyWrapper, 'select', '');
+        keySelect.id = `${id}-key`;
+        keySelect.dataset.setting = 'terminalFinishKey';
+        keySelect.title = keyTip;
+        const finishKeys: Array<[string, string]> = [
+          ['enter', trans.__('Enter')],
+          ['shift+enter', trans.__('Shift+Enter')],
+          ['ctrl+enter', trans.__('Ctrl+Enter')],
+          ['cmd+enter', trans.__('Cmd+Enter')]
+        ];
+        for (const [value, text] of finishKeys) {
+          add(keySelect, 'option', '', text).value = value;
+        }
+        // HTMLSelect's caret, centered in the 26px control (style/base.css).
+        keyWrapper.append(
+          caretDownEmptyIcon.element({
+            tag: 'span',
+            stylesheet: 'select',
+            right: '4px',
+            top: '5px'
+          })
         );
 
+        const continueTip = trans.__(
+          'When on, dictation continues after the finishing phrase runs the command. Off finishes dictation.'
+        );
+        const continueRow = add(finish, 'div', 'jp-Dictation-finishRow');
+        const continueLabel = add(
+          continueRow,
+          'label',
+          'jp-Dictation-finishLabel',
+          trans.__('Continue after phrase')
+        );
+        continueLabel.htmlFor = `${id}-continue`;
+        continueLabel.title = continueTip;
+        const continueSwitch = add(
+          continueRow,
+          'button',
+          'jp-switch jp-Dictation-continueSwitch'
+        );
+        continueSwitch.type = 'button';
+        continueSwitch.id = `${id}-continue`;
+        continueSwitch.setAttribute('role', 'switch');
+        continueSwitch.dataset.setting = 'terminalFinishContinue';
+        continueSwitch.setAttribute(
+          'aria-label',
+          trans.__('Continue transcription after the finishing phrase')
+        );
+        continueSwitch.title = continueTip;
+        const continueTrack = add(continueSwitch, 'div', 'jp-switch-track');
+        continueTrack.setAttribute('aria-hidden', 'true');
+
+        // The controls below the enable switch are usable only while it is on
+        // (ACC-TEXT-244).
+        const syncDisabled = () => {
+          const on = finishSwitch.getAttribute('aria-checked') !== 'false';
+          phrase.disabled = keySelect.disabled = continueSwitch.disabled = !on;
+          for (const row of [phraseRow, keyRow, continueRow]) {
+            row.classList.toggle('jp-Dictation-finishRowDisabled', !on);
+          }
+        };
         const show = () => {
           for (const { radio } of rows) {
             radio.checked = radio.value === loaded.composite.model;
@@ -185,6 +312,41 @@ export class TranscriptionCard extends Widget {
           select.value = loaded.composite.language as string;
           phrase.value =
             (loaded.composite.terminalFinishPhrase as string) ?? '';
+          const key = loaded.composite.terminalFinishKey as string;
+          keySelect.value = finishKeys.some(([value]) => value === key)
+            ? key
+            : 'enter';
+          finishSwitch.setAttribute(
+            'aria-checked',
+            String(loaded.composite.terminalFinishEnabled !== false)
+          );
+          syncDisabled();
+          continueSwitch.setAttribute(
+            'aria-checked',
+            String(loaded.composite.terminalFinishContinue !== false)
+          );
+        };
+        finishSwitch.onclick = () => {
+          const enabled = finishSwitch.getAttribute('aria-checked') !== 'true';
+          finishSwitch.setAttribute('aria-checked', String(enabled));
+          syncDisabled();
+          loaded
+            .set('terminalFinishEnabled', enabled)
+            .catch((reason: Error) => {
+              show(); // the card shows the saved value, not the refused one
+              Notification.error(reason.message);
+            });
+        };
+        continueSwitch.onclick = () => {
+          const checked =
+            continueSwitch.getAttribute('aria-checked') !== 'true';
+          continueSwitch.setAttribute('aria-checked', String(checked));
+          loaded
+            .set('terminalFinishContinue', checked)
+            .catch((reason: Error) => {
+              show(); // the card shows the saved value, not the refused one
+              Notification.error(reason.message);
+            });
         };
         show();
         // Widget.dispose() disconnects this, so a closed panel's card stops following.

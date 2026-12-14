@@ -87,7 +87,19 @@ test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each d
     ['stopPlayback', 'Stop all audio playback when dictation starts.'],
     [
       'terminalFinishPhrase',
-      'Phrase that presses Enter at the end of terminal dictation.'
+      'Phrase that sends the terminal command at the end of dictation.'
+    ],
+    [
+      'terminalFinishKey',
+      'Key sent to the terminal after the finishing phrase.'
+    ],
+    [
+      'terminalFinishEnabled',
+      'When off, the phrase is dictated as ordinary text.'
+    ],
+    [
+      'terminalFinishContinue',
+      'When on, dictation continues after the finishing phrase runs the command.'
     ]
   ];
   for (const [key, line] of lines) {

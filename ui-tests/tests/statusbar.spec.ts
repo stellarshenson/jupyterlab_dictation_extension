@@ -26,7 +26,7 @@ const GEAR = `${PILL} [data-vc-control="gear"]`;
 const PANEL = '.jp-AudioSettings';
 const CARD = `${PANEL} .jp-Dictation-card`;
 // JupyterLab's HTMLSelect: a native select in its wrapper (src/card.ts).
-const LANGUAGE = `${CARD} .jp-HTMLSelect select`;
+const LANGUAGE = `${CARD} select[data-setting="language"]`;
 const OPTION = `${LANGUAGE} option`;
 const WAVEFORM_PATH = 'M7 9v6M12 5v14M17 9v6';
 
@@ -458,33 +458,67 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
     .toEqual([{ ...START, model: 'second-model' }]);
 });
 
-/** Reads the user terminal finishing phrase of the dictation settings. */
-function phraseSetting(page: IJupyterLabPageFixture): Promise<string> {
-  return page.evaluate(async plugin => {
-    const registry = await (window as any).galata.getPlugin(
-      '@jupyterlab/apputils-extension:settings'
-    );
-    return (await registry.get(plugin, 'terminalFinishPhrase')).user;
-  }, PLUGIN);
+/** Reads the user value of a dictation setting. */
+function userSetting(
+  page: IJupyterLabPageFixture,
+  key: string
+): Promise<unknown> {
+  return page.evaluate(
+    async ({ plugin, key }) => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      return (await registry.get(plugin, key)).user;
+    },
+    { plugin: PLUGIN, key }
+  );
 }
 
-test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Terminal finishing phrase field, empty by default; a phrase is saved, shown when the panel reopens, and cleared', async ({
+/** Reads the user terminal finishing phrase of the dictation settings. */
+function phraseSetting(page: IJupyterLabPageFixture): Promise<string> {
+  return userSetting(page, 'terminalFinishPhrase') as Promise<string>;
+}
+
+/** Writes a dictation setting through the settings registry. */
+function saveSetting(
+  page: IJupyterLabPageFixture,
+  key: string,
+  value: unknown
+): Promise<void> {
+  return page.evaluate(
+    async ({ plugin, key, value }) => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set(plugin, key, value);
+    },
+    { plugin: PLUGIN, key, value }
+  );
+}
+
+test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Phrase field in the Send transcription for execution section, empty by default; a phrase is saved, shown when the panel reopens, and cleared', async ({
   page,
   baseURL
 }) => {
   await load(page, baseURL);
   await page.locator(GEAR).click();
   const card = page.locator(CARD);
-  const phrase = card.locator('.jp-Dictation-phraseInput');
+  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
   await expect(phrase).toBeVisible();
   await expect(phrase).toHaveAttribute('type', 'text');
-  await expect(phrase).toHaveAttribute(
-    'aria-label',
-    'Terminal finishing phrase'
-  );
+  await expect(phrase).toHaveAttribute('placeholder', 'please execute command');
   await expect(
-    card.getByText('Terminal finishing phrase', { exact: true })
+    card.getByText('Send transcription for execution', { exact: true })
   ).toBeVisible();
+  await expect(
+    card.getByText(
+      'Say this phrase last when dictating into a terminal to run the command. The phrase is not typed.',
+      { exact: true }
+    )
+  ).toBeVisible();
+  await expect(
+    card.locator('.jp-Dictation-finishRow').first().locator('label')
+  ).toHaveText('Phrase');
   await expect(phrase).toHaveValue('');
 
   // Leaving the field commits the phrase.
@@ -497,7 +531,9 @@ test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Terminal finish
   await page.reload();
   await expect(page.locator(MIC)).toBeVisible();
   await page.locator(GEAR).click();
-  const reopened = page.locator(`${CARD} .jp-Dictation-phraseInput`);
+  const reopened = page.locator(
+    `${CARD} input[data-setting="terminalFinishPhrase"]`
+  );
   await expect(reopened).toHaveValue('please execute command');
 
   // Clearing the field saves the empty phrase.
@@ -505,6 +541,289 @@ test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Terminal finish
   await reopened.blur();
   await expect.poll(() => phraseSetting(page)).toBe('');
   await expect(reopened).toHaveValue('');
+});
+
+test('ACC-TEXT-239-FINISH-KEY: the Key to send dropdown lists Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, starts at enter, and a choice is saved and shown when the panel reopens', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const select = card.locator('select[data-setting="terminalFinishKey"]');
+  try {
+    await expect(select).toBeVisible();
+    await expect(select.locator('option')).toHaveText([
+      'Enter',
+      'Shift+Enter',
+      'Ctrl+Enter',
+      'Cmd+Enter'
+    ]);
+    await expect(select).toHaveValue('enter');
+    await expect(
+      card.locator('.jp-Dictation-finishRow').nth(1).locator('label')
+    ).toHaveText('Key to send');
+
+    await select.selectOption('shift+enter');
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishKey'))
+      .toBe('shift+enter');
+
+    await page.reload();
+    await expect(page.locator(MIC)).toBeVisible();
+    await page.locator(GEAR).click();
+    const reopened = page.locator(
+      `${CARD} select[data-setting="terminalFinishKey"]`
+    );
+    await expect(reopened).toHaveValue('shift+enter');
+
+    // Restore the default key for the tests after this one.
+    await reopened.selectOption('enter');
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishKey'))
+      .toBe('enter');
+  } finally {
+    await saveSetting(page, 'terminalFinishKey', 'enter');
+    await saveSetting(page, 'terminalFinishPhrase', '');
+  }
+});
+
+test('ACC-TEXT-240-FINISH-TOGGLE: the enable switch is on by default; clicking it saves false, the reopened panel shows it off, and clicking it back saves true', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const toggle = card.locator(
+    'button[role="switch"].jp-Dictation-finishSwitch'
+  );
+  try {
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute(
+      'aria-label',
+      'Enable send transcription for execution'
+    );
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await toggle.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishEnabled'))
+      .toBe(false);
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await page.reload();
+    await expect(page.locator(MIC)).toBeVisible();
+    await page.locator(GEAR).click();
+    const reopened = page.locator(
+      `${CARD} button[role="switch"].jp-Dictation-finishSwitch`
+    );
+    await expect(reopened).toHaveAttribute('aria-checked', 'false');
+
+    await reopened.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishEnabled'))
+      .toBe(true);
+    await expect(reopened).toHaveAttribute('aria-checked', 'true');
+  } finally {
+    await saveSetting(page, 'terminalFinishEnabled', true);
+    await saveSetting(page, 'terminalFinishPhrase', '');
+  }
+});
+
+test('ACC-TEXT-241-FINISH-HELP: the card shows the section title and description, labels and controls carry the tooltip title text, labels are associated with controls, and the controls stay inside the card bounds', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  await expect(
+    card.getByText('Send transcription for execution', { exact: true })
+  ).toBeVisible();
+  await expect(
+    card.getByText(
+      'Say this phrase last when dictating into a terminal to run the command. The phrase is not typed.',
+      { exact: true }
+    )
+  ).toBeVisible();
+
+  const phraseTip =
+    'The last words you say when dictating into a terminal. The phrase is not typed.';
+  const keyTip =
+    'Written into the terminal after the command. Enter runs it; Shift+Enter sends a line feed; Ctrl+Enter and Cmd+Enter send Enter.';
+  const switchTip =
+    'Turn the finishing phrase on or off. Off keeps the phrase saved and types it as ordinary text.';
+  const continueTip =
+    'When on, dictation continues after the finishing phrase runs the command. Off finishes dictation.';
+
+  const phraseLabel = card
+    .locator('.jp-Dictation-finishRow')
+    .nth(0)
+    .locator('label');
+  await expect(phraseLabel).toHaveText('Phrase');
+  await expect(phraseLabel).toHaveAttribute('title', phraseTip);
+  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
+  await expect(phrase).toHaveAttribute('title', phraseTip);
+
+  const keyLabel = card
+    .locator('.jp-Dictation-finishRow')
+    .nth(1)
+    .locator('label');
+  await expect(keyLabel).toHaveText('Key to send');
+  await expect(keyLabel).toHaveAttribute('title', keyTip);
+  const key = card.locator('select[data-setting="terminalFinishKey"]');
+  await expect(key).toHaveAttribute('title', keyTip);
+
+  const toggle = card.locator(
+    'button[role="switch"].jp-Dictation-finishSwitch'
+  );
+  await expect(toggle).toHaveAttribute('title', switchTip);
+
+  const continueLabel = card
+    .locator('.jp-Dictation-finishRow')
+    .nth(2)
+    .locator('label');
+  await expect(continueLabel).toHaveText('Continue after phrase');
+  await expect(continueLabel).toHaveAttribute('title', continueTip);
+  const continueToggle = card.locator(
+    'button[data-setting="terminalFinishContinue"]'
+  );
+  await expect(continueToggle).toHaveAttribute('title', continueTip);
+  await expect(continueToggle).toHaveAttribute(
+    'aria-label',
+    'Continue transcription after the finishing phrase'
+  );
+
+  expect(
+    await phrase.evaluate(
+      node => (node as HTMLInputElement).labels?.[0]?.textContent
+    )
+  ).toBe('Phrase');
+  expect(
+    await key.evaluate(
+      node => (node as HTMLSelectElement).labels?.[0]?.textContent
+    )
+  ).toBe('Key to send');
+  expect(
+    await continueToggle.evaluate(
+      node => (node as HTMLButtonElement).labels?.[0]?.textContent
+    )
+  ).toBe('Continue after phrase');
+  expect(
+    await card
+      .locator('.jp-Dictation-finish label')
+      .evaluateAll(labels => labels.map(label => label.children.length))
+  ).toEqual([0, 0, 0]);
+
+  const cardBox = (await card.boundingBox())!;
+  for (const control of [phrase, key, toggle, continueToggle]) {
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(cardBox.x - 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      cardBox.x + cardBox.width + 0.5
+    );
+    expect(box.y).toBeGreaterThanOrEqual(cardBox.y - 0.5);
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      cardBox.y + cardBox.height + 0.5
+    );
+  }
+});
+
+test('ACC-TEXT-243-FINISH-CONTINUE: the continue switch is on by default; clicking it saves false, the reopened panel shows it off, and clicking it back saves true', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const toggle = card.locator('button[data-setting="terminalFinishContinue"]');
+  try {
+    await expect(toggle).toBeVisible();
+    await expect(
+      card.locator('.jp-Dictation-finishRow').nth(2).locator('label')
+    ).toHaveText('Continue after phrase');
+    await expect(toggle).toHaveAttribute('role', 'switch');
+    await expect(toggle).toHaveAttribute(
+      'aria-label',
+      'Continue transcription after the finishing phrase'
+    );
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await toggle.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishContinue'))
+      .toBe(false);
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await page.reload();
+    await expect(page.locator(MIC)).toBeVisible();
+    await page.locator(GEAR).click();
+    const reopened = page.locator(
+      `${CARD} button[data-setting="terminalFinishContinue"]`
+    );
+    await expect(reopened).toHaveAttribute('aria-checked', 'false');
+
+    await reopened.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishContinue'))
+      .toBe(true);
+    await expect(reopened).toHaveAttribute('aria-checked', 'true');
+  } finally {
+    await saveSetting(page, 'terminalFinishContinue', true);
+    await saveSetting(page, 'terminalFinishPhrase', '');
+  }
+});
+
+test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, Key to send select and continue switch are enabled; switching it off disables them while the switch stays enabled, and switching it back on enables them', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await saveSetting(page, 'terminalFinishPhrase', '');
+  await saveSetting(page, 'terminalFinishEnabled', true);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
+  const toggle = card.locator(
+    'button[role="switch"].jp-Dictation-finishSwitch'
+  );
+  const key = card.locator('select[data-setting="terminalFinishKey"]');
+  const cont = card.locator('button[data-setting="terminalFinishContinue"]');
+  try {
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(phrase).toBeEnabled();
+    await expect(key).toBeEnabled();
+    await expect(cont).toBeEnabled();
+
+    await toggle.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishEnabled'))
+      .toBe(false);
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(phrase).toBeDisabled();
+    await expect(key).toBeDisabled();
+    await expect(cont).toBeDisabled();
+    await expect(
+      card.locator('.jp-Dictation-finishRow.jp-Dictation-finishRowDisabled')
+    ).toHaveCount(3);
+
+    await toggle.click();
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishEnabled'))
+      .toBe(true);
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(phrase).toBeEnabled();
+    await expect(key).toBeEnabled();
+    await expect(cont).toBeEnabled();
+    await expect(
+      card.locator('.jp-Dictation-finishRow.jp-Dictation-finishRowDisabled')
+    ).toHaveCount(0);
+  } finally {
+    await saveSetting(page, 'terminalFinishEnabled', true);
+    await saveSetting(page, 'terminalFinishPhrase', '');
+  }
 });
 
 test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the Language control is a native dropdown inside the panel and clear of the gear, with room below it for its list; the list opens and closes, its options are readable in both themes, and a pointer choice saves without closing the panel', async ({

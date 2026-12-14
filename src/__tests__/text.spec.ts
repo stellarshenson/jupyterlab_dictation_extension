@@ -3,7 +3,7 @@
  * consecutive segments.
  */
 
-import { spaced, targetKind } from '../text';
+import { finishPhrase, spaced, targetKind } from '../text';
 
 function focusable(html: string, selector: string): Element | null {
   document.body.innerHTML = html;
@@ -123,5 +123,29 @@ describe('text target', () => {
     expect(spaced('his gospel', '", and we')).toBe('", and we');
     // A dash keeps one space on each side.
     expect(spaced('his gospel', '- next')).toBe(' - next');
+  });
+});
+
+describe('finishPhrase', () => {
+  it('ACC-TEXT-242-FINISH-VARIANT: the finishing phrase matches with a comma, other punctuation and different capitalisation', () => {
+    const phrase = 'please execute command';
+    expect(finishPhrase('echo hi Please, execute command.', phrase)).toEqual({
+      safe: 'echo hi',
+      held: 'Please, execute command.',
+      complete: true
+    });
+    expect(finishPhrase('PLEASE EXECUTE COMMAND', phrase)).toMatchObject({
+      safe: '',
+      complete: true
+    });
+    expect(
+      finishPhrase('please execute command', 'Please, Execute, Command!')
+    ).toMatchObject({ complete: true });
+    expect(
+      finishPhrase('echo hi, please, execute, command,', phrase)
+    ).toMatchObject({ safe: 'echo hi,', complete: true });
+    expect(finishPhrase('please execute command then', phrase).complete).toBe(
+      false
+    );
   });
 });

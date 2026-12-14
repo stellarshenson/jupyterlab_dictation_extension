@@ -107,6 +107,10 @@ interface IPhraseHold {
   text: string;
   /** The candidate is the whole finishing phrase. */
   complete: boolean;
+  /** The finishing key was sent for the candidate; the phrase is not typed. */
+  sent: boolean;
+  /** The finishing phrase setting the candidate was split against. */
+  phrase: string;
   /** The terminal the candidate came from; Enter goes there. */
   terminal: TerminalWidget;
   /** Stopping dictation on the phrase was requested; status stopped confirms it. */
@@ -166,8 +170,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let punctuation = true;
     // Stop playback on start (ACC-AUDIO-144-STOP-PLAYBACK).
     let stopPlayback = true;
-    // The phrase that presses Enter and finishes dictation at the end of terminal input.
+    // The phrase that finishes terminal input, whether it is on, and the key sent after it.
     let terminalPhrase = '';
+    let terminalKey = 'enter';
+    let terminalEnabled = true;
+    let terminalContinue = true;
     // The model list of the check at activation, empty without one.
     let listed: IModel[] = [];
     // The languages of the model `id`; undefined when the list lacks it.
@@ -234,6 +241,15 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     };
 
+    // Sends the configured finishing key: Shift+Enter is a line feed; Enter, Ctrl+Enter
+    // and Cmd+Enter send carriage return.
+    const sendPhraseKey = (terminal: TerminalWidget) => {
+      terminal.content.session.send({
+        type: 'stdin',
+        content: [terminalKey === 'shift+enter' ? '\n' : '\r']
+      });
+    };
+
     const finish = (current: ISession) => {
       if (current.done) {
         return;
@@ -242,14 +258,16 @@ const plugin: JupyterFrontEndPlugin<void> = {
       const phrase = current.phrase;
       current.phrase = null;
       let enter = false;
-      if (phrase?.text) {
+      if (phrase?.text && !phrase.sent) {
         if (
           phrase.complete &&
+          phrase.phrase === terminalPhrase &&
+          terminalEnabled &&
           terminalPhrase.trim() &&
           phrase.terminal.node.isConnected &&
           phrase.terminal.node.contains(focused())
         ) {
-          // The finishing phrase is not written; its Enter joins the replay rule: a stopping
+          // The finishing phrase is not written; its key joins the replay rule: a stopping
           // Enter the user pressed already sends its own (ACC-KEYS-84-ENTER).
           enter = !current.replay;
         } else {
@@ -263,10 +281,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       idle(current);
       release();
       if (enter) {
-        phrase!.terminal.content.session.send({
-          type: 'stdin',
-          content: ['\r']
-        });
+        sendPhraseKey(phrase!.terminal);
       }
       // The final text has been written; the Enter that stopped this dictation reaches its
       // target, and its keydown is not taken for a stopping key.
@@ -405,12 +420,19 @@ const plugin: JupyterFrontEndPlugin<void> = {
     // (ACC-TEXT-234, ACC-TEXT-235, ACC-TEXT-236).
     const phraseText = (current: ISession, text: string): boolean => {
       const active = focused();
+      if (current.phrase?.sent) {
+        current.phrase = null;
+        // The server's standalone end mark after a stopped continue-on phrase stays untyped.
+        if (session !== current && !/[A-Za-z0-9']/.test(text)) {
+          return true;
+        }
+      }
       const terminal =
         targetKind(active) === 'terminal' ? focusedTerminal(active) : null;
       if (current.phrase && !current.phrase.terminal.node.contains(active)) {
         flushPhrase(current, current.phrase);
       }
-      if (!terminal || !terminalPhrase.trim()) {
+      if (!terminalEnabled || !terminal || !terminalPhrase.trim()) {
         clearPhrase(current);
         return false;
       }
@@ -426,6 +448,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
         ? {
             text: split.held,
             complete: split.complete,
+            sent: false,
+            phrase: terminalPhrase,
             terminal,
             stopped: current.phrase?.stopped ?? false
           }
@@ -433,17 +457,21 @@ const plugin: JupyterFrontEndPlugin<void> = {
       return true;
     };
 
-    // Settles a held phrase on a draft frame: a non-empty draft means more text follows the
-    // phrase, which then is not the finishing phrase; an empty draft after a complete phrase
-    // closes the decode, so dictation stops and finish() sends Enter once status stopped
-    // confirms that nothing else followed.
+    // Settles a held phrase on a draft frame: a word-bearing draft means more text follows
+    // the phrase, which then is not the finishing phrase; a punctuation-only draft leaves the
+    // phrase held; an empty draft after a complete phrase sends the key and, with the continue
+    // switch on, keeps dictating from a fresh line, else stops dictation and finish() sends
+    // the key once status stopped confirms that nothing else followed.
     const phraseDraft = (current: ISession, text: string): boolean => {
       const phrase = current.phrase;
+      if (phrase?.sent) {
+        return false;
+      }
       if (phrase && !phrase.terminal.node.contains(focused())) {
         flushPhrase(current, phrase);
         return false;
       }
-      if (!phrase || !terminalPhrase.trim()) {
+      if (!terminalEnabled || !phrase || !terminalPhrase.trim()) {
         if (phrase) {
           clearPhrase(current);
         }
@@ -452,13 +480,27 @@ const plugin: JupyterFrontEndPlugin<void> = {
       if (!phrase.complete) {
         return false;
       }
-      if (text || !phrase.terminal.node.isConnected) {
+      if (
+        phrase.phrase !== terminalPhrase ||
+        /[A-Za-z0-9']/.test(text) ||
+        !phrase.terminal.node.isConnected
+      ) {
         clearPhrase(current);
         return false;
       }
-      if (!phrase.stopped && !current.done) {
-        phrase.stopped = true;
-        stop();
+      if (!text && !phrase.stopped && !current.done) {
+        if (terminalContinue) {
+          // The command runs and dictation keeps listening: the next text starts a new line.
+          if (session === current) {
+            sendPhraseKey(phrase.terminal);
+            phrase.sent = true;
+          }
+          current.last = '';
+          lastWritten = '';
+        } else {
+          phrase.stopped = true;
+          stop();
+        }
       }
       return false;
     };
@@ -951,6 +993,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
           stopPlayback = loaded.composite.stopPlayback as boolean;
           terminalPhrase =
             (loaded.composite.terminalFinishPhrase as string) ?? '';
+          terminalKey =
+            (loaded.composite.terminalFinishKey as string) ?? 'enter';
+          terminalEnabled = loaded.composite.terminalFinishEnabled !== false;
+          terminalContinue = loaded.composite.terminalFinishContinue !== false;
           update();
           fit(loaded);
         };

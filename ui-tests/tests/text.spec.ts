@@ -35,6 +35,27 @@ async function toggle(page: IJupyterLabPageFixture): Promise<void> {
   );
 }
 
+/** Saves a value of one dictation setting. */
+async function setSetting(
+  page: IJupyterLabPageFixture,
+  key: string,
+  value: unknown
+): Promise<void> {
+  await page.evaluate(
+    async ({ plugin, key, value }) => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set(plugin, key, value);
+    },
+    {
+      plugin: '@stellarshenson/jupyterlab-dictation-extension:plugin',
+      key,
+      value
+    }
+  );
+}
+
 test('ACC-TEXT-28-EDITOR: started by the dictation key, text goes in at the caret of the focused cell', async ({
   page,
   tmpPath,
@@ -128,6 +149,7 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal fi
         value
       );
     }, value);
+  await setSetting(page, 'terminalFinishContinue', false);
   await setPhrase('please execute command');
   try {
     await page.evaluate(
@@ -165,6 +187,153 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal fi
     expect(await page.contents.fileExists(`${tmpPath}/Please`)).toBe(false);
   } finally {
     await setPhrase('');
+    await setSetting(page, 'terminalFinishContinue', true);
+  }
+});
+
+const FINISH_KEYS: Array<[string, string, string]> = [
+  ['shift+enter', '\n', 'shifted.txt'],
+  ['enter', '\r', 'entered.txt']
+];
+
+for (const [key, sequence, file] of FINISH_KEYS) {
+  test(`ACC-TEXT-239-FINISH-KEY: choosing ${key} sends ${JSON.stringify(sequence)} to the terminal session after the text`, async ({
+    page,
+    tmpPath,
+    dictation
+  }) => {
+    await setSetting(page, 'terminalFinishPhrase', 'please execute command');
+    await setSetting(page, 'terminalFinishKey', key);
+    await setSetting(page, 'terminalFinishContinue', false);
+    try {
+      await page.evaluate(
+        cwd =>
+          (window as any).jupyterapp.commands.execute('terminal:create-new', {
+            cwd
+          }),
+        tmpPath
+      );
+      await page.waitForFunction(
+        () =>
+          (window as any).jupyterapp.shell.currentWidget?.content?.session
+            ?.connectionStatus === 'connected'
+      );
+      await page.locator('.jp-Terminal').click();
+      await page.evaluate(() => {
+        const session = (window as any).jupyterapp.shell.currentWidget.content
+          .session;
+        const send = session.send.bind(session);
+        (window as any).__dictationStdin = [];
+        session.send = (message: any) => {
+          if (message?.type === 'stdin') {
+            (window as any).__dictationStdin.push(message.content[0]);
+          }
+          return send(message);
+        };
+      });
+
+      await toggle(page);
+      await expect.poll(() => dictation.received).toEqual([START]);
+      const command = `touch ${file}`;
+      dictation.send({ type: 'text', text: command });
+      dictation.send({ type: 'text', text: ' Please execute command.' });
+      dictation.send({ type: 'draft', text: '' });
+      await expect
+        .poll(() => dictation.received)
+        .toEqual([START, { type: 'stop' }]);
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as any).__dictationStdin as string[])
+        )
+        .toEqual([command, sequence]);
+      if (key === 'enter') {
+        await expect
+          .poll(() => page.contents.fileExists(`${tmpPath}/${file}`), {
+            timeout: 15000
+          })
+          .toBe(true);
+      }
+    } finally {
+      await setSetting(page, 'terminalFinishPhrase', '');
+      await setSetting(page, 'terminalFinishKey', 'enter');
+      await setSetting(page, 'terminalFinishContinue', true);
+    }
+  });
+}
+
+test('ACC-TEXT-243-FINISH-CONTINUE: with the switch on by default, the finishing phrase runs the command and dictation keeps listening for the next command', async ({
+  page,
+  tmpPath,
+  dictation
+}) => {
+  await setSetting(page, 'terminalFinishPhrase', 'please execute command');
+  await setSetting(page, 'terminalFinishKey', 'enter');
+  await setSetting(page, 'terminalFinishContinue', true);
+  try {
+    await page.evaluate(
+      cwd =>
+        (window as any).jupyterapp.commands.execute('terminal:create-new', {
+          cwd
+        }),
+      tmpPath
+    );
+    await page.waitForFunction(
+      () =>
+        (window as any).jupyterapp.shell.currentWidget?.content?.session
+          ?.connectionStatus === 'connected'
+    );
+    await page.locator('.jp-Terminal').click();
+    await page.evaluate(() => {
+      const session = (window as any).jupyterapp.shell.currentWidget.content
+        .session;
+      const send = session.send.bind(session);
+      (window as any).__dictationStdin = [];
+      session.send = (message: any) => {
+        if (message?.type === 'stdin') {
+          (window as any).__dictationStdin.push(message.content[0]);
+        }
+        return send(message);
+      };
+    });
+
+    await toggle(page);
+    await expect.poll(() => dictation.received).toEqual([START]);
+    const command = 'touch continued.txt';
+    dictation.send({ type: 'text', text: command });
+    dictation.send({ type: 'text', text: ' Please execute command.' });
+    dictation.send({ type: 'draft', text: '' });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__dictationStdin as string[])
+      )
+      .toEqual([command, '\r']);
+    await expect
+      .poll(() => page.contents.fileExists(`${tmpPath}/continued.txt`), {
+        timeout: 15000
+      })
+      .toBe(true);
+    // Dictation stays toggled and listening: no stop frame was sent.
+    expect(dictation.received).toEqual([START]);
+    expect(dictation.closed).toBe(0);
+
+    // The next command is written on a fresh line, with no leading space.
+    dictation.send({ type: 'text', text: 'ls' });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__dictationStdin as string[])
+      )
+      .toEqual([command, '\r', 'ls']);
+    expect(dictation.received).toEqual([START]);
+    expect(dictation.closed).toBe(0);
+
+    await toggle(page);
+    await expect
+      .poll(() => dictation.received)
+      .toEqual([START, { type: 'stop' }]);
+  } finally {
+    await setSetting(page, 'terminalFinishPhrase', '');
+    await setSetting(page, 'terminalFinishKey', 'enter');
+    await setSetting(page, 'terminalFinishContinue', true);
   }
 });
 
