@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.33] - 2026-12-14
+
+### Added
+
+- Terminal finishing phrase setting (`terminalFinishPhrase`, empty by default): spoken as the last words of terminal dictation, the text before it is sent to the terminal, the phrase itself is not written, Enter is pressed and dictation finishes; an empty setting presses no Enter and text after the phrase cancels the trigger
+
 ## [1.1.32] - 2026-12-13
 
 ### Changed

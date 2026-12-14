@@ -139,4 +139,14 @@ describe('schema/plugin.json', () => {
       default: true
     });
   });
+
+  it('ACC-TEXT-235-FINISH-EMPTY ACC-TEXT-237-FINISH-SET: the terminal finishing phrase is a string setting, empty by default, with a title', () => {
+    const phrase = (schema.properties as Record<string, any>)
+      .terminalFinishPhrase;
+    expect(phrase).toMatchObject({
+      type: 'string',
+      default: ''
+    });
+    expect(phrase.title).toBeTruthy();
+  });
 });

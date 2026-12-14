@@ -41,7 +41,7 @@ import type { IModel } from './init';
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { DictationPanel } from './panel';
 
-import { spaced, targetKind } from './text';
+import { finishPhrase, spaced, targetKind } from './text';
 
 /**
  * The command that starts and stops dictation, bound to Ctrl+Shift+Space in the schema.
@@ -77,6 +77,9 @@ export const waveformIcon = new LabIcon({
     '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"><path class="jp-icon3" fill="none" stroke="#616161" stroke-width="2" stroke-linecap="round" d="M7 9v6M12 5v14M17 9v6"/></svg>'
 });
 
+/** A terminal widget whose input receives dictated text. */
+type TerminalWidget = NonNullable<ReturnType<ITerminalTracker['find']>>;
+
 /** One dictation, from its start until the server reports it stopped. */
 interface ISession {
   socket: WebSocket | null;
@@ -94,6 +97,20 @@ interface ISession {
   /** The Enter that stopped this dictation, at the target it was pressed in; it runs once the
    * final text is written (ACC-KEYS-84-ENTER). */
   replay: (() => void) | null;
+  /** The trailing terminal text held back as a possible finishing phrase (ACC-TEXT-234). */
+  phrase: IPhraseHold | null;
+}
+
+/** The trailing candidate text of a terminal finishing phrase. */
+interface IPhraseHold {
+  /** The candidate text, kept out of the terminal until the phrase is settled. */
+  text: string;
+  /** The candidate is the whole finishing phrase. */
+  complete: boolean;
+  /** The terminal the candidate came from; Enter goes there. */
+  terminal: TerminalWidget;
+  /** Stopping dictation on the phrase was requested; status stopped confirms it. */
+  stopped: boolean;
 }
 
 /** A frame from the server websocket. */
@@ -149,6 +166,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let punctuation = true;
     // Stop playback on start (ACC-AUDIO-144-STOP-PLAYBACK).
     let stopPlayback = true;
+    // The phrase that presses Enter and finishes dictation at the end of terminal input.
+    let terminalPhrase = '';
     // The model list of the check at activation, empty without one.
     let listed: IModel[] = [];
     // The languages of the model `id`; undefined when the list lacks it.
@@ -220,12 +239,35 @@ const plugin: JupyterFrontEndPlugin<void> = {
         return;
       }
       current.done = true;
+      const phrase = current.phrase;
+      current.phrase = null;
+      let enter = false;
+      if (phrase?.text) {
+        if (
+          phrase.complete &&
+          terminalPhrase.trim() &&
+          phrase.terminal.node.isConnected &&
+          phrase.terminal.node.contains(focused())
+        ) {
+          // The finishing phrase is not written; its Enter joins the replay rule: a stopping
+          // Enter the user pressed already sends its own (ACC-KEYS-84-ENTER).
+          enter = !current.replay;
+        } else {
+          flushPhrase(current, phrase);
+        }
+      }
       if (current.progress) {
         Notification.dismiss(current.progress);
       }
       current.socket?.close();
       idle(current);
       release();
+      if (enter) {
+        phrase!.terminal.content.session.send({
+          type: 'stdin',
+          content: ['\r']
+        });
+      }
       // The final text has been written; the Enter that stopped this dictation reaches its
       // target, and its keydown is not taken for a stopping key.
       replaying = true;
@@ -333,6 +375,92 @@ const plugin: JupyterFrontEndPlugin<void> = {
         current.noTarget = true;
         Notification.info('No active input');
       }
+    };
+
+    // Writes a held terminal phrase as ordinary text to the terminal it came from, or to the
+    // focus when that terminal left the page; drops the phrase candidate.
+    const flushPhrase = (current: ISession, phrase: IPhraseHold) => {
+      current.phrase = null;
+      if (phrase.terminal.node.isConnected) {
+        phrase.terminal.content.session.send({
+          type: 'stdin',
+          content: [spaced(current.last, phrase.text)]
+        });
+        current.last = phrase.text;
+        lastWritten = (lastWritten + phrase.text).slice(-2);
+      } else {
+        write(current, phrase.text);
+      }
+    };
+
+    // Writes held terminal text as ordinary text and drops the phrase candidate.
+    const clearPhrase = (current: ISession) => {
+      if (current.phrase) {
+        flushPhrase(current, current.phrase);
+      }
+    };
+
+    // Holds trailing terminal text that may be the finishing phrase; true when the frame was
+    // handled here. The phrase words are kept out of the terminal until the phrase is settled
+    // (ACC-TEXT-234, ACC-TEXT-235, ACC-TEXT-236).
+    const phraseText = (current: ISession, text: string): boolean => {
+      const active = focused();
+      const terminal =
+        targetKind(active) === 'terminal' ? focusedTerminal(active) : null;
+      if (current.phrase && !current.phrase.terminal.node.contains(active)) {
+        flushPhrase(current, current.phrase);
+      }
+      if (!terminal || !terminalPhrase.trim()) {
+        clearPhrase(current);
+        return false;
+      }
+      // Join the segment as write would space it after the segment before it.
+      const combined = current.phrase
+        ? current.phrase.text + spaced(current.phrase.text, text)
+        : text;
+      const split = finishPhrase(combined, terminalPhrase);
+      if (split.safe) {
+        write(current, split.safe);
+      }
+      current.phrase = split.held
+        ? {
+            text: split.held,
+            complete: split.complete,
+            terminal,
+            stopped: current.phrase?.stopped ?? false
+          }
+        : null;
+      return true;
+    };
+
+    // Settles a held phrase on a draft frame: a non-empty draft means more text follows the
+    // phrase, which then is not the finishing phrase; an empty draft after a complete phrase
+    // closes the decode, so dictation stops and finish() sends Enter once status stopped
+    // confirms that nothing else followed.
+    const phraseDraft = (current: ISession, text: string): boolean => {
+      const phrase = current.phrase;
+      if (phrase && !phrase.terminal.node.contains(focused())) {
+        flushPhrase(current, phrase);
+        return false;
+      }
+      if (!phrase || !terminalPhrase.trim()) {
+        if (phrase) {
+          clearPhrase(current);
+        }
+        return false;
+      }
+      if (!phrase.complete) {
+        return false;
+      }
+      if (text || !phrase.terminal.node.isConnected) {
+        clearPhrase(current);
+        return false;
+      }
+      if (!phrase.stopped && !current.done) {
+        phrase.stopped = true;
+        stop();
+      }
+      return false;
     };
 
     // What the Enter that stopped dictation does once the final text is written: the newline,
@@ -443,11 +571,19 @@ const plugin: JupyterFrontEndPlugin<void> = {
     const receive = (current: ISession, frame: IFrame) => {
       if (frame.type === 'text') {
         clearDraft(); // the final text takes the place of its draft
-        write(current, frame.text ?? '');
+        const text = frame.text ?? '';
+        if (!phraseText(current, text)) {
+          write(current, text);
+        }
       } else if (frame.type === 'draft') {
         // A stopped dictation shows no draft; its final text still follows.
         if (session === current) {
-          draft(frame.text ?? '');
+          const text = frame.text ?? '';
+          phraseDraft(current, text);
+          draft(text);
+        } else if (current.phrase?.complete) {
+          // A draft after a phrase-triggered stop still settles the phrase.
+          phraseDraft(current, frame.text ?? '');
         }
       } else if (frame.type === 'level') {
         panel.level(frame.level ?? 0);
@@ -553,7 +689,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
         noTarget: false,
         listening: false,
         done: false,
-        replay: null
+        replay: null,
+        phrase: null
       };
       session = current;
       setRunning(true);
@@ -812,6 +949,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
           language = loaded.composite.language as string;
           punctuation = loaded.composite.punctuation as boolean;
           stopPlayback = loaded.composite.stopPlayback as boolean;
+          terminalPhrase =
+            (loaded.composite.terminalFinishPhrase as string) ?? '';
           update();
           fit(loaded);
         };

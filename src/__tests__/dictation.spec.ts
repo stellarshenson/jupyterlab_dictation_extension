@@ -112,7 +112,7 @@ async function activate(
   toolbar?: { addFactory: jest.Mock },
   // The notebook and terminal trackers; null when the test needs neither.
   trackers: { notebooks?: object; terminals?: object } = {},
-  saved: { model?: string; language?: string } = {}
+  saved: Record<string, unknown> = {}
 ) {
   const commands = new CommandRegistry();
   // The commands of jupyterlab_audio_extension, as its src/index.ts defines them.
@@ -159,6 +159,7 @@ async function activate(
     language: 'en',
     punctuation: true,
     stopPlayback: true,
+    terminalFinishPhrase: '',
     ...saved
   };
   const settings = {
@@ -1304,5 +1305,270 @@ describe('ACC-TEXT-70-DRAFT: the draft frame', () => {
     await end();
     expect(view.contentDOM.querySelector('.jp-Dictation-draft')).toBeNull();
     view.destroy();
+  });
+});
+
+describe('terminal finishing phrase', () => {
+  const PHRASE = 'please execute command';
+
+  /** A focused terminal widget the tracker finds. */
+  function terminalTarget() {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="jp-Terminal"><textarea></textarea></div>'
+    );
+    const node = document.body.lastElementChild!;
+    const send = jest.fn();
+    const terminal = { node, content: { node, session: { send } } };
+    const terminals = {
+      find: (test: (widget: object) => boolean) => [terminal].find(test)
+    };
+    node.querySelector('textarea')!.focus();
+    return { node, send, terminals };
+  }
+
+  /** The text of each stdin message the terminal received, in order. */
+  const sent = (send: jest.Mock) =>
+    send.mock.calls.map(([message]) => message.content[0]);
+
+  /** Starts dictation with the saved settings in the focused terminal. */
+  async function started(saved: Record<string, unknown> = {}) {
+    const target = terminalTarget();
+    const { commands } = await activate(
+      undefined,
+      { terminals: target.terminals },
+      saved
+    );
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    return { ...target, commands, socket };
+  }
+
+  /** Two terminal widgets the tracker finds, the first focused. */
+  function terminalPair() {
+    const opened = [0, 1].map(() => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div class="jp-Terminal"><textarea></textarea></div>'
+      );
+      const node = document.body.lastElementChild!;
+      const send = jest.fn();
+      const terminal = { node, content: { node, session: { send } } };
+      return { node, send, terminal };
+    });
+    const terminals = {
+      find: (test: (widget: object) => boolean) =>
+        [opened[0].terminal, opened[1].terminal].find(test)
+    };
+    opened[0].node.querySelector('textarea')!.focus();
+    return { a: opened[0], b: opened[1], terminals };
+  }
+
+  /** Starts dictation with the saved settings in the first of two tracked terminals. */
+  async function startedPair(saved: Record<string, unknown> = {}) {
+    const target = terminalPair();
+    const { commands } = await activate(
+      undefined,
+      { terminals: target.terminals },
+      saved
+    );
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    return { ...target, commands, socket };
+  }
+
+  it('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: a terminal dictation ending in the phrase writes the text before it, never writes the phrase, presses Enter and finishes', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' Please, execute' });
+      expect(sent(send)).toEqual(['echo hi']);
+      socket.receive({ type: 'text', text: ' command.' });
+      expect(sent(send)).toEqual(['echo hi']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+      // The empty draft closes the decode; the phrase stops dictation without a key press,
+      // and Enter is sent once status stopped confirms nothing else follows.
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+      expect(sent(send)).toEqual(['echo hi']);
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-235-FINISH-EMPTY: with the finishing phrase setting empty, the words of a phrase are written to the terminal without Enter or stop', async () => {
+    const { node, send, socket, commands } = await started();
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo please execute command']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: the phrase does not trigger when more text follows it in the same final frame', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command now' });
+      expect(sent(send)).toEqual(['echo please execute command now']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo please execute command now']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: the phrase does not trigger when more text follows it in a later final frame', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo']);
+      socket.receive({ type: 'text', text: ' now' });
+      expect(sent(send).join('')).toBe('echo please execute command now');
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).not.toContain('\r');
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: the phrase does not trigger when a non-empty draft follows it', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo']);
+      socket.receive({ type: 'draft', text: 'now' });
+      expect(sent(send)).toEqual(['echo', ' please execute command']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      socket.receive({ type: 'text', text: ' now' });
+      socket.receive({ type: 'draft', text: '' });
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send).join('')).toBe('echo please execute command now');
+      expect(sent(send)).not.toContain('\r');
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: a non-empty draft arriving while the phrase stops dictation cancels the Enter', async () => {
+    const { node, send, socket } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(send)).toEqual(['echo']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+
+      socket.receive({ type: 'draft', text: 'now' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send).join('')).toBe('echo please execute command');
+      expect(sent(send)).not.toContain('\r');
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: moving focus to another terminal flushes the held phrase to its origin terminal and presses no Enter in the new focus', async () => {
+    const { a, b, socket, commands } = await startedPair({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please' });
+      expect(sent(a.send)).toEqual(['echo']);
+      b.node.querySelector('textarea')!.focus();
+      socket.receive({ type: 'text', text: ' execute command' });
+      expect(sent(a.send)).toEqual(['echo', ' please']);
+      expect(sent(b.send)).toEqual([' execute command']);
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(a.send)).toEqual(['echo', ' please']);
+      expect(sent(b.send)).not.toContain('\r');
+    } finally {
+      a.node.remove();
+      b.node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: an empty draft after focus moves to another terminal flushes the held phrase to its origin terminal without stopping or pressing Enter', async () => {
+    const { a, b, socket, commands } = await startedPair({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please execute command' });
+      expect(sent(a.send)).toEqual(['echo']);
+      b.node.querySelector('textarea')!.focus();
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(a.send)).toEqual(['echo', ' please execute command']);
+      expect(sent(b.send)).toEqual([]);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(a.send)).toEqual(['echo', ' please execute command']);
+      expect(sent(b.send)).toEqual([]);
+    } finally {
+      a.node.remove();
+      b.node.remove();
+    }
+  });
+
+  it('ACC-TEXT-236-FINISH-LAST: stopping after focus moves to another terminal flushes the incomplete held phrase to its origin terminal and nothing to the new focus', async () => {
+    const { a, b, socket, commands } = await startedPair({
+      terminalFinishPhrase: PHRASE
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo please' });
+      expect(sent(a.send)).toEqual(['echo']);
+      b.node.querySelector('textarea')!.focus();
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(a.send)).toEqual(['echo', ' please']);
+      expect(sent(b.send)).toEqual([]);
+    } finally {
+      a.node.remove();
+      b.node.remove();
+    }
   });
 });

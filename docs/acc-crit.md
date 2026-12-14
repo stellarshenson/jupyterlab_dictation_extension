@@ -683,6 +683,30 @@ Where the transcribed text is written
   - log: 2026-12-11T12:12:59Z @kj added
   - log: 2026-12-11T12:13:00Z @kj owner: "input for dictation does not have to be only terminal, also normal web input"; reading recorded: contenteditable fields, since text inputs and textareas already work (ACC-TEXT-30-INPUT); owner asked which field failed
   - log: 2026-12-11T14:40:39Z @kj closed
+- [x] `ACC-TEXT-234-FINISH-ENTER` **A finishing phrase presses Enter in the terminal** - HIGH; for terminal input a predefined phrase automatically presses Enter and sends the text to the terminal; the phrase itself is not written to the terminal
+  - evidence: Jest ACC-TEXT-234-FINISH-ENTER tests and Galata text.spec.ts:115 pass; full gates Jest 241, pytest 444, auth pass, Galata 169 passed 0 failed; review SHIP round 2.
+  - test: unit and functional: dictate text ending with the configured phrase into a terminal, assert Enter is sent after the text and the phrase is not written
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T09:48:34Z @kj added
+  - log: 2026-12-14T11:02:20Z @kj closed
+- [x] `ACC-TEXT-235-FINISH-EMPTY` **An empty setting means no finishing phrase** - HIGH; when the finishing phrase setting is empty no predefined phrase presses Enter; the setting is empty by default
+  - evidence: Jest ACC-TEXT-235-FINISH-EMPTY tests and schema.spec.ts:143 pass; full gates Jest 241, pytest 444, auth pass, Galata 169 passed 0 failed; review SHIP round 2.
+  - test: unit: with the setting empty, dictate the words of a phrase into a terminal, assert no Enter is sent; assert the schema default is empty
+  - test-tags: UNIT
+  - log: 2026-12-14T09:48:36Z @kj added
+  - log: 2026-12-14T11:02:20Z @kj closed
+- [x] `ACC-TEXT-236-FINISH-LAST` **The finishing phrase is the last thing dictated** - HIGH; the phrase is the finishing phrase, the last words of the dictation with nothing dictated after them; it does not trigger when more text follows the phrase
+  - evidence: Jest ACC-TEXT-236-FINISH-LAST tests (four single-terminal, three two-terminal) and Galata text.spec.ts:115 pass; full gates Jest 241, pytest 444, auth pass, Galata 169 passed 0 failed; review SHIP round 2.
+  - test: unit: dictate the phrase followed by more text into a terminal, assert no Enter; a dictation ending with the phrase sends Enter
+  - test-tags: UNIT
+  - log: 2026-12-14T09:48:37Z @kj added
+  - log: 2026-12-14T11:02:20Z @kj closed
+- [x] `ACC-TEXT-237-FINISH-SET` **The finishing phrase is set in the CLI and Settings Editor** - MEDIUM; the terminal finishing phrase is a dictation setting, editable in the Settings Editor and set with jupyterlab-dictation config; for example please execute command
+  - evidence: pytest test_config_sets_the_terminal_finishing_phrase_and_reads_it_back_acc_text_237_finish_set, schema.spec.ts:143 and Galata settings.spec.ts:103 pass; full gates Jest 241, pytest 444, auth pass, Galata 169 passed 0 failed.
+  - test: unit: the settings schema carries the finishing phrase; jupyterlab-dictation config sets it and reads it back; the Settings Editor shows the field
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T09:48:38Z @kj added
+  - log: 2026-12-14T11:02:21Z @kj closed
 
 ## Audio status bar control `STATUS`
 

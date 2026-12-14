@@ -84,7 +84,11 @@ test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each d
     ['model', 'The model that turns speech into text.'],
     ['language', 'The language you speak.'],
     ['punctuation', 'Write the punctuation marks the model recognises.'],
-    ['stopPlayback', 'Stop all audio playback when dictation starts.']
+    ['stopPlayback', 'Stop all audio playback when dictation starts.'],
+    [
+      'terminalFinishPhrase',
+      'Phrase that presses Enter at the end of terminal dictation.'
+    ]
   ];
   for (const [key, line] of lines) {
     // The description the form renders beside the field, in the same group.
@@ -94,6 +98,30 @@ test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each d
       .locator(':scope > .jp-FormGroup-description');
     await expect(description).toHaveText(line);
   }
+});
+
+test('ACC-TEXT-237-FINISH-SET: the Settings Editor shows the terminal finishing phrase field, empty by default, and saves a phrase', async ({
+  page
+}) => {
+  const field = await openSettings(page);
+  const phrase = field('terminalFinishPhrase');
+  await expect(phrase).toBeVisible();
+  await expect(phrase).toHaveValue('');
+  const saved = (value: string) =>
+    expect
+      .poll(() =>
+        page.evaluate(async plugin => {
+          const registry = await (window as any).galata.getPlugin(
+            '@jupyterlab/apputils-extension:settings'
+          );
+          return (await registry.get(plugin, 'terminalFinishPhrase')).composite;
+        }, PLUGIN)
+      )
+      .toBe(value);
+  await phrase.fill('please execute command');
+  await saved('please execute command');
+  await phrase.fill('');
+  await saved('');
 });
 
 test('DEF-MODEL-15-INDENT: in the Settings Editor the label and the list of Language start at the same x as those of Speech model', async ({

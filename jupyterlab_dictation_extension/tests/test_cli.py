@@ -278,6 +278,7 @@ async def test_config_prints_the_settings_acc_cli_77_config(lab, capsys):
         "stopPlayback: true",
         "retainWavs: false",
         "retainHours: 72",
+        'terminalFinishPhrase: ""',
     ]
 
 
@@ -303,6 +304,23 @@ async def test_config_refuses_what_the_schema_does_not_allow_and_saves_the_rest_
     with pytest.raises(SystemExit) as refused:
         cli.main(["config", "model"])
     assert refused.value.code == 2 and "config takes KEY VALUE, or nothing" in capsys.readouterr().err
+
+
+async def test_config_sets_the_terminal_finishing_phrase_and_reads_it_back_acc_text_237_finish_set(
+    lab, capsys, jp_fetch
+):
+    code, out, err = await run(capsys, "config")
+    assert code == 0, err
+    assert 'terminalFinishPhrase: ""' in out.splitlines()
+
+    code, out, err = await run(capsys, "config", "terminalFinishPhrase", "please execute command")
+    assert code == 0, err
+    assert out == (
+        'terminalFinishPhrase: "please execute command" saved; '
+        "open JupyterLab tabs take it after a reload of the page\n"
+    )
+    assert (await saved(jp_fetch)).get("terminalFinishPhrase") == "please execute command"
+    assert 'terminalFinishPhrase: "please execute command"' in (await run(capsys, "config"))[1].splitlines()
 
 
 async def test_config_refuses_a_keep_time_above_72_hours_acc_voice_230_retain_hours(lab, capsys, jp_fetch):

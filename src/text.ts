@@ -52,3 +52,58 @@ export function spaced(before: string, text: string): string {
     ? ` ${text}`
     : text;
 }
+
+/** The text before a trailing candidate for the terminal finishing phrase, and the held candidate. */
+export interface IFinishPhraseSplit {
+  /** Text before the candidate phrase; safe to write. */
+  safe: string;
+  /** Trailing candidate text; held while it may finish the dictation. */
+  held: string;
+  /** The held words are the whole phrase. */
+  complete: boolean;
+}
+
+/** The words of text for phrase matching, lower case, without spacing or punctuation. */
+function phraseWords(text: string): string[] {
+  const found: string[] = [];
+  const pattern = /[A-Za-z0-9']+/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    found.push(match[0].toLowerCase());
+  }
+  return found;
+}
+
+/**
+ * Splits text into the part before a trailing candidate for phrase and the held candidate. A
+ * candidate is a suffix of at most the phrase's words that matches the phrase's start,
+ * ignoring case, spacing and punctuation; it is complete when the suffix is all its words.
+ */
+export function finishPhrase(text: string, phrase: string): IFinishPhraseSplit {
+  const target = phraseWords(phrase);
+  if (!target.length) {
+    return { safe: text, held: '', complete: false };
+  }
+  const words: Array<{ word: string; start: number }> = [];
+  const pattern = /[A-Za-z0-9']+/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    words.push({ word: match[0].toLowerCase(), start: match.index });
+  }
+  for (let count = Math.min(target.length, words.length); count > 0; count--) {
+    const tail = words.slice(words.length - count);
+    if (tail.every((entry, index) => entry.word === target[index])) {
+      let safe = text.slice(0, tail[0].start);
+      // The single space before the phrase's first word is its separator, not text before it.
+      if (safe.endsWith(' ')) {
+        safe = safe.slice(0, -1);
+      }
+      return {
+        safe,
+        held: text.slice(tail[0].start),
+        complete: count === target.length
+      };
+    }
+  }
+  return { safe: text, held: '', complete: false };
+}

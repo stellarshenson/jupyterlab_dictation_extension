@@ -112,6 +112,62 @@ test('ACC-TEXT-29-TERMINAL: text goes to the focused terminal as typed input, wi
     .toBe(true);
 });
 
+test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal finishing phrase presses Enter and finishes dictation without writing the phrase', async ({
+  page,
+  tmpPath,
+  dictation
+}) => {
+  const setPhrase = (value: string) =>
+    page.evaluate(async value => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set(
+        '@stellarshenson/jupyterlab-dictation-extension:plugin',
+        'terminalFinishPhrase',
+        value
+      );
+    }, value);
+  await setPhrase('please execute command');
+  try {
+    await page.evaluate(
+      cwd =>
+        (window as any).jupyterapp.commands.execute('terminal:create-new', {
+          cwd
+        }),
+      tmpPath
+    );
+    await page.waitForFunction(
+      () =>
+        (window as any).jupyterapp.shell.currentWidget?.content?.session
+          ?.connectionStatus === 'connected'
+    );
+    await page.locator('.jp-Terminal').click();
+
+    await toggle(page);
+    await expect.poll(() => dictation.received).toEqual([START]);
+    dictation.send({ type: 'text', text: 'touch executed.txt' });
+    dictation.send({ type: 'draft', text: '' });
+    dictation.send({ type: 'text', text: ' Please execute command.' });
+    // The empty draft after the final text closes the decode: dictation stops by itself.
+    dictation.send({ type: 'draft', text: '' });
+    await expect
+      .poll(() => dictation.received)
+      .toEqual([START, { type: 'stop' }]);
+    await expect.poll(() => dictation.closed).toBe(1);
+
+    // The phrase and its automatic full stop stayed out of the command; Enter ran it.
+    const file = `${tmpPath}/executed.txt`;
+    await expect
+      .poll(() => page.contents.fileExists(file), { timeout: 15000 })
+      .toBe(true);
+    expect(await page.contents.fileExists(`${tmpPath}/please`)).toBe(false);
+    expect(await page.contents.fileExists(`${tmpPath}/Please`)).toBe(false);
+  } finally {
+    await setPhrase('');
+  }
+});
+
 test("ACC-TEXT-29-TERMINAL ACC-TEXT-48-OPENER: a closing quote from the previous dictation takes the space before the next dictation's first word", async ({
   page,
   tmpPath,
