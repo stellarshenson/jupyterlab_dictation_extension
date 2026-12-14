@@ -30,6 +30,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 - Terminal finishing phrase: in the Transcription card under Send transcription for execution, an enable switch, a key from Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, and a continue switch on by default; say the configured phrase as the last words in a terminal to send the key and run the command, and the phrase is not written; the phrase matches with commas, other punctuation and any capitalisation; dictation continues after the phrase unless the continue switch is off; switching the Send transcription for execution switch off disables and dims the Phrase, Key to send and Continue controls below it
 - Configurable keys: change the binding in Settings → Keyboard Shortcuts
 - Floating panel: while dictation runs, a red panel shows a timer and a stop button
+- Pause during playback: while audio plays through the audio extension's player (TTS speech from the voice generation models or `jupyterlab-dictation voice speak`), dictation pauses without stopping and the floating panel shows Paused in amber; dictation resumes automatically when playback ends and the audio played is not transcribed; Stop playback on start still stops any playback present when dictation starts
 - One microphone path: audio comes only from `jupyterlab_audio_extension`
 - Voice generation: local text-to-speech with VelvetVoice small on the CPU, without PyTorch
 - Voice profiles: named voice profiles, one marked default, chosen per chat; a profile can be renamed without losing its voice, clip or default

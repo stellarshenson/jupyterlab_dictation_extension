@@ -68,6 +68,60 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
+  it('ACC-PAUSE-247-PAUSE-CUE: shows Paused with the paused class, the pause glyph and the stop button, hides the bars, and returns to running on resume; a stop still shows Stopped', () => {
+    panel.update(true);
+    panel.level(1);
+    expect(heights(panel)).toEqual(['11px', '18px', '22px', '16px', '12px']);
+
+    panel.update('paused');
+    expect(panel.node.isConnected).toBe(true);
+    expect(panel.node.classList.contains('jp-mod-paused')).toBe(true);
+    expect(panel.node.classList.contains('jp-mod-stopped')).toBe(false);
+    expect(panel.node.textContent).toContain('Paused');
+    expect(
+      panel.node.querySelector('.jp-Dictation-panelPausedGlyph svg')
+    ).not.toBeNull();
+    expect(heights(panel)).toEqual(['2px', '2px', '2px', '2px', '2px']);
+    const stopButton = panel.node.querySelector('button')!;
+    expect(stopButton.title).toBe('Stop dictation');
+    stopButton.click();
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    panel.update(true);
+    expect(panel.node.classList.contains('jp-mod-paused')).toBe(false);
+    expect(panel.node.classList.contains('jp-mod-stopped')).toBe(false);
+
+    panel.update('paused');
+    panel.update(false);
+    expect(panel.node.classList.contains('jp-mod-paused')).toBe(false);
+    expect(panel.node.classList.contains('jp-mod-stopped')).toBe(true);
+    expect(panel.node.textContent).toContain('Stopped');
+    jest.advanceTimersByTime(1999);
+    expect(panel.node.isConnected).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(panel.node.isConnected).toBe(false);
+  });
+
+  it('ACC-PAUSE-247-PAUSE-CUE: a pause before dictation shows the paused panel; its timer is frozen while paused', () => {
+    panel.update('paused');
+    expect(panel.node.isConnected).toBe(true);
+    expect(panel.node.classList.contains('jp-mod-paused')).toBe(true);
+    expect(panel.node.textContent).toContain('Paused');
+
+    panel.update(true);
+    jest.advanceTimersByTime(65100);
+    expect(
+      panel.node.querySelector('.jp-Dictation-panelTime')!.textContent
+    ).toBe('01:05');
+    panel.update('paused');
+    jest.advanceTimersByTime(5000);
+    panel.update(true);
+    jest.advanceTimersByTime(1000);
+    expect(
+      panel.node.querySelector('.jp-Dictation-panelTime')!.textContent
+    ).not.toBe('01:11');
+  });
+
   it('shows Stopped for 2 s at the stop, then goes; a start in those 2 s keeps it', () => {
     panel.update(true);
     panel.update(false);

@@ -251,7 +251,7 @@ export async function listStandIns(
  * audio:toggle, audio:enable, audio:disable and audio:player with the contract of
  * jupyterlab_audio_extension (its src/index.ts): the toggle is toggled while capture is on,
  * enable turns capture on or rejects with the error message, disable turns it off; the player
- * records the arguments of each call.
+ * records the arguments of each call and answers {action: 'status'} with the player state.
  */
 export class AudioStub {
   constructor(readonly page: IJupyterLabPageFixture) {}
@@ -262,7 +262,13 @@ export class AudioStub {
         on: false,
         error: '',
         calls: [] as string[],
-        player: [] as unknown[]
+        player: [] as unknown[],
+        playerState: {
+          paused: false,
+          stopped: false,
+          playing: [] as unknown[],
+          queue: [] as unknown[]
+        }
       };
       (window as any).audioStub = stub;
       const commands = (window as any).jupyterapp.commands;
@@ -292,8 +298,20 @@ export class AudioStub {
       });
       commands.addCommand('audio:player', {
         label: 'Audio Player',
-        execute: (args: unknown) => {
+        execute: async (args: unknown) => {
+          const action = (args as { action?: string } | null)?.action;
+          if (action === 'status') {
+            return stub.playerState;
+          }
           stub.player.push(args);
+          if (action === 'stop') {
+            stub.playerState = {
+              paused: false,
+              stopped: true,
+              playing: [],
+              queue: stub.playerState.queue
+            };
+          }
         }
       });
     });
@@ -325,6 +343,24 @@ export class AudioStub {
     await this.page.evaluate(value => {
       (window as any).audioStub.error = value;
     }, message);
+  }
+
+  /** Sets the state audio:player {action: 'status'} returns; unspecified fields are empty. */
+  async setPlayer(state: {
+    paused?: boolean;
+    stopped?: boolean;
+    playing?: unknown[];
+    queue?: unknown[];
+  }): Promise<void> {
+    await this.page.evaluate(value => {
+      (window as any).audioStub.playerState = {
+        paused: false,
+        stopped: false,
+        playing: [],
+        queue: [],
+        ...value
+      };
+    }, state);
   }
 }
 

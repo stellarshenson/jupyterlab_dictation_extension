@@ -328,8 +328,9 @@
   display: none;
 }
 
-/* The stopped panel's 18px glyph is in a 20px square */
-.jp-Dictation-panelGlyph.jp-Dictation-panelStopped {
+/* The stopped and paused panels' 18px glyphs are in a 20px square */
+.jp-Dictation-panelGlyph.jp-Dictation-panelStopped,
+.jp-Dictation-panelGlyph.jp-Dictation-panelPausedGlyph {
   padding: 1px;
 }
 
@@ -356,6 +357,37 @@
   flex: 1;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* The paused panel (ACC-PAUSE-247-PAUSE-CUE): amber in the light theme and dark amber in the
+   dark theme, with at least 9.8:1 contrast between its text and background; the pause glyph
+   and Paused show, the microphone, bars and time are hidden, and the stop button stays. */
+.jp-Dictation-panel.jp-mod-paused {
+  border: 1px solid light-dark(#8a5200, #ffb74d);
+  background: light-dark(#f9ba4e, #5c3d00);
+  color: light-dark(#111, #fff);
+}
+
+.jp-Dictation-panel > .jp-Dictation-panelPausedGlyph,
+.jp-Dictation-panel > .jp-Dictation-panelPaused {
+  display: none;
+}
+
+.jp-Dictation-panel.jp-mod-paused
+  > .jp-Dictation-panelGlyph:not(.jp-Dictation-panelPausedGlyph),
+.jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelBars,
+.jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelTime {
+  display: none;
+}
+
+.jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelPausedGlyph {
+  display: block;
+}
+
+.jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelPaused {
+  display: inline;
+  flex: 1;
+  font-weight: 600;
 }
 
 /* V07's stop button: a 24px outline with a 12px glyph and no fill */
@@ -399,8 +431,12 @@
   height: 14px;
 }
 
-/* V07 draws the microphone at 12px too; the stopped panel keeps its 18px glyph */
-.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped) svg {
+/* V07 draws the microphone at 12px too; the stopped and paused panels keep their 18px glyphs */
+.jp-Dictation-panelGlyph:not(
+    .jp-Dictation-panelStopped,
+    .jp-Dictation-panelPausedGlyph
+  )
+  svg {
   width: 12px;
   height: 12px;
 }

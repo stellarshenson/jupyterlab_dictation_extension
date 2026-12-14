@@ -120,7 +120,14 @@ async function activate(
     on: false,
     error: '',
     calls: [] as string[],
-    player: [] as unknown[]
+    player: [] as unknown[],
+    playerState: {
+      paused: false,
+      stopped: false,
+      playing: [] as string[],
+      queue: [] as string[]
+    },
+    playerError: ''
   };
   commands.addCommand('audio:toggle', {
     isToggled: () => audio.on,
@@ -142,8 +149,23 @@ async function activate(
     }
   });
   commands.addCommand('audio:player', {
-    execute: args => {
+    execute: async (args: unknown) => {
+      const action = (args as { action?: string } | null)?.action;
+      if (action === 'status') {
+        if (audio.playerError) {
+          throw new Error(audio.playerError);
+        }
+        return audio.playerState;
+      }
       audio.player.push(args);
+      if (action === 'stop') {
+        audio.playerState = {
+          paused: false,
+          stopped: true,
+          playing: [],
+          queue: audio.playerState.queue
+        };
+      }
     }
   });
   // The shortcuts plugin registers the schema binding; here it is registered by hand.
@@ -1915,5 +1937,490 @@ describe('terminal finishing phrase', () => {
     } finally {
       node.remove();
     }
+  });
+});
+
+describe('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS ACC-PAUSE-247-PAUSE-CUE: dictation pauses while audio plays through the player', () => {
+  const ACTIVE = {
+    paused: false,
+    stopped: false,
+    playing: ['reply.wav'],
+    queue: []
+  };
+  const IDLE = { paused: false, stopped: false, playing: [], queue: [] };
+  const POLL = 200;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout'] });
+    document.body.innerHTML = '';
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  const advance = async () => {
+    jest.advanceTimersByTime(POLL);
+    await flush();
+    await flush();
+  };
+
+  async function listening(
+    saved: Record<string, unknown> = {},
+    terminals?: object
+  ) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const app = await activate(
+      undefined,
+      terminals ? { terminals } : {},
+      saved
+    );
+    await app.commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    return { ...app, input, socket };
+  }
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-247-PAUSE-CUE: active playback pauses dictation without stopping, stops capture, clears the draft and shows the paused panel; final text before the pause is written', async () => {
+    const { commands, audio, input, socket } = await listening();
+    socket.receive({ type: 'text', text: 'before' });
+    expect(input.value).toBe('before');
+    socket.receive({ type: 'draft', text: 'draft' });
+    expect(
+      document.querySelector('.jp-Dictation-draftLabel')?.textContent
+    ).toBe('draft');
+
+    audio.playerState = ACTIVE;
+    await advance();
+
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(commands.caption(TOGGLE_COMMAND)).toBe('Stop dictation');
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+    expect(audio.on).toBe(false);
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+    expect(panel.classList.contains('jp-mod-stopped')).toBe(false);
+    expect(panel.textContent).toContain('Paused');
+    expect(
+      panel.querySelector('.jp-Dictation-panelPausedGlyph')
+    ).not.toBeNull();
+    expect(panel.querySelector('button')).not.toBeNull();
+    expect(document.querySelector('.jp-Dictation-draftLabel')).toBeNull();
+
+    // No draft shows while paused; final text already produced follows the normal path.
+    socket.receive({ type: 'draft', text: 'tts' });
+    expect(document.querySelector('.jp-Dictation-draftLabel')).toBeNull();
+    socket.receive({ type: 'text', text: 'after' });
+    expect(input.value).toBe('before after');
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+  });
+
+  it('ACC-PAUSE-246-RESUME-TTS ACC-PAUSE-247-PAUSE-CUE: playback end resumes automatically with a fresh session, capture re-enabled, text written and the running cue back', async () => {
+    const { commands, audio, input, socket } = await listening();
+    audio.playerState = {
+      paused: false,
+      stopped: false,
+      playing: [],
+      queue: ['speech.wav']
+    };
+    await advance();
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+
+    audio.playerState = IDLE;
+    await advance();
+
+    const resumed = FakeSocket.last!;
+    expect(resumed).not.toBe(socket);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(commands.caption(TOGGLE_COMMAND)).toBe('Stop dictation');
+    expect(audio.calls).toEqual([
+      'audio:enable',
+      'audio:disable',
+      'audio:enable'
+    ]);
+    expect(audio.on).toBe(true);
+    expect(panel.classList.contains('jp-mod-paused')).toBe(false);
+    expect(panel.classList.contains('jp-mod-stopped')).toBe(false);
+
+    // The paused session's late status stopped does not disturb the resumed session.
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(audio.on).toBe(true);
+
+    resumed.open();
+    expect(resumed.sent).toEqual([START]);
+    resumed.receive({ type: 'status', state: 'listening' });
+    resumed.receive({ type: 'text', text: 'after playback' });
+    expect(input.value).toBe('after playback');
+    expect(panel.classList.contains('jp-mod-paused')).toBe(false);
+  });
+
+  it.each(['toggle', 'panel', 'key'])(
+    'ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS ACC-PAUSE-247-PAUSE-CUE: stopping dictation via %s while paused stops fully and playback end does not restart it',
+    async how => {
+      const { commands, audio, socket } = await listening();
+      audio.playerState = ACTIVE;
+      await advance();
+      const panel = document.querySelector('.jp-Dictation-panel')!;
+      expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+
+      if (how === 'toggle') {
+        await commands.execute(TOGGLE_COMMAND);
+      } else if (how === 'panel') {
+        (panel.querySelector('button') as HTMLButtonElement).click();
+      } else {
+        press({ key: 'a', keyCode: 65 });
+      }
+
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(commands.caption(TOGGLE_COMMAND)).toBe('Start dictation');
+      expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+      expect(audio.on).toBe(false);
+      expect(panel.classList.contains('jp-mod-paused')).toBe(false);
+      expect(panel.classList.contains('jp-mod-stopped')).toBe(true);
+
+      // The paused session's stopped reply, then the end of playback, start nothing.
+      socket.receive({ type: 'status', state: 'stopped' });
+      audio.playerState = IDLE;
+      await advance();
+      await advance();
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(FakeSocket.last).toBe(socket);
+      expect(socket.sent).toEqual([START, { type: 'stop' }]);
+      expect(panel.classList.contains('jp-mod-stopped')).toBe(true);
+    }
+  );
+
+  it('ACC-KEYS-84-ENTER ACC-PAUSE-245-PAUSE-TTS: Enter while paused stops dictation fully and replays at the focused input after the paused session final text', async () => {
+    const { commands, audio, input, socket } = await listening();
+    const reached: string[] = [];
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(input.value);
+      }
+    };
+    document.addEventListener('keydown', listener);
+    audio.playerState = ACTIVE;
+    await advance();
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(panel.classList.contains('jp-mod-stopped')).toBe(true);
+    expect(reached).toEqual([]);
+
+    // The paused session's final text is written first; the replay follows its status stopped.
+    socket.receive({ type: 'text', text: 'last words' });
+    expect(input.value).toBe('last words');
+    expect(reached).toEqual([]);
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(reached).toEqual(['last words']);
+    expect(input.value).toBe('last words');
+    document.removeEventListener('keydown', listener);
+  });
+
+  it('ACC-KEYS-84-ENTER ACC-PAUSE-245-PAUSE-TTS: Enter after the paused session already stopped stops dictation and replays immediately', async () => {
+    const { commands, audio, input, socket } = await listening();
+    const reached: string[] = [];
+    const listener = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        reached.push(input.value);
+      }
+    };
+    document.addEventListener('keydown', listener);
+    audio.playerState = ACTIVE;
+    await advance();
+    socket.receive({ type: 'status', state: 'stopped' });
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true
+    });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(panel.classList.contains('jp-mod-stopped')).toBe(true);
+    expect(reached).toEqual(['']);
+    document.removeEventListener('keydown', listener);
+  });
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS: playback already active when dictation starts with Stop playback off pauses it safely and resumes when playback ends', async () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const { commands, audio, settings } = await activate();
+    await settings.set('stopPlayback', false);
+    audio.playerState = ACTIVE;
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+    expect(input.value).toBe('');
+
+    audio.playerState = IDLE;
+    await advance();
+    const resumed = FakeSocket.last!;
+    expect(resumed).not.toBeNull();
+    resumed.open();
+    expect(resumed.sent).toEqual([START]);
+    expect(audio.on).toBe(true);
+    expect(audio.calls[audio.calls.length - 1]).toBe('audio:enable');
+    resumed.receive({ type: 'status', state: 'listening' });
+    resumed.receive({ type: 'text', text: 'after' });
+    expect(input.value).toBe('after');
+  });
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-AUDIO-144-STOP-PLAYBACK: playback already active when dictation starts with Stop playback on is stopped and dictation listens instead of pausing', async () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const { commands, audio } = await activate();
+    audio.playerState = ACTIVE;
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+
+    expect(audio.player).toEqual([{ action: 'stop' }]);
+    expect(audio.playerState).toEqual({
+      paused: false,
+      stopped: true,
+      playing: [],
+      queue: []
+    });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    const socket = FakeSocket.last!;
+    expect(socket).not.toBeNull();
+    socket.open();
+    expect(socket.sent).toEqual([START]);
+    socket.receive({ type: 'status', state: 'listening' });
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(false);
+    socket.receive({ type: 'text', text: 'after' });
+    expect(input.value).toBe('after');
+  });
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-AUDIO-144-STOP-PLAYBACK: playback with a queued track when dictation starts with Stop playback on is stopped and the kept queue does not pause dictation', async () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const { commands, audio } = await activate();
+    audio.playerState = {
+      paused: false,
+      stopped: false,
+      playing: ['reply.wav'],
+      queue: ['queued.wav']
+    };
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+
+    expect(audio.player).toEqual([{ action: 'stop' }]);
+    expect(audio.playerState).toEqual({
+      paused: false,
+      stopped: true,
+      playing: [],
+      queue: ['queued.wav']
+    });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    const socket = FakeSocket.last!;
+    expect(socket).not.toBeNull();
+    socket.open();
+    expect(socket.sent).toEqual([START]);
+    socket.receive({ type: 'status', state: 'listening' });
+    await advance();
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(false);
+    socket.receive({ type: 'text', text: 'after' });
+    expect(input.value).toBe('after');
+  });
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS: playback that starts while the session is still starting pauses safely and resumes later', async () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const { commands, audio } = await activate();
+    const answers: Array<(response: unknown) => void> = [];
+    (ServerConnection.makeRequest as jest.Mock).mockImplementation(
+      () => new Promise(resolve => answers.push(resolve))
+    );
+
+    await commands.execute(TOGGLE_COMMAND);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    audio.playerState = ACTIVE;
+    await flush();
+    await advance();
+
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(input.value).toBe('');
+
+    // The first start answers its model list after the pause; it creates no socket.
+    answers[0]({ ok: true, status: 200, json: async () => models });
+    await flush();
+    expect(FakeSocket.last).toBeNull();
+
+    audio.playerState = IDLE;
+    await advance();
+    expect(answers).toHaveLength(2);
+    answers[1]({ ok: true, status: 200, json: async () => models });
+    await flush();
+    const resumed = FakeSocket.last!;
+    expect(resumed).not.toBeNull();
+    resumed.open();
+    expect(resumed.sent).toEqual([START]);
+    expect(audio.on).toBe(true);
+  });
+
+  it('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS: player status errors are ignored while polling continues, and repeated active polls pause once', async () => {
+    const { commands, audio, input, socket } = await listening();
+    audio.playerError = 'HTTP 500';
+    await advance();
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(socket.sent).toEqual([START]);
+    expect(
+      document
+        .querySelector('.jp-Dictation-panel')!
+        .classList.contains('jp-mod-paused')
+    ).toBe(false);
+
+    audio.playerError = '';
+    audio.playerState = ACTIVE;
+    await advance();
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+
+    await advance();
+    await advance();
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    expect(audio.calls).toEqual(['audio:enable', 'audio:disable']);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(
+      document
+        .querySelector('.jp-Dictation-panel')!
+        .classList.contains('jp-mod-paused')
+    ).toBe(true);
+    expect(input.value).toBe('');
+  });
+
+  it.each([true, false])(
+    'ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-247-PAUSE-CUE ACC-TEXT-236-FINISH-LAST: a paused session holding a complete terminal finishing phrase flushes it as spaced text with no key and resumes on playback end (continue %s)',
+    async terminalFinishContinue => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div class="jp-Terminal"><textarea></textarea></div>'
+      );
+      const node = document.body.lastElementChild as HTMLElement;
+      const send = jest.fn();
+      const terminal = { node, content: { node, session: { send } } };
+      const terminals = {
+        find: (test: (widget: object) => boolean) => [terminal].find(test)
+      };
+      const { commands, audio, socket } = await listening(
+        {
+          terminalFinishPhrase: 'please execute command',
+          terminalFinishContinue
+        },
+        terminals
+      );
+      node.querySelector('textarea')!.focus();
+      socket.receive({ type: 'text', text: 'echo hi' });
+      socket.receive({ type: 'text', text: ' please execute command' });
+      const written = () =>
+        send.mock.calls.map(([message]) => message.content[0]);
+      expect(written()).toEqual(['echo hi']);
+
+      audio.playerState = ACTIVE;
+      await advance();
+      const panel = document.querySelector('.jp-Dictation-panel')!;
+      expect(socket.sent).toEqual([START, { type: 'stop' }]);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+
+      // The stop-flush draft of the paused session does not settle the held phrase.
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+      expect(socket.sent).toEqual([START, { type: 'stop' }]);
+      expect(written()).toEqual(['echo hi']);
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+      expect(written()).toEqual(['echo hi', ' please execute command']);
+
+      audio.playerState = IDLE;
+      await advance();
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      const resumed = FakeSocket.last!;
+      expect(resumed).not.toBe(socket);
+      resumed.open();
+      expect(resumed.sent).toEqual([START]);
+      expect(written()).toEqual(['echo hi', ' please execute command']);
+    }
+  );
+
+  it('ACC-AUDIO-25-RESTORE ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS: capture already on before a listening start stays untouched through pause and resume', async () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.appendChild(input);
+    input.focus();
+    const { commands, audio } = await activate();
+    audio.on = true;
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    expect(audio.calls).toEqual([]);
+
+    audio.playerState = ACTIVE;
+    await advance();
+    expect(socket.sent).toEqual([START, { type: 'stop' }]);
+    expect(audio.calls).toEqual([]);
+    expect(audio.on).toBe(true);
+    const panel = document.querySelector('.jp-Dictation-panel')!;
+    expect(panel.classList.contains('jp-mod-paused')).toBe(true);
+
+    audio.playerState = IDLE;
+    await advance();
+    expect(audio.calls).toEqual([]);
+    expect(audio.on).toBe(true);
+    const resumed = FakeSocket.last!;
+    expect(resumed).not.toBe(socket);
+    resumed.open();
+    expect(resumed.sent).toEqual([START]);
+    resumed.receive({ type: 'status', state: 'listening' });
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    expect(panel.classList.contains('jp-mod-paused')).toBe(false);
   });
 });

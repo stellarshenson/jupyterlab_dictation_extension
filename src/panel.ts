@@ -1,9 +1,10 @@
 /**
  * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a microphone glyph, level
- * bars that follow the voice, the elapsed time and a stop button; at the stop it reads Stopped
- * for 2 s. It floats over the main work area, at the edge opposite the input marker
- * (ACC-CUE-93-OPPOSITE), away from the line being written, the draft and the focused field
- * (ACC-CUE-74-CLEAR).
+ * bars that follow the voice, the elapsed time and a stop button; while paused for audio
+ * playback it shows a pause glyph and Paused; at the stop it reads Stopped for 2 s
+ * (ACC-PAUSE-247-PAUSE-CUE). It floats over the main work area, at the edge opposite the input
+ * marker (ACC-CUE-93-OPPOSITE), away from the line being written, the draft and the focused
+ * field (ACC-CUE-74-CLEAR).
  */
 
 import { EditorView } from '@codemirror/view';
@@ -24,11 +25,13 @@ const BAR = 22; // px, the height of a bar at full level
 const GAP = 16; // px between the panel and the edge of the work area
 const STOPPED = 2000; // ms Stopped shows
 
-// Material icons (Apache 2.0), as JupyterLab's own: mic, mic off, stop.
+// Material icons (Apache 2.0), as JupyterLab's own: mic, mic off, pause, stop.
 const MIC =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm7-3a7 7 0 0 1-6 6.92V21h-2v-3.08A7 7 0 0 1 5 11h2a5 5 0 0 0 10 0z"/></svg>';
 const MIC_OFF =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3 3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/></svg>';
+const PAUSE =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
 const STOP =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>';
 
@@ -139,23 +142,30 @@ export class DictationPanel {
     private readonly _work: () => Element | null
   ) {
     this.node.className = 'jp-Dictation-panel';
-    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph">${MIC}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelBars">${BARS.map(() => '<i></i>').join('')}</span><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
+    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph">${MIC}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph">${PAUSE}</span><span class="jp-Dictation-panelBars">${BARS.map(() => '<i></i>').join('')}</span><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><span class="jp-Dictation-panelPaused">Paused</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
     this._bars = Array.from(this.node.querySelectorAll('i'));
     this._time = this.node.querySelector('.jp-Dictation-panelTime')!;
     this.node.querySelector('button')!.addEventListener('click', stop);
     this.level(0);
   }
 
-  /** Shows the panel while `on`; when `on` ends, Stopped for 2 s, then nothing. */
-  update(on: boolean): void {
-    if (on === this._on) {
+  /**
+   * Shows the running panel while `on` is true, the paused panel while `'paused'`; when `false`,
+   * Stopped for 2 s, then nothing.
+   */
+  update(state: boolean | 'paused'): void {
+    if (state === this._state) {
       return;
     }
-    this._on = on;
-    this.node.classList.toggle('jp-mod-stopped', !on);
+    this._state = state;
+    const on = state !== false;
+    this.node.classList.toggle('jp-mod-stopped', state === false);
+    this.node.classList.toggle('jp-mod-paused', state === 'paused');
     clearTimeout(this._hide);
     if (on) {
-      this._since = Date.now();
+      if (state === true) {
+        this._since = Date.now();
+      }
       this.level(0);
       if (!this.node.isConnected) {
         document.body.appendChild(this.node);
@@ -179,7 +189,7 @@ export class DictationPanel {
       return;
     }
     const time = clock(Date.now() - this._since);
-    if (this._on && this._time.textContent !== time) {
+    if (this._state === true && this._time.textContent !== time) {
       this._time.textContent = time;
     }
     const work = this._work();
@@ -196,7 +206,7 @@ export class DictationPanel {
     requestAnimationFrame(this._tick);
   };
 
-  private _on = false;
+  private _state: boolean | 'paused' = false;
   private _since = 0;
   private _hide = 0;
   private readonly _bars: HTMLElement[];

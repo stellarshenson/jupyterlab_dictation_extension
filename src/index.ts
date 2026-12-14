@@ -63,6 +63,9 @@ const AUDIO_ENABLE = 'audio:enable';
 const AUDIO_DISABLE = 'audio:disable';
 const AUDIO_PLAYER = 'audio:player';
 
+// The interval in ms between checks of the audio extension's player while dictation runs.
+const PLAYER_POLL = 200;
+
 // Server status states that show the progress notification.
 const PROGRESS: Record<string, string> = {
   loading: 'Loading the speech model'
@@ -94,6 +97,8 @@ interface ISession {
   /** The server reported status listening; the floating panel shows from then. */
   listening: boolean;
   done: boolean;
+  /** Stopped by a playback pause: final text follows and no finishing-phrase key is sent. */
+  paused: boolean;
   /** The Enter that stopped this dictation, at the target it was pressed in; it runs once the
    * final text is written (ACC-KEYS-84-ENTER). */
   replay: (() => void) | null;
@@ -197,6 +202,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let lastWritten = '';
     // Dictation turned microphone capture on and has not turned it off.
     let ownsCapture = false;
+    // Dictation is paused for audio playback; running stays true (ACC-PAUSE-245).
+    let paused = false;
+    // The session detached by a pause, kept for the Enter replay until it finishes.
+    let pausedSession: ISession | null = null;
+    // The player state poll timer, 0 while not polling, and whether a poll waits for its answer.
+    let pollTimer = 0;
+    let pollBusy = false;
 
     // The floating panel over the main area, the only on-screen cue (ACC-CUE-82-NOLINE):
     // from status listening, then Stopped for 2 s.
@@ -215,12 +227,21 @@ const plugin: JupyterFrontEndPlugin<void> = {
     );
 
     const update = () => {
-      panel.update(!!session?.listening);
+      if (paused) {
+        panel.update('paused');
+      } else if (session?.listening) {
+        panel.update(true);
+      } else if (!running) {
+        panel.update(false);
+      }
       app.commands.notifyCommandChanged(TOGGLE_COMMAND);
     };
 
     const setRunning = (value: boolean) => {
       running = value;
+      if (!value) {
+        stopPolling();
+      }
       update();
     };
 
@@ -265,7 +286,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
           terminalEnabled &&
           terminalPhrase.trim() &&
           phrase.terminal.node.isConnected &&
-          phrase.terminal.node.contains(focused())
+          phrase.terminal.node.contains(focused()) &&
+          !current.paused
         ) {
           // The finishing phrase is not written; its key joins the replay rule: a stopping
           // Enter the user pressed already sends its own (ACC-KEYS-84-ENTER).
@@ -273,6 +295,9 @@ const plugin: JupyterFrontEndPlugin<void> = {
         } else {
           flushPhrase(current, phrase);
         }
+      }
+      if (pausedSession === current) {
+        pausedSession = null;
       }
       if (current.progress) {
         Notification.dismiss(current.progress);
@@ -623,12 +648,14 @@ const plugin: JupyterFrontEndPlugin<void> = {
           const text = frame.text ?? '';
           phraseDraft(current, text);
           draft(text);
-        } else if (current.phrase?.complete) {
+        } else if (current.phrase?.complete && !current.paused) {
           // A draft after a phrase-triggered stop still settles the phrase.
           phraseDraft(current, frame.text ?? '');
         }
       } else if (frame.type === 'level') {
-        panel.level(frame.level ?? 0);
+        if (!paused) {
+          panel.level(frame.level ?? 0);
+        }
       } else if (frame.type === 'error') {
         Notification.error(frame.message ?? '');
         idle(current); // the server sends status stopped next
@@ -722,7 +749,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     };
 
-    const start = async () => {
+    const start = async (resume = false) => {
       const current: ISession = {
         socket: null,
         model,
@@ -731,11 +758,24 @@ const plugin: JupyterFrontEndPlugin<void> = {
         noTarget: false,
         listening: false,
         done: false,
+        paused: false,
         replay: null,
         phrase: null
       };
       session = current;
       setRunning(true);
+      if (stopPlayback && !resume) {
+        // Without the audio extension's player the command rejects, and dictation starts as before.
+        try {
+          await app.commands.execute(AUDIO_PLAYER, { action: 'stop' });
+        } catch {
+          // The player is optional.
+        }
+      }
+      if (session !== current) {
+        return; // stopped while the player stopped
+      }
+      startPolling();
       let entry: IModel | undefined;
       try {
         // The chosen model's entry; undefined when the list lacks it.
@@ -773,12 +813,6 @@ const plugin: JupyterFrontEndPlugin<void> = {
         release(); // stopped while capture turned on
         return;
       }
-      if (stopPlayback) {
-        // Without the audio extension's player the command rejects, and dictation starts as before.
-        app.commands
-          .execute(AUDIO_PLAYER, { action: 'stop' })
-          .catch(() => undefined);
-      }
       const socket = connect();
       current.socket = socket;
       socket.onopen = () =>
@@ -797,7 +831,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
     // The server sends the remaining text and status stopped after a stop.
     const stop = () => {
       const current = session;
+      paused = false;
       if (!current) {
+        if (running) {
+          setRunning(false);
+          clearDraft();
+        }
         return;
       }
       idle(current);
@@ -805,6 +844,87 @@ const plugin: JupyterFrontEndPlugin<void> = {
         current.socket.send(JSON.stringify({ type: 'stop' }));
       } else {
         finish(current); // no socket, or not open: nothing runs on the server
+      }
+    };
+
+    // Pauses dictation while audio plays through the audio extension's player: the toggle
+    // stays on, capture stops, the server session ends and the panel shows Paused
+    // (ACC-PAUSE-245, ACC-PAUSE-247).
+    const pause = () => {
+      if (!running || paused) {
+        return;
+      }
+      paused = true;
+      const current = session;
+      pausedSession = current;
+      clearDraft();
+      if (current) {
+        current.paused = true;
+        session = null;
+        if (current.socket?.readyState === WebSocket.OPEN) {
+          current.socket.send(JSON.stringify({ type: 'stop' }));
+        } else {
+          finish(current);
+        }
+      }
+      release();
+      update();
+    };
+
+    // Resumes dictation when the playback that paused it ends (ACC-PAUSE-246).
+    const resume = () => {
+      if (!running || !paused) {
+        return;
+      }
+      paused = false;
+      panel.update(true);
+      void start(true);
+    };
+
+    // Checks the player state: active playback pauses dictation and its end resumes it; errors
+    // are ignored and polling continues (ACC-PAUSE-245).
+    const pollPlayer = async () => {
+      if (pollBusy || !running) {
+        return;
+      }
+      pollBusy = true;
+      let state: unknown;
+      try {
+        state = await app.commands.execute(AUDIO_PLAYER, { action: 'status' });
+      } catch {
+        return;
+      } finally {
+        pollBusy = false;
+      }
+      if (!running) {
+        return;
+      }
+      const { stopped, playing, queue } = (state ?? {}) as {
+        stopped?: boolean;
+        playing?: unknown[];
+        queue?: unknown[];
+      };
+      const active =
+        !stopped && ((playing?.length ?? 0) > 0 || (queue?.length ?? 0) > 0);
+      if (active && !paused) {
+        pause();
+      } else if (!active && paused) {
+        resume();
+      }
+    };
+
+    const startPolling = () => {
+      if (pollTimer) {
+        return;
+      }
+      void pollPlayer();
+      pollTimer = window.setInterval(() => void pollPlayer(), PLAYER_POLL);
+    };
+
+    const stopPolling = () => {
+      if (pollTimer) {
+        window.clearInterval(pollTimer);
+        pollTimer = 0;
       }
     };
 
@@ -911,10 +1031,24 @@ const plugin: JupyterFrontEndPlugin<void> = {
           // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === 'Enter' && session) {
-            session.replay = enterReplay(event);
+          const replay = event.key === 'Enter' ? enterReplay(event) : null;
+          if (event.key !== 'Enter') {
+            stop();
+          } else if (session) {
+            session.replay = replay;
+            stop();
+          } else if (paused && pausedSession && !pausedSession.done) {
+            pausedSession.replay = replay;
+            stop();
+          } else {
+            stop();
+            replaying = true;
+            try {
+              replay?.();
+            } finally {
+              replaying = false;
+            }
           }
-          stop();
         }
       },
       true

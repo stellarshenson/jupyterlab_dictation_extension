@@ -2,6 +2,21 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.36] - 2026-12-14
+
+### Added
+
+- Dictation pauses while audio plays through the audio extension's player (TTS speech from the voice generation models or `jupyterlab-dictation voice speak`) without stopping: the toggle stays on, the session stops and the audio played is not transcribed; dictation resumes automatically when playback ends
+- The floating panel shows an amber Paused cue with a pause glyph, Paused text and a working stop button while paused, distinct from the running and stopped cues
+
+### Changed
+
+- Stop playback on start still stops playback present when dictation starts before polling can pause; automatic resume does not re-issue the player stop
+
+### Fixed
+
+- Enter pressed to stop dictation while paused still reaches the focused target, and a terminal finishing phrase held when playback starts flushes as ordinary text without a finishing key
+
 ## [1.1.35] - 2026-12-14
 
 ### Added

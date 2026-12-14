@@ -1901,16 +1901,22 @@ Dictation pauses while TTS audio plays and resumes when playback finishes
 - log: 2026-12-14T15:28:23Z @kj category created
 - log: 2026-12-14T15:28:29Z @kj description added "Dictation pauses while TTS audio plays and resumes when playback finishes"
 
-- [ ] `ACC-PAUSE-245-PAUSE-TTS` **Dictation pauses when TTS audio starts playing** - HIGH; while dictation is running and TTS speech starts playing through the audio extension's speaker, dictation pauses instead of stopping; the dictation toggle stays on and the played audio is not transcribed into the text target
+- [x] `ACC-PAUSE-245-PAUSE-TTS` **Dictation pauses when TTS audio starts playing** - HIGH; while dictation is running and TTS speech starts playing through the audio extension's speaker, dictation pauses instead of stopping; the dictation toggle stays on and the played audio is not transcribed into the text target
+  - evidence: Jest 299 passed incl dictation ACC-PAUSE-245-PAUSE-TTS; targeted Galata 12/12 and full Galata 179 passed 0 failed incl cue.spec ACC-PAUSE test; make test Jest 299, pytest 444, auth pass; review SHIP round 3; gates wf_f4270293-5f5.
   - test: unit and functional: with dictation running and a TTS speech playing, assert dictation is paused and no played speech is written; assert the toggle stays on
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-14T15:28:23Z @kj added
-- [ ] `ACC-PAUSE-246-RESUME-TTS` **Dictation resumes when TTS audio finishes playing** - HIGH; when the TTS playback that paused dictation finishes, dictation unpauses by itself and resumes listening and writing; no key press or toggle is needed
+  - log: 2026-12-14T17:27:40Z @kj closed
+- [x] `ACC-PAUSE-246-RESUME-TTS` **Dictation resumes when TTS audio finishes playing** - HIGH; when the TTS playback that paused dictation finishes, dictation unpauses by itself and resumes listening and writing; no key press or toggle is needed
+  - evidence: Jest 299 passed incl dictation ACC-PAUSE-246-RESUME-TTS (automatic fresh start on playback end, stop during pause cancels resume); full Galata 179 passed 0 failed incl cue.spec ACC-PAUSE test; make test Jest 299, pytest 444, auth pass; review SHIP round 3.
   - test: unit and functional: finish the TTS playback while dictation is paused and assert it resumes listening and writes the next dictated text without a key press
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-14T15:28:26Z @kj added
-- [ ] `ACC-PAUSE-247-PAUSE-CUE` **A visual cue shows dictation is paused, not stopped** - HIGH; while dictation is paused for audio playback, a visible cue shows it is paused and not stopped, distinct from the running and hidden stopped states; the stop control stays available; the running cue returns when playback ends
+  - log: 2026-12-14T17:27:40Z @kj closed
+- [x] `ACC-PAUSE-247-PAUSE-CUE` **A visual cue shows dictation is paused, not stopped** - HIGH; while dictation is paused for audio playback, a visible cue shows it is paused and not stopped, distinct from the running and hidden stopped states; the stop control stays available; the running cue returns when playback ends
+  - evidence: Jest 299 passed incl panel and dictation ACC-PAUSE-247-PAUSE-CUE (amber Paused panel, pause glyph, stop button, running cue returns); full Galata 179 passed 0 failed incl cue.spec ACC-PAUSE test; make test Jest 299, pytest 444, auth pass; review SHIP round 3.
   - test: unit and functional: while paused assert the paused cue is visible and differs from running and stopped; after playback finishes assert the running cue is shown
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-14T15:28:26Z @kj added
+  - log: 2026-12-14T17:27:40Z @kj closed
 

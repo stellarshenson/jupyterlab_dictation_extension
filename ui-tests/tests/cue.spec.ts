@@ -871,3 +871,134 @@ test('ACC-CUE-93-OPPOSITE: in a terminal the panel is at the top edge while the 
   expect(await panel.boundingBox()).toEqual(await home(page, 'bottom'));
   expect(dictation.received).toEqual([START]);
 });
+
+test('ACC-PAUSE-245-PAUSE-TTS ACC-PAUSE-246-RESUME-TTS ACC-PAUSE-247-PAUSE-CUE: dictation pauses while the player plays, shows Paused, resumes when playback ends and writes the next text; stopping while paused leaves it stopped', async ({
+  page,
+  audio,
+  dictation
+}) => {
+  const panel = page.locator(PANEL);
+  const running = () =>
+    page.evaluate(() =>
+      (window as any).jupyterapp.commands.isToggled('dictation:toggle')
+    );
+  const pausedClass = () =>
+    panel.evaluate(node => node.classList.contains('jp-mod-paused'));
+
+  await page.evaluate(() =>
+    (window as any).jupyterapp.commands.execute(
+      'filebrowser:toggle-file-filter'
+    )
+  );
+  const filter = page.locator(
+    '.jp-FileBrowser input[placeholder="Filter files by name"]'
+  );
+  await filter.click();
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(panel).toBeVisible();
+  const runningBg = await panel.evaluate(
+    node => getComputedStyle(node).backgroundColor
+  );
+  await expect(
+    panel.getByRole('button', { name: 'Stop dictation' })
+  ).toBeVisible();
+
+  // Playback starts: the poll pauses dictation without stopping it.
+  dictation.send({ type: 'draft', text: 'still dictating' });
+  await audio.setPlayer({ playing: ['reply.wav'] });
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([START, { type: 'stop' }]);
+  const paused = await panel.evaluate(node => {
+    const style = getComputedStyle(node);
+    const display = (selector: string) => {
+      const child = node.querySelector(selector);
+      return child ? getComputedStyle(child).display : '';
+    };
+    return {
+      paused: node.classList.contains('jp-mod-paused'),
+      stopped: node.classList.contains('jp-mod-stopped'),
+      background: style.backgroundColor,
+      pausedText: node.textContent?.includes('Paused') ?? false,
+      bars: display('.jp-Dictation-panelBars'),
+      time: display('.jp-Dictation-panelTime')
+    };
+  });
+  expect(paused).toMatchObject({
+    paused: true,
+    stopped: false,
+    pausedText: true,
+    bars: 'none',
+    time: 'none'
+  });
+  expect(paused.background).not.toBe(runningBg);
+  await expect(panel.getByText('Paused')).toBeVisible();
+  await expect(panel.locator('.jp-Dictation-panelPausedGlyph')).toBeVisible();
+  await expect(panel.locator('.jp-Dictation-panelTime')).toBeHidden();
+  await expect(panel.locator('.jp-Dictation-panelBars')).toBeHidden();
+  await expect(
+    panel.getByRole('button', { name: 'Stop dictation' })
+  ).toBeVisible();
+  expect(await running()).toBe(true);
+  expect(
+    await page.evaluate(() =>
+      (window as any).jupyterapp.commands.caption('dictation:toggle')
+    )
+  ).toBe('Stop dictation');
+  expect(await audio.isOn()).toBe(false);
+  expect(await audio.calls()).toEqual(['audio:enable', 'audio:disable']);
+  await expect(page.locator('.jp-Dictation-draftLabel')).toHaveCount(0);
+  expect(await filter.inputValue()).toBe('');
+
+  // Playback ends: a new session starts, the running cue returns and new text is written.
+  await audio.setPlayer({});
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([START, { type: 'stop' }, START]);
+  await expect
+    .poll(() => audio.calls())
+    .toEqual(['audio:enable', 'audio:disable', 'audio:enable']);
+  expect(await running()).toBe(true);
+  await expect.poll(pausedClass).toBe(false);
+  expect(
+    await panel.evaluate(node => getComputedStyle(node).backgroundColor)
+  ).toBe(runningBg);
+  await expect(panel.locator('.jp-Dictation-panelTime')).toBeVisible();
+  await expect(panel.locator('.jp-Dictation-panelBars')).toBeVisible();
+  dictation.send({ type: 'text', text: 'after playback' });
+  await expect.poll(() => filter.inputValue()).toBe('after playback');
+
+  // Stopping while paused with the panel stop button stops dictation; playback end starts nothing.
+  await audio.setPlayer({ playing: ['reply.wav'] });
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([START, { type: 'stop' }, START, { type: 'stop' }]);
+  await expect.poll(pausedClass).toBe(true);
+  await panel.getByRole('button', { name: 'Stop dictation' }).click();
+  await expect.poll(running).toBe(false);
+  await expect(panel.getByText('Stopped')).toBeVisible();
+  expect(await audio.isOn()).toBe(false);
+  const received = [...dictation.received];
+  await audio.setPlayer({});
+  await page.waitForTimeout(500);
+  expect(await running()).toBe(false);
+  expect(dictation.received).toEqual(received);
+
+  // Stopping while paused through the toggle does the same.
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([...received, START]);
+  await audio.setPlayer({ playing: ['again.wav'] });
+  await expect
+    .poll(() => dictation.received)
+    .toEqual([...received, START, { type: 'stop' }]);
+  await expect.poll(pausedClass).toBe(true);
+  await toggle(page);
+  await expect.poll(running).toBe(false);
+  await expect(panel.getByText('Stopped')).toBeVisible();
+  const stoppedReceived = [...dictation.received];
+  await audio.setPlayer({});
+  await page.waitForTimeout(500);
+  expect(await running()).toBe(false);
+  expect(dictation.received).toEqual(stoppedReceived);
+});
