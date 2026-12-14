@@ -161,6 +161,11 @@ function language(card: TranscriptionCard): HTMLSelectElement {
   return card.node.querySelector('select')!;
 }
 
+/** The Terminal finishing phrase field. */
+function phraseInput(card: TranscriptionCard): HTMLInputElement {
+  return card.node.querySelector('.jp-Dictation-phraseInput')!;
+}
+
 /** The values and labels of the Language control's options. */
 function languages(card: TranscriptionCard): string[][] {
   return Array.from(language(card).options).map(option => [
@@ -228,6 +233,85 @@ describe('Transcription card', () => {
       language: 'pl'
     });
     expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-238-FINISH-CARD: the Terminal finishing phrase field follows the Language row, is empty by default and shows a saved phrase', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+    const field = phraseInput(card);
+
+    expect(field).toBeInstanceOf(HTMLInputElement);
+    expect(field.type).toBe('text');
+    expect(field.dataset.setting).toBe('terminalFinishPhrase');
+    expect(field.getAttribute('aria-label')).toBe('Terminal finishing phrase');
+    expect(field.getAttribute('placeholder')).toBeNull();
+    expect(field.value).toBe('');
+    const row = field.closest('.jp-AudioSettings-row') as HTMLElement;
+    expect(row.firstElementChild!.textContent).toBe(
+      'Terminal finishing phrase'
+    );
+    expect(row.previousElementSibling!.firstElementChild!.textContent).toBe(
+      'Language'
+    );
+
+    const saved = await load();
+    await saved.registry.set(
+      PLUGIN,
+      'terminalFinishPhrase',
+      'please execute command'
+    );
+    const savedCard = await open(saved.settings);
+    expect(phraseInput(savedCard).value).toBe('please execute command');
+  });
+
+  it('ACC-TEXT-238-FINISH-CARD: a change of the Terminal finishing phrase field is saved to the dictation settings', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    const field = phraseInput(card);
+
+    field.value = 'please execute command';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+
+    expect(settings.user.terminalFinishPhrase).toBe('please execute command');
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrase')).user).toBe(
+      'please execute command'
+    );
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-238-FINISH-CARD: the Terminal finishing phrase field follows a settings change made elsewhere', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    expect(phraseInput(card).value).toBe('');
+
+    await registry.set(
+      PLUGIN,
+      'terminalFinishPhrase',
+      'please execute command'
+    );
+    expect(phraseInput(card).value).toBe('please execute command');
+  });
+
+  it('ACC-TEXT-238-FINISH-CARD: a refused save of the Terminal finishing phrase resets the field to the saved value and shows the error', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrase', 'please execute command');
+    const card = await open(settings);
+    const field = phraseInput(card);
+    expect(field.value).toBe('please execute command');
+
+    jest
+      .spyOn(settings, 'set')
+      .mockRejectedValueOnce(new Error('The settings save failed'));
+    field.value = 'another phrase';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
+    expect(field.value).toBe('please execute command');
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrase')).user).toBe(
+      'please execute command'
+    );
   });
 
   it('ACC-STATUS-68-CARD: the card follows a settings change made elsewhere, until it is disposed', async () => {

@@ -2,6 +2,12 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.34] - 2026-12-14
+
+### Fixed
+
+- The terminal finishing phrase setting is shown and edited in the Transcription card of the audio settings panel, after Language; it was previously visible only in the Settings Editor and `jupyterlab-dictation config`
+
 ## [1.1.33] - 2026-12-14
 
 ### Added

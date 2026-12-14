@@ -155,6 +155,17 @@ export class TranscriptionCard extends Widget {
           })
         );
 
+        // A text field: Enter or leaving it fires change, which saves the phrase
+        // (ACC-TEXT-238).
+        const phraseRow = label('Terminal finishing phrase').parentElement!;
+        const phrase = add(phraseRow, 'input', 'jp-Dictation-phraseInput');
+        phrase.type = 'text';
+        phrase.dataset.setting = 'terminalFinishPhrase';
+        phrase.setAttribute(
+          'aria-label',
+          trans.__('Terminal finishing phrase')
+        );
+
         const show = () => {
           for (const { radio } of rows) {
             radio.checked = radio.value === loaded.composite.model;
@@ -172,6 +183,8 @@ export class TranscriptionCard extends Widget {
             add(select, 'option', '', name).value = code;
           }
           select.value = loaded.composite.language as string;
+          phrase.value =
+            (loaded.composite.terminalFinishPhrase as string) ?? '';
         };
         show();
         // Widget.dispose() disconnects this, so a closed panel's card stops following.

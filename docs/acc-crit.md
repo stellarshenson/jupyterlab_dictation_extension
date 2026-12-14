@@ -707,6 +707,12 @@ Where the transcribed text is written
   - test-tags: UNIT, FUNCTIONAL
   - log: 2026-12-14T09:48:38Z @kj added
   - log: 2026-12-14T11:02:21Z @kj closed
+- [x] `ACC-TEXT-238-FINISH-CARD` **The finishing phrase field is in the Transcription card** - HIGH; the terminal finishing phrase is editable in the Transcription card of the audio settings panel, beside the model and language; the field shows the saved phrase, saves a change and follows changes made elsewhere
+  - evidence: Jest ACC-TEXT-238-FINISH-CARD tests and Galata statusbar.spec.ts:471 pass; Jest 245 passed, full Galata 170 passed 0 failed; install at 1.1.33.
+  - test: unit: the Transcription card shows the finishing phrase field with the saved value, saves a change and follows a settings change; functional: the settings panel Transcription card shows the field and saves a phrase
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-14T11:19:59Z @kj added
+  - log: 2026-12-14T11:41:26Z @kj closed
 
 ## Audio status bar control `STATUS`
 

@@ -334,6 +334,13 @@ The extension's entry in the Settings Editor list
   - root-cause: 2026-12-04T02:13:15Z @kj schema/plugin.json sets title and jupyter.lab.setting-icon-label to "Dictation"
   - log: 2026-12-04T02:13:15Z @kj added
   - log: 2026-12-04T02:53:29Z @kj closed
+- [x] `DEF-ENTRY-53-FINISH-CARD` **Terminal finishing phrase missing from the Transcription card** - MAJOR; the open audio settings panel shows Model and Language in the Transcription card but no field for terminalFinishPhrase, so the setting is editable only in the Settings Editor and jupyterlab-dictation config
+  - evidence: TranscriptionCard now shows the Terminal finishing phrase field after Language bound to terminalFinishPhrase; Jest ACC-TEXT-238-FINISH-CARD tests and Galata statusbar.spec.ts:471 pass; Jest 245, Galata 170 passed 0 failed.
+  - repro: open the audio settings panel from the gear in the status bar; the Transcription card has no terminal finishing phrase field
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-14T11:19:59Z @kj TranscriptionCard in src/card.ts renders only the model list and the language select; the setting was added to schema/plugin.json, which feeds the Settings Editor, not the card
+  - log: 2026-12-14T11:19:59Z @kj added
+  - log: 2026-12-14T11:41:26Z @kj closed
 
 ## Voice generation `VOICE`
 

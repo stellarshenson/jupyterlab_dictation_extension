@@ -458,6 +458,55 @@ test('ACC-STATUS-68-CARD: the gear panel holds the Transcription card with both 
     .toEqual([{ ...START, model: 'second-model' }]);
 });
 
+/** Reads the user terminal finishing phrase of the dictation settings. */
+function phraseSetting(page: IJupyterLabPageFixture): Promise<string> {
+  return page.evaluate(async plugin => {
+    const registry = await (window as any).galata.getPlugin(
+      '@jupyterlab/apputils-extension:settings'
+    );
+    return (await registry.get(plugin, 'terminalFinishPhrase')).user;
+  }, PLUGIN);
+}
+
+test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Terminal finishing phrase field, empty by default; a phrase is saved, shown when the panel reopens, and cleared', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const phrase = card.locator('.jp-Dictation-phraseInput');
+  await expect(phrase).toBeVisible();
+  await expect(phrase).toHaveAttribute('type', 'text');
+  await expect(phrase).toHaveAttribute(
+    'aria-label',
+    'Terminal finishing phrase'
+  );
+  await expect(
+    card.getByText('Terminal finishing phrase', { exact: true })
+  ).toBeVisible();
+  await expect(phrase).toHaveValue('');
+
+  // Leaving the field commits the phrase.
+  await phrase.fill('please execute command');
+  await phrase.blur();
+  await expect.poll(() => phraseSetting(page)).toBe('please execute command');
+  await expect(phrase).toHaveValue('please execute command');
+
+  // Reopening the panel shows the saved phrase in the field.
+  await page.reload();
+  await expect(page.locator(MIC)).toBeVisible();
+  await page.locator(GEAR).click();
+  const reopened = page.locator(`${CARD} .jp-Dictation-phraseInput`);
+  await expect(reopened).toHaveValue('please execute command');
+
+  // Clearing the field saves the empty phrase.
+  await reopened.fill('');
+  await reopened.blur();
+  await expect.poll(() => phraseSetting(page)).toBe('');
+  await expect(reopened).toHaveValue('');
+});
+
 test('ACC-STATUS-86-LANGUAGE-DROPDOWN DEF-STATUS-7-DROPDOWN-LIST: the Language control is a native dropdown inside the panel and clear of the gear, with room below it for its list; the list opens and closes, its options are readable in both themes, and a pointer choice saves without closing the panel', async ({
   page,
   baseURL,

@@ -160,6 +160,28 @@
   height: 20px;
 }
 
+/* The terminal finishing phrase field (ACC-TEXT-238): the card's 20px controls, filling
+   the right of its row without overflowing it */
+.jp-Dictation-card .jp-Dictation-phraseInput {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 2px;
+  background: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color0);
+  font-family: inherit;
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Dictation-card .jp-Dictation-phraseInput:focus {
+  border-color: var(--jp-brand-color1);
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: -1px;
+}
+
 /* The Language row of a model with one language (ACC-STATUS-134): the audio row's display
    flex would show it */
 .jp-Dictation-card [hidden] {
