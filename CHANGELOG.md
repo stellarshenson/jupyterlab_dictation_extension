@@ -2,6 +2,25 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.37] - 2026-12-15
+
+### Added
+
+- Several terminal finishing phrases (`terminalFinishPhrases`): one input per phrase in the Transcription card, an Add phrase button and a delete button on each line; any listed phrase said last in a terminal sends the finishing key
+- Record key: the terminal finishing key can be any recorded key combination besides Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter; Escape cancels the recording
+- The floating panel shows a voice waveform that follows the level the server hears while dictation runs
+
+### Changed
+
+- Ctrl+C is refused as the terminal finishing key in the Record key control, the settings schema and `jupyterlab-dictation config`, because it stops the running command instead of running it
+- Each voice profile row shows its ready or unconfigured status chip first, left of the Default radio and the delete button
+- Lint warnings fail the Build: `eslint:check` and `stylelint:check` run with `--max-warnings 0`
+
+### Fixed
+
+- The 18 px microphone in the floating panel that did not move with the voice is replaced by the waveform
+- A finishing phrase line being typed keeps its text and focus when an earlier settings save finishes
+
 ## [1.1.36] - 2026-12-14
 
 ### Added
