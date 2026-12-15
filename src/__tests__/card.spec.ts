@@ -19,9 +19,11 @@ jest.mock('@jupyterlab/apputils', () => ({
   Notification: { error: jest.fn() }
 }));
 
-// The caret of the Language select; the package does not load in Jest.
+// The caret of the Language select and the phrase delete glyph; the package does not load
+// in Jest.
 jest.mock('@jupyterlab/ui-components', () => ({
-  caretDownEmptyIcon: { element: () => document.createElement('span') }
+  caretDownEmptyIcon: { element: () => document.createElement('span') },
+  deleteIcon: { element: () => document.createElement('span') }
 }));
 
 const PLUGIN = '@stellarshenson/jupyterlab-dictation-extension:plugin';
@@ -161,14 +163,56 @@ function language(card: TranscriptionCard): HTMLSelectElement {
   return card.node.querySelector('select[data-setting="language"]')!;
 }
 
-/** The Phrase field of the finishing phrase section. */
+/** The first Phrase field of the finishing phrase section. */
 function phraseInput(card: TranscriptionCard): HTMLInputElement {
-  return card.node.querySelector('input[data-setting="terminalFinishPhrase"]')!;
+  return phraseInputs(card)[0];
+}
+
+/** Every Phrase field of the finishing phrase section, one per line (ACC-TEXT-248). */
+function phraseInputs(card: TranscriptionCard): HTMLInputElement[] {
+  return Array.from(
+    card.node.querySelectorAll('input[data-setting="terminalFinishPhrases"]')
+  );
+}
+
+/** The delete button of each Phrase field, in order (ACC-TEXT-250). */
+function deletePhrases(card: TranscriptionCard): HTMLButtonElement[] {
+  return Array.from(
+    card.node.querySelectorAll('button.jp-Dictation-phraseDelete')
+  );
+}
+
+/** The Add phrase button of the finishing phrase section. */
+function addPhrase(card: TranscriptionCard): HTMLButtonElement {
+  return card.node.querySelector('button.jp-Dictation-phraseAdd')!;
+}
+
+/** Types `value` into a Phrase field and leaves it, as the user does. */
+async function type(field: HTMLInputElement, value: string) {
+  field.value = value;
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await flush();
 }
 
 /** The Key to send dropdown of the finishing phrase section. */
 function keySelect(card: TranscriptionCard): HTMLSelectElement {
   return card.node.querySelector('select[data-setting="terminalFinishKey"]')!;
+}
+
+/** The Record key button beside the Key to send dropdown (ACC-TEXT-251). */
+function recordKey(card: TranscriptionCard): HTMLButtonElement {
+  return card.node.querySelector('button.jp-Dictation-keyRecord')!;
+}
+
+/** Presses a key on the page; true when a listener took it (prevented its default). */
+function press(init: KeyboardEventInit): boolean {
+  const event = new KeyboardEvent('keydown', {
+    ...init,
+    bubbles: true,
+    cancelable: true
+  });
+  document.body.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 /** The enable switch of the finishing phrase section. */
@@ -264,9 +308,10 @@ describe('Transcription card', () => {
 
     expect(field).toBeInstanceOf(HTMLInputElement);
     expect(field.type).toBe('text');
-    expect(field.dataset.setting).toBe('terminalFinishPhrase');
+    expect(field.dataset.setting).toBe('terminalFinishPhrases');
     expect(field.getAttribute('placeholder')).toBe('please execute command');
     expect(field.value).toBe('');
+    expect(phraseInputs(card)).toHaveLength(1);
     const section = finishSection(card);
     expect(section.previousElementSibling).toBe(
       language(card).closest('.jp-AudioSettings-row')
@@ -286,11 +331,9 @@ describe('Transcription card', () => {
     );
 
     const saved = await load();
-    await saved.registry.set(
-      PLUGIN,
-      'terminalFinishPhrase',
+    await saved.registry.set(PLUGIN, 'terminalFinishPhrases', [
       'please execute command'
-    );
+    ]);
     const savedCard = await open(saved.settings);
     expect(phraseInput(savedCard).value).toBe('please execute command');
   });
@@ -298,16 +341,14 @@ describe('Transcription card', () => {
   it('ACC-TEXT-238-FINISH-CARD: a change of the Phrase field is saved to the dictation settings', async () => {
     const { registry, settings } = await load();
     const card = await open(settings);
-    const field = phraseInput(card);
+    await type(phraseInput(card), 'please execute command');
 
-    field.value = 'please execute command';
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
-
-    expect(settings.user.terminalFinishPhrase).toBe('please execute command');
-    expect((await registry.get(PLUGIN, 'terminalFinishPhrase')).user).toBe(
+    expect(settings.user.terminalFinishPhrases).toEqual([
       'please execute command'
-    );
+    ]);
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
+      'please execute command'
+    ]);
     expect(Notification.error).not.toHaveBeenCalled();
   });
 
@@ -316,33 +357,28 @@ describe('Transcription card', () => {
     const card = await open(settings);
     expect(phraseInput(card).value).toBe('');
 
-    await registry.set(
-      PLUGIN,
-      'terminalFinishPhrase',
+    await registry.set(PLUGIN, 'terminalFinishPhrases', [
       'please execute command'
-    );
+    ]);
     expect(phraseInput(card).value).toBe('please execute command');
   });
 
   it('ACC-TEXT-238-FINISH-CARD: a refused save of the Phrase field resets it to the saved value and shows the error', async () => {
     const { registry, settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
-    const field = phraseInput(card);
-    expect(field.value).toBe('please execute command');
+    expect(phraseInput(card).value).toBe('please execute command');
 
     jest
       .spyOn(settings, 'set')
       .mockRejectedValueOnce(new Error('The settings save failed'));
-    field.value = 'another phrase';
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
+    await type(phraseInput(card), 'another phrase');
 
     expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
-    expect(field.value).toBe('please execute command');
-    expect((await registry.get(PLUGIN, 'terminalFinishPhrase')).user).toBe(
+    expect(phraseInput(card).value).toBe('please execute command');
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
       'please execute command'
-    );
+    ]);
   });
 
   it('ACC-TEXT-239-FINISH-KEY: the Key to send dropdown lists Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, enter by default, and shows a saved key', async () => {
@@ -395,9 +431,110 @@ describe('Transcription card', () => {
     expect(select.value).toBe('cmd+enter');
   });
 
+  it('ACC-TEXT-251-KEY-RECORD: Record key saves the next combination pressed, ctrl+j, lists it as Ctrl+J after the four keys and selects it; a modifier alone is no combination', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    const record = recordKey(card);
+    expect(record.textContent).toBe('Record key');
+    expect(record.closest('.jp-Dictation-finishRow')).toBe(
+      keySelect(card).closest('.jp-Dictation-finishRow')
+    );
+
+    record.click();
+    expect(record.getAttribute('aria-pressed')).toBe('true');
+    expect(press({ key: 'Control', keyCode: 17, ctrlKey: true })).toBe(false);
+    expect(record.getAttribute('aria-pressed')).toBe('true');
+    // The combination reaches no JupyterLab shortcut and no other listener.
+    expect(press({ key: 'j', keyCode: 74, ctrlKey: true })).toBe(true);
+    await flush();
+
+    expect((await registry.get(PLUGIN, 'terminalFinishKey')).user).toBe(
+      'ctrl+j'
+    );
+    expect(record.getAttribute('aria-pressed')).toBe('false');
+    expect(record.textContent).toBe('Record key');
+    const options = (select: HTMLSelectElement) =>
+      Array.from(select.options).map(option => [
+        option.value,
+        option.textContent
+      ]);
+    expect(options(keySelect(card))).toEqual([
+      ['enter', 'Enter'],
+      ['shift+enter', 'Shift+Enter'],
+      ['ctrl+enter', 'Ctrl+Enter'],
+      ['cmd+enter', 'Cmd+Enter'],
+      ['ctrl+j', 'Ctrl+J']
+    ]);
+    expect(keySelect(card).value).toBe('ctrl+j');
+    // Recording ended: the next key press is not taken.
+    expect(press({ key: 'k', keyCode: 75, ctrlKey: true })).toBe(false);
+    expect(Notification.error).not.toHaveBeenCalled();
+
+    // A saved recorded combination is listed when the card loads.
+    const reopened = await open(settings);
+    expect(options(keySelect(reopened)).pop()).toEqual(['ctrl+j', 'Ctrl+J']);
+    expect(keySelect(reopened).value).toBe('ctrl+j');
+
+    // Choosing one of the four keys again leaves only the four listed.
+    await registry.set(PLUGIN, 'terminalFinishKey', 'enter');
+    expect(options(keySelect(card))).toHaveLength(4);
+    expect(keySelect(card).value).toBe('enter');
+  });
+
+  it('ACC-TEXT-251-KEY-RECORD: Escape cancels the recording and saves nothing', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    const record = recordKey(card);
+
+    record.click();
+    expect(press({ key: 'Escape', keyCode: 27 })).toBe(true);
+    await flush();
+
+    expect(record.getAttribute('aria-pressed')).toBe('false');
+    expect(record.textContent).toBe('Record key');
+    expect(
+      (await registry.get(PLUGIN, 'terminalFinishKey')).user
+    ).toBeUndefined();
+    expect(keySelect(card).value).toBe('enter');
+    expect(press({ key: 'j', keyCode: 74, ctrlKey: true })).toBe(false);
+  });
+
+  it('ACC-TEXT-253-CTRLC-REFUSE: Ctrl+C pressed after Record key is not saved; the saved key stays and an error says why', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishKey', 'ctrl+j');
+    const card = await open(settings);
+
+    recordKey(card).click();
+    expect(press({ key: 'c', keyCode: 67, ctrlKey: true })).toBe(true);
+    await flush();
+
+    expect(Notification.error).toHaveBeenCalledWith(
+      'Ctrl+C cannot be the terminal finishing key because it stops the running command.'
+    );
+    expect((await registry.get(PLUGIN, 'terminalFinishKey')).user).toBe(
+      'ctrl+j'
+    );
+    expect(keySelect(card).value).toBe('ctrl+j');
+    expect(recordKey(card).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('ACC-TEXT-251-KEY-RECORD ACC-TEXT-244-FINISH-DISABLED: Record key is disabled with the enable switch off and enabled with it on', async () => {
+    const { settings } = await load();
+    const card = await open(settings);
+    expect(recordKey(card).disabled).toBe(false);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(recordKey(card).disabled).toBe(true);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(recordKey(card).disabled).toBe(false);
+  });
+
   it('ACC-TEXT-240-FINISH-TOGGLE: the enable switch is on by default and clicking it saves terminalFinishEnabled false', async () => {
     const { registry, settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
     const toggle = finishSwitch(card);
 
@@ -436,7 +573,7 @@ describe('Transcription card', () => {
 
   it('ACC-TEXT-240-FINISH-TOGGLE: a refused save of the enable switch resets it to the saved value and shows the error', async () => {
     const { registry, settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
     const toggle = finishSwitch(card);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -526,7 +663,7 @@ describe('Transcription card', () => {
 
   it('ACC-TEXT-243-FINISH-CONTINUE: the continue switch is on by default, associated with its label, and clicking it saves terminalFinishContinue false', async () => {
     const { registry, settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
     const toggle = continueSwitch(card);
     const label = toggle
@@ -577,7 +714,7 @@ describe('Transcription card', () => {
 
   it('ACC-TEXT-243-FINISH-CONTINUE: a refused save of the continue switch resets it to the saved value and shows the error', async () => {
     const { registry, settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
     const toggle = continueSwitch(card);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -600,6 +737,7 @@ describe('Transcription card', () => {
     const card = await open(settings);
 
     expect(phraseInput(card).disabled).toBe(false);
+    expect(addPhrase(card).disabled).toBe(false);
     expect(finishSwitch(card).disabled).toBe(false);
     expect(keySelect(card).disabled).toBe(false);
     expect(continueSwitch(card).disabled).toBe(false);
@@ -629,6 +767,7 @@ describe('Transcription card', () => {
     expect(toggle.disabled).toBe(false);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(phraseInput(card).disabled).toBe(true);
+    expect(addPhrase(card).disabled).toBe(true);
     expect(keySelect(card).disabled).toBe(true);
     expect(continueSwitch(card).disabled).toBe(true);
     expect(rows()).toEqual([true, true, true]);
@@ -640,6 +779,7 @@ describe('Transcription card', () => {
     expect(settings.user.terminalFinishEnabled).toBe(true);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     expect(phraseInput(card).disabled).toBe(false);
+    expect(addPhrase(card).disabled).toBe(false);
     expect(keySelect(card).disabled).toBe(false);
     expect(continueSwitch(card).disabled).toBe(false);
     expect(rows()).toEqual([false, false, false]);
@@ -687,9 +827,8 @@ describe('Transcription card', () => {
 
   it('ACC-TEXT-244-FINISH-DISABLED: a refused save of the Phrase field leaves the saved phrase and control states', async () => {
     const { settings } = await load();
-    await settings.set('terminalFinishPhrase', 'please execute command');
+    await settings.set('terminalFinishPhrases', ['please execute command']);
     const card = await open(settings);
-    const field = phraseInput(card);
     expect(finishSwitch(card).disabled).toBe(false);
     expect(keySelect(card).disabled).toBe(false);
     expect(continueSwitch(card).disabled).toBe(false);
@@ -697,15 +836,258 @@ describe('Transcription card', () => {
     jest
       .spyOn(settings, 'set')
       .mockRejectedValueOnce(new Error('The settings save failed'));
-    field.value = 'another phrase';
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    await flush();
+    await type(phraseInput(card), 'another phrase');
 
     expect(Notification.error).toHaveBeenCalledWith('The settings save failed');
-    expect(field.value).toBe('please execute command');
+    expect(phraseInput(card).value).toBe('please execute command');
+    expect(phraseInput(card).disabled).toBe(false);
+    expect(addPhrase(card).disabled).toBe(false);
     expect(finishSwitch(card).disabled).toBe(false);
     expect(keySelect(card).disabled).toBe(false);
     expect(continueSwitch(card).disabled).toBe(false);
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: the card shows one Phrase field per saved phrase, in order, with Add phrase after them', async () => {
+    const { settings } = await load();
+    await settings.set('terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    const card = await open(settings);
+    const fields = phraseInputs(card);
+
+    expect(fields.map(field => field.value)).toEqual([
+      'please execute command',
+      'run it'
+    ]);
+    const button = addPhrase(card);
+    expect(button).toBeInstanceOf(HTMLButtonElement);
+    expect(button.type).toBe('button');
+    expect(button.textContent).toBe('Add phrase');
+    // Each field is followed by its delete button (ACC-TEXT-250), the last one by Add phrase.
+    expect(fields[1].nextElementSibling!.nextElementSibling).toBe(button);
+    // The Phrase label names the first field.
+    expect(fields[0].labels![0].textContent).toBe('Phrase');
+    for (const field of fields) {
+      expect(field.title).toBe(
+        'The last words you say when dictating into a terminal. The phrase is not typed.'
+      );
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: Add phrase adds an empty focused field and saves nothing; a phrase typed in it saves the list', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', ['please execute command']);
+    const card = await open(settings);
+    const set = jest.spyOn(settings, 'set');
+
+    addPhrase(card).click();
+    await flush();
+
+    const fields = phraseInputs(card);
+    expect(fields.map(field => field.value)).toEqual([
+      'please execute command',
+      ''
+    ]);
+    expect(document.activeElement).toBe(fields[1]);
+    expect(set).not.toHaveBeenCalled();
+
+    await type(fields[1], '  run it ');
+
+    expect(set).toHaveBeenCalledWith('terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
+      'please execute command',
+      'run it'
+    ]);
+    // The save leaves the fields and the focus where they are.
+    expect(phraseInputs(card)[1]).toBe(fields[1]);
+    expect(document.activeElement).toBe(fields[1]);
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a cleared line is dropped from the saved list and an empty line is ignored', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    const card = await open(settings);
+    addPhrase(card).click();
+
+    await type(phraseInputs(card)[0], '');
+
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
+      'run it'
+    ]);
+    expect(phraseInputs(card).map(field => field.value)).toEqual([
+      '',
+      'run it',
+      ''
+    ]);
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: the fields follow a settings change made elsewhere, one empty field for none', async () => {
+    const { registry, settings } = await load();
+    const card = await open(settings);
+    expect(phraseInputs(card).map(field => field.value)).toEqual(['']);
+
+    await registry.set(PLUGIN, 'terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    expect(phraseInputs(card).map(field => field.value)).toEqual([
+      'please execute command',
+      'run it'
+    ]);
+
+    await registry.set(PLUGIN, 'terminalFinishPhrases', ['run it']);
+    expect(phraseInputs(card).map(field => field.value)).toEqual(['run it']);
+
+    await registry.set(PLUGIN, 'terminalFinishPhrases', []);
+    expect(phraseInputs(card).map(field => field.value)).toEqual(['']);
+    expect(phraseInput(card).labels![0].textContent).toBe('Phrase');
+  });
+
+  it('DEF-TEXT-60-PHRASE-RACE: a save that finishes while the user types in a new Add phrase line leaves the line, its text and the focus; a change made elsewhere redraws the lines', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', ['please execute command']);
+    const card = await open(settings);
+    // The registry emits changed after the connector's save, which waits for release().
+    let release!: () => void;
+    const save = registry.connector.save.bind(registry.connector);
+    jest
+      .spyOn(registry.connector, 'save')
+      .mockImplementationOnce(async (id, raw) => {
+        await new Promise<void>(resolve => (release = resolve));
+        return save(id, raw);
+      });
+
+    // The first line is left for Add phrase, which saves it; the user types in the new line.
+    await type(phraseInput(card), 'run it');
+    addPhrase(card).click();
+    const line = phraseInputs(card)[1];
+    line.value = 'go';
+    release();
+    await flush();
+
+    expect(settings.composite.terminalFinishPhrases).toEqual(['run it']);
+    expect(phraseInputs(card)[1]).toBe(line);
+    expect(line.value).toBe('go');
+    expect(document.activeElement).toBe(line);
+
+    await registry.set(PLUGIN, 'terminalFinishPhrases', ['stop', 'halt']);
+    expect(phraseInputs(card).map(field => field.value)).toEqual([
+      'stop',
+      'halt'
+    ]);
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI ACC-TEXT-244-FINISH-DISABLED: with the enable switch off every Phrase field and Add phrase are disabled, and enabled again when it is on', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    const card = await open(settings);
+    const disabled = () => [
+      ...phraseInputs(card).map(field => field.disabled),
+      addPhrase(card).disabled
+    ];
+    expect(disabled()).toEqual([false, false, false]);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(disabled()).toEqual([true, true, true]);
+
+    // Fields drawn while the switch is off are disabled too.
+    await registry.set(PLUGIN, 'terminalFinishPhrases', ['a', 'b', 'c']);
+    expect(disabled()).toEqual([true, true, true, true]);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(disabled()).toEqual([false, false, false, false]);
+  });
+
+  it('ACC-TEXT-250-FINISH-DELETE: each Phrase field has a delete button beside it; a click removes that line and saves the remaining phrases in order', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', [
+      'please execute command',
+      'run it',
+      'go'
+    ]);
+    const card = await open(settings);
+    const fields = phraseInputs(card);
+    const buttons = deletePhrases(card);
+    expect(buttons).toHaveLength(3);
+    buttons.forEach((button, index) => {
+      expect(button.type).toBe('button');
+      expect(button.title).toBe('Delete phrase');
+      expect(button.getAttribute('aria-label')).toBe('Delete phrase');
+      expect(button.classList.contains('jp-Dictation-modelAction')).toBe(false);
+      expect(fields[index].nextElementSibling).toBe(button);
+    });
+
+    buttons[1].click();
+    await flush();
+
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
+      'please execute command',
+      'go'
+    ]);
+    expect(phraseInputs(card).map(field => field.value)).toEqual([
+      'please execute command',
+      'go'
+    ]);
+    expect(deletePhrases(card)).toHaveLength(2);
+
+    // Deleting the first line leaves the Phrase label naming the next one.
+    deletePhrases(card)[0].click();
+    await flush();
+
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual([
+      'go'
+    ]);
+    expect(phraseInputs(card).map(field => field.value)).toEqual(['go']);
+    expect(phraseInput(card).labels![0].textContent).toBe('Phrase');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-TEXT-250-FINISH-DELETE: deleting the last line leaves one empty line and saves no phrase', async () => {
+    const { registry, settings } = await load();
+    await settings.set('terminalFinishPhrases', ['run it']);
+    const card = await open(settings);
+
+    deletePhrases(card)[0].click();
+    await flush();
+
+    expect((await registry.get(PLUGIN, 'terminalFinishPhrases')).user).toEqual(
+      []
+    );
+    expect(phraseInputs(card).map(field => field.value)).toEqual(['']);
+    expect(deletePhrases(card)).toHaveLength(1);
+    expect(phraseInput(card).labels![0].textContent).toBe('Phrase');
+  });
+
+  it('ACC-TEXT-250-FINISH-DELETE ACC-TEXT-244-FINISH-DISABLED: with the enable switch off every delete button is disabled, and enabled again when it is on', async () => {
+    const { settings } = await load();
+    await settings.set('terminalFinishPhrases', [
+      'please execute command',
+      'run it'
+    ]);
+    const card = await open(settings);
+    const disabled = () => deletePhrases(card).map(button => button.disabled);
+    expect(disabled()).toEqual([false, false]);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(disabled()).toEqual([true, true]);
+
+    finishSwitch(card).click();
+    await flush();
+    expect(disabled()).toEqual([false, false]);
   });
 
   it('ACC-STATUS-68-CARD: the card follows a settings change made elsewhere, until it is disposed', async () => {

@@ -24,8 +24,9 @@ jest.mock('@jupyterlab/application', () => ({}));
 jest.mock('@jupyterlab/settingregistry', () => ({ ISettingRegistry: {} }));
 jest.mock('@jupyterlab/ui-components', () => ({
   LabIcon: class {},
-  // The caret of the card's Language select (card.ts).
-  caretDownEmptyIcon: { element: () => document.createElement('span') }
+  // The caret of the card's Language select and its phrase delete glyph (card.ts).
+  caretDownEmptyIcon: { element: () => document.createElement('span') },
+  deleteIcon: { element: () => document.createElement('span') }
 }));
 jest.mock('@jupyterlab/apputils', () => ({
   Notification: {
@@ -112,7 +113,9 @@ async function activate(
   toolbar?: { addFactory: jest.Mock },
   // The notebook and terminal trackers; null when the test needs neither.
   trackers: { notebooks?: object; terminals?: object } = {},
-  saved: Record<string, unknown> = {}
+  saved: Record<string, unknown> = {},
+  // A settings key whose save fails, also during activation.
+  failing = ''
 ) {
   const commands = new CommandRegistry();
   // The commands of jupyterlab_audio_extension, as its src/index.ts defines them.
@@ -181,6 +184,7 @@ async function activate(
     language: 'en',
     punctuation: true,
     stopPlayback: true,
+    terminalFinishPhrases: [],
     terminalFinishPhrase: '',
     terminalFinishKey: 'enter',
     terminalFinishEnabled: true,
@@ -192,6 +196,9 @@ async function activate(
     schema,
     changed: { connect: (listener: () => void) => listeners.push(listener) },
     set: async (key: string, value: unknown) => {
+      if (key === failing) {
+        throw new Error('The settings save failed');
+      }
       composite[key] = value;
       listeners.forEach(listener => listener());
     }
@@ -1357,8 +1364,10 @@ describe('terminal finishing phrase', () => {
     send.mock.calls.map(([message]) => message.content[0]);
 
   /** Starts dictation with the saved settings in the focused terminal. */
-  async function started(saved: Record<string, unknown> = {}) {
-    const target = terminalTarget();
+  async function started(
+    saved: Record<string, unknown> = {},
+    target = terminalTarget()
+  ) {
     const { commands, settings } = await activate(
       undefined,
       { terminals: target.terminals },
@@ -1377,9 +1386,35 @@ describe('terminal finishing phrase', () => {
     ['enter', '\r'],
     ['shift+enter', '\n'],
     ['ctrl+enter', '\r'],
-    ['cmd+enter', '\r'],
-    ['unknown', '\r']
+    ['cmd+enter', '\r']
   ];
+
+  /**
+   * A focused terminal widget holding a real xterm.js terminal, whose input goes to the
+   * session as JupyterLab's terminal widget sends it (ACC-TEXT-251). jsdom has no canvas,
+   * which xterm.js only measures colours and text with, from its load on.
+   */
+  function xtermTarget() {
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const { Terminal: XTerm } = jest.requireActual(
+      '@xterm/xterm'
+    ) as typeof import('@xterm/xterm');
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="jp-Terminal"></div>'
+    );
+    const node = document.body.lastElementChild as HTMLElement;
+    const send = jest.fn();
+    const xterm = new XTerm();
+    xterm.open(node);
+    xterm.onData(data => send({ type: 'stdin', content: [data] }));
+    const terminal = { node, content: { node, session: { send } } };
+    const terminals = {
+      find: (test: (widget: object) => boolean) => [terminal].find(test)
+    };
+    node.querySelector('textarea')!.focus();
+    return { node, send, terminals };
+  }
 
   /** Two terminal widgets the tracker finds, the first focused. */
   function terminalPair() {
@@ -1465,6 +1500,51 @@ describe('terminal finishing phrase', () => {
       }
     }
   );
+
+  it.each([
+    ['ctrl+j', '\n'],
+    ['ctrl+c', '\x03'],
+    ['alt+f', '\x1bf'],
+    ['tab', '\t']
+  ])(
+    'ACC-TEXT-251-KEY-RECORD: with the recorded combination %s, the phrase sends what xterm.js makes of that key press, %j, and finishes',
+    async (key, sequence) => {
+      const { node, send, socket } = await started(
+        {
+          terminalFinishPhrases: [PHRASE],
+          terminalFinishKey: key,
+          terminalFinishContinue: false
+        },
+        xtermTarget()
+      );
+      try {
+        socket.receive({ type: 'text', text: 'echo hi' });
+        socket.receive({ type: 'text', text: ' Please execute command.' });
+        socket.receive({ type: 'draft', text: '' });
+        socket.receive({ type: 'status', state: 'stopped' });
+        expect(sent(send)).toEqual(['echo hi', sequence]);
+      } finally {
+        node.remove();
+      }
+    }
+  );
+
+  it('ACC-TEXT-251-KEY-RECORD ACC-TEXT-243-FINISH-CONTINUE: with the continue switch on, the recorded combination is sent and its key press does not stop dictation', async () => {
+    const { node, send, socket, commands } = await started(
+      { terminalFinishPhrases: [PHRASE], terminalFinishKey: 'ctrl+j' },
+      xtermTarget()
+    );
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\n']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+    } finally {
+      await commands.execute(TOGGLE_COMMAND);
+      node.remove();
+    }
+  });
 
   it('ACC-TEXT-240-FINISH-TOGGLE: with the finishing phrase off, the phrase words are written as ordinary text with no stop and no key sent', async () => {
     const { node, send, socket, commands } = await started({
@@ -1890,16 +1970,16 @@ describe('terminal finishing phrase', () => {
     }
   });
 
-  it('a change of terminalFinishPhrase through loaded.changed flushes a held complete phrase as ordinary text with no stop and no key', async () => {
+  it('ACC-TEXT-248-FINISH-MULTI: a change of terminalFinishPhrases through loaded.changed that drops the held phrase flushes it as ordinary text with no stop and no key', async () => {
     const NEXT = 'submit now';
     const { node, send, socket, commands, settings } = await started({
-      terminalFinishPhrase: PHRASE
+      terminalFinishPhrases: [PHRASE]
     });
     try {
       socket.receive({ type: 'text', text: 'echo please execute command' });
       expect(sent(send)).toEqual(['echo']);
 
-      await settings.set('terminalFinishPhrase', NEXT);
+      await settings.set('terminalFinishPhrases', [NEXT]);
       socket.receive({ type: 'draft', text: '' });
       expect(sent(send)).toEqual(['echo', ' please execute command']);
       expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
@@ -1908,9 +1988,287 @@ describe('terminal finishing phrase', () => {
       await commands.execute(TOGGLE_COMMAND);
       socket.receive({ type: 'status', state: 'stopped' });
       expect(sent(send)).toEqual(['echo', ' please execute command']);
-      expect(settings.composite.terminalFinishPhrase).toBe(NEXT);
+      expect(settings.composite.terminalFinishPhrases).toEqual([NEXT]);
     } finally {
       node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with two phrases, a dictation ending in the second writes the text before it, never writes the phrase and sends the key', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrases: [PHRASE, 'run it'],
+      terminalFinishContinue: false
+    });
+    try {
+      socket.receive({ type: 'text', text: 'make test' });
+      socket.receive({ type: 'text', text: ' Run, it.' });
+      expect(sent(send)).toEqual(['make test']);
+
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['make test', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with the continue switch on, each listed phrase sends the key in one dictation; a blank entry matches nothing', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrases: ['', PHRASE, '  ', 'run it']
+    });
+    try {
+      socket.receive({ type: 'text', text: 'echo a please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo a', '\r']);
+
+      socket.receive({ type: 'text', text: 'echo b. Run it.' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo a', '\r', 'echo b.', '\r']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with run and run it, an empty draft after ls run then the draft it within 1 s sends only the key of run it; after pwd run, 1 s with no new word sends the key of run', async () => {
+    const { node, send, socket } = await started({
+      terminalFinishPhrases: ['run', 'run it']
+    });
+    jest.useFakeTimers();
+    try {
+      socket.receive({ type: 'text', text: 'ls run' });
+      socket.receive({ type: 'draft', text: '' });
+      jest.advanceTimersByTime(900);
+      socket.receive({ type: 'draft', text: 'it' });
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual(['ls']);
+      socket.receive({ type: 'text', text: ' it' });
+      // No listed phrase is longer than run it, so its key is sent at once.
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['ls', '\r']);
+
+      socket.receive({ type: 'text', text: 'pwd run' });
+      socket.receive({ type: 'draft', text: '' });
+      jest.advanceTimersByTime(999);
+      // Each decode sends an empty draft; a repeated one does not restart the 1 s.
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['ls', '\r', 'pwd']);
+      jest.advanceTimersByTime(1);
+      expect(sent(send)).toEqual(['ls', '\r', 'pwd', '\r']);
+    } finally {
+      jest.useRealTimers();
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: the single phrase, which no longer listed phrase begins, sends the key on the empty draft at once, with no wait', async () => {
+    const { node, send, socket } = await started({
+      terminalFinishPhrase: PHRASE
+    });
+    jest.useFakeTimers();
+    try {
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      jest.useRealTimers();
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with execute and please execute command and the continue switch on, 1 s with no new word after make test please execute writes make test please, sends the key and dictation continues; a stop after please execute does the same at once', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrases: ['execute', PHRASE]
+    });
+    jest.useFakeTimers();
+    try {
+      socket.receive({ type: 'text', text: 'make test please execute' });
+      expect(sent(send)).toEqual(['make test']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['make test']);
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual(['make test', ' please', '\r']);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      expect(socket.sent).not.toContainEqual({ type: 'stop' });
+
+      socket.receive({ type: 'text', text: 'ls please execute' });
+      socket.receive({ type: 'draft', text: '' });
+      await commands.execute(TOGGLE_COMMAND);
+      socket.receive({ type: 'status', state: 'stopped' });
+      // The 1 s started by the empty draft adds nothing after the stop.
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual([
+        'make test',
+        ' please',
+        '\r',
+        'ls',
+        ' please',
+        '\r'
+      ]);
+    } finally {
+      jest.useRealTimers();
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with execute and please execute command and the continue switch off, 1 s with no new word after make test please execute writes make test please, stops dictation and sends the key at the stop', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrases: ['execute', PHRASE],
+      terminalFinishContinue: false
+    });
+    jest.useFakeTimers();
+    try {
+      socket.receive({ type: 'text', text: 'make test please execute' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+      jest.advanceTimersByTime(1000);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+      expect(socket.sent).toContainEqual({ type: 'stop' });
+      expect(sent(send)).toEqual(['make test', ' please']);
+
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['make test', ' please', '\r']);
+    } finally {
+      jest.useRealTimers();
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: with execute and please execute command, a new word within 1 s of the empty draft after please execute, in the draft or the final text, keeps the hold and please execute command sends only its key at once; 1 s with no new word after please execute sends its key', async () => {
+    const { node, send, socket, commands } = await started({
+      terminalFinishPhrases: ['execute', PHRASE]
+    });
+    jest.useFakeTimers();
+    try {
+      socket.receive({ type: 'text', text: 'make test please execute' });
+      socket.receive({ type: 'draft', text: '' });
+      jest.advanceTimersByTime(500);
+      socket.receive({ type: 'draft', text: 'command' });
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual(['make test']);
+      socket.receive({ type: 'text', text: ' command' });
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['make test', '\r']);
+
+      socket.receive({ type: 'text', text: 'ls please execute' });
+      socket.receive({ type: 'draft', text: '' });
+      jest.advanceTimersByTime(500);
+      socket.receive({ type: 'text', text: ' command' });
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual(['make test', '\r', 'ls']);
+      socket.receive({ type: 'draft', text: '' });
+      expect(sent(send)).toEqual(['make test', '\r', 'ls', '\r']);
+
+      socket.receive({ type: 'text', text: 'pwd please execute' });
+      socket.receive({ type: 'draft', text: '' });
+      jest.advanceTimersByTime(1000);
+      expect(sent(send)).toEqual([
+        'make test',
+        '\r',
+        'ls',
+        '\r',
+        'pwd',
+        ' please',
+        '\r'
+      ]);
+      expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a single terminalFinishPhrase saved before the list still sends the key and is moved into the list once, the old field emptied', async () => {
+    const { node, send, socket, settings } = await started({
+      terminalFinishPhrases: ['run it'],
+      terminalFinishPhrase: ` ${PHRASE} `,
+      terminalFinishContinue: false
+    });
+    try {
+      expect(settings.composite.terminalFinishPhrases).toEqual([
+        'run it',
+        PHRASE
+      ]);
+      expect(settings.composite.terminalFinishPhrase).toBe('');
+      const set = jest.spyOn(settings, 'set');
+      // Later changes move nothing again.
+      await settings.set('terminalFinishKey', 'enter');
+      expect(set.mock.calls.map(([key]) => key)).toEqual(['terminalFinishKey']);
+
+      socket.receive({ type: 'text', text: 'echo hi Please execute command.' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a single phrase saved while the lab runs is not moved and sends the key; typing it in pieces leaves no fragment in the list', async () => {
+    const { node, send, socket, settings } = await started({
+      terminalFinishContinue: false
+    });
+    try {
+      const set = jest.spyOn(settings, 'set');
+      // The Settings Editor saves at each pause in the typing.
+      for (const typed of ['please', 'please exec', PHRASE]) {
+        await settings.set('terminalFinishPhrase', typed);
+      }
+      await flush();
+      expect(set.mock.calls.map(([key]) => key)).toEqual([
+        'terminalFinishPhrase',
+        'terminalFinishPhrase',
+        'terminalFinishPhrase'
+      ]);
+      expect(settings.composite.terminalFinishPhrases).toEqual([]);
+      expect(settings.composite.terminalFinishPhrase).toBe(PHRASE);
+
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(send)).toEqual(['echo hi', '\r']);
+    } finally {
+      node.remove();
+    }
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a single phrase saved before the load that the list already holds is moved at activation with no duplicate, the old field emptied', async () => {
+    const { settings } = await activate(undefined, undefined, {
+      terminalFinishPhrases: [PHRASE],
+      terminalFinishPhrase: PHRASE
+    });
+    expect(settings.composite.terminalFinishPhrases).toEqual([PHRASE]);
+    expect(settings.composite.terminalFinishPhrase).toBe('');
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a failed move at activation leaves the single phrase saved and sending the key', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const target = terminalTarget();
+    const { commands, settings } = await activate(
+      undefined,
+      { terminals: target.terminals },
+      { terminalFinishPhrase: PHRASE, terminalFinishContinue: false },
+      'terminalFinishPhrases'
+    );
+    try {
+      expect(settings.composite.terminalFinishPhrase).toBe(PHRASE);
+      expect(settings.composite.terminalFinishPhrases).toEqual([]);
+      expect(error).toHaveBeenCalled();
+
+      await commands.execute(TOGGLE_COMMAND);
+      await flush();
+      const socket = FakeSocket.last!;
+      socket.open();
+      socket.receive({ type: 'status', state: 'listening' });
+      socket.receive({ type: 'text', text: 'echo hi please execute command' });
+      socket.receive({ type: 'draft', text: '' });
+      socket.receive({ type: 'status', state: 'stopped' });
+      expect(sent(target.send)).toEqual(['echo hi', '\r']);
+    } finally {
+      target.node.remove();
+      error.mockRestore();
     }
   });
 

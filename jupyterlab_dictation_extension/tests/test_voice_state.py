@@ -572,7 +572,12 @@ def test_the_sweep_prunes_retained_wavs_past_the_keep_time_acc_voice_231_retain_
 
 
 def test_the_prune_keeps_a_retained_wav_the_player_holds_acc_voice_231_retain_prune(ready):
-    manager = VoiceManager(ready, settings_dir=saved_settings(ready, retainWavs=True, retainHours=1))
+    def runner(request):
+        path = outputs / f"voice-{request['id']}.wav"
+        path.write_bytes(speak_wav())
+        return {"id": request["id"], "ok": True, "path": str(path), "seconds": 1.0}
+
+    manager = VoiceManager(ready, runner=runner, settings_dir=saved_settings(ready, retainWavs=True, retainHours=1))
     outputs = manager.outputs()
     outputs.mkdir(parents=True)
     held, queued, old = (outputs / name for name in ("voice-held.wav", "voice-held-queued.wav", "voice-old.wav"))
@@ -580,11 +585,6 @@ def test_the_prune_keeps_a_retained_wav_the_player_holds_acc_voice_231_retain_pr
     for path in (held, queued, old):
         path.write_text("")
         os.utime(path, (then, then))
-
-    def runner(request):
-        path = outputs / f"voice-{request['id']}.wav"
-        path.write_bytes(speak_wav())
-        return {"id": request["id"], "ok": True, "path": str(path), "seconds": 1.0}
 
     class Player:
         """The player answers its play() with the state it reports, as the audio extension's player does."""

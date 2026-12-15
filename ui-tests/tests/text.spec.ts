@@ -133,7 +133,7 @@ test('ACC-TEXT-29-TERMINAL: text goes to the focused terminal as typed input, wi
     .toBe(true);
 });
 
-test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal finishing phrase presses Enter and finishes dictation without writing the phrase', async ({
+test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST ACC-TEXT-248-FINISH-MULTI: saying the terminal finishing phrase presses Enter and finishes dictation without writing the phrase; a phrase saved in the single setting while the lab runs stays there and still works', async ({
   page,
   tmpPath,
   dictation
@@ -152,6 +152,22 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal fi
   await setSetting(page, 'terminalFinishContinue', false);
   await setPhrase('please execute command');
   try {
+    // A single phrase saved while the lab runs is not moved: a second later it is still there.
+    await page.waitForTimeout(1000);
+    expect(
+      await page.evaluate(async () => {
+        const registry = await (window as any).galata.getPlugin(
+          '@jupyterlab/apputils-extension:settings'
+        );
+        const settings = await registry.load(
+          '@stellarshenson/jupyterlab-dictation-extension:plugin'
+        );
+        return [
+          settings.composite.terminalFinishPhrases,
+          settings.composite.terminalFinishPhrase
+        ];
+      })
+    ).toEqual([[], 'please execute command']);
     await page.evaluate(
       cwd =>
         (window as any).jupyterapp.commands.execute('terminal:create-new', {
@@ -187,6 +203,7 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST: saying the terminal fi
     expect(await page.contents.fileExists(`${tmpPath}/Please`)).toBe(false);
   } finally {
     await setPhrase('');
+    await setSetting(page, 'terminalFinishPhrases', []);
     await setSetting(page, 'terminalFinishContinue', true);
   }
 });
@@ -202,7 +219,7 @@ for (const [key, sequence, file] of FINISH_KEYS) {
     tmpPath,
     dictation
   }) => {
-    await setSetting(page, 'terminalFinishPhrase', 'please execute command');
+    await setSetting(page, 'terminalFinishPhrases', ['please execute command']);
     await setSetting(page, 'terminalFinishKey', key);
     await setSetting(page, 'terminalFinishContinue', false);
     try {
@@ -254,19 +271,22 @@ for (const [key, sequence, file] of FINISH_KEYS) {
           .toBe(true);
       }
     } finally {
-      await setSetting(page, 'terminalFinishPhrase', '');
+      await setSetting(page, 'terminalFinishPhrases', []);
       await setSetting(page, 'terminalFinishKey', 'enter');
       await setSetting(page, 'terminalFinishContinue', true);
     }
   });
 }
 
-test('ACC-TEXT-243-FINISH-CONTINUE: with the switch on by default, the finishing phrase runs the command and dictation keeps listening for the next command', async ({
+test('ACC-TEXT-243-FINISH-CONTINUE ACC-TEXT-248-FINISH-MULTI: with the switch on by default, the finishing phrase runs the command and dictation keeps listening for the next command, which the second listed phrase runs', async ({
   page,
   tmpPath,
   dictation
 }) => {
-  await setSetting(page, 'terminalFinishPhrase', 'please execute command');
+  await setSetting(page, 'terminalFinishPhrases', [
+    'please execute command',
+    'run it'
+  ]);
   await setSetting(page, 'terminalFinishKey', 'enter');
   await setSetting(page, 'terminalFinishContinue', true);
   try {
@@ -326,12 +346,22 @@ test('ACC-TEXT-243-FINISH-CONTINUE: with the switch on by default, the finishing
     expect(dictation.received).toEqual([START]);
     expect(dictation.closed).toBe(0);
 
+    // The second listed phrase runs the next command, and it is not typed either.
+    dictation.send({ type: 'text', text: ' Run it.' });
+    dictation.send({ type: 'draft', text: '' });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__dictationStdin as string[])
+      )
+      .toEqual([command, '\r', 'ls', '\r']);
+    expect(dictation.received).toEqual([START]);
+
     await toggle(page);
     await expect
       .poll(() => dictation.received)
       .toEqual([START, { type: 'stop' }]);
   } finally {
-    await setSetting(page, 'terminalFinishPhrase', '');
+    await setSetting(page, 'terminalFinishPhrases', []);
     await setSetting(page, 'terminalFinishKey', 'enter');
     await setSetting(page, 'terminalFinishContinue', true);
   }

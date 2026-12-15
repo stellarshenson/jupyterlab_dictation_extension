@@ -3,7 +3,7 @@
  * consecutive segments.
  */
 
-import { finishPhrase, spaced, targetKind } from '../text';
+import { finishPhrase, finishPhrases, spaced, targetKind } from '../text';
 
 function focusable(html: string, selector: string): Element | null {
   document.body.innerHTML = html;
@@ -147,5 +147,88 @@ describe('finishPhrase', () => {
     expect(finishPhrase('please execute command then', phrase).complete).toBe(
       false
     );
+  });
+});
+
+describe('finishPhrases', () => {
+  it('ACC-TEXT-248-FINISH-MULTI: the split against several phrases holds the most text and names its phrase', () => {
+    expect(
+      finishPhrases('echo hi please execute command', [
+        'run it',
+        'please execute command'
+      ])
+    ).toEqual({
+      safe: 'echo hi',
+      held: 'please execute command',
+      complete: true,
+      phrase: 'please execute command'
+    });
+    // "it" starts "it now" and ends "run it": the longer hold wins.
+    expect(finishPhrases('ls run it', ['it now', 'run it'])).toMatchObject({
+      held: 'run it',
+      phrase: 'run it'
+    });
+    expect(finishPhrases('ls run', ['run it', 'go'])).toEqual({
+      safe: 'ls',
+      held: 'run',
+      complete: false,
+      phrase: 'run it'
+    });
+    expect(finishPhrases('echo hi', ['run it'])).toEqual({
+      safe: 'echo hi',
+      held: '',
+      complete: false,
+      phrase: ''
+    });
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: a complete split wins a tie of the same held text, in either order', () => {
+    const complete = {
+      safe: 'ls',
+      held: 'run it',
+      complete: true,
+      phrase: 'run it'
+    };
+    expect(finishPhrases('ls run it', ['run it now', 'run it'])).toEqual(
+      complete
+    );
+    expect(finishPhrases('ls run it', ['run it', 'run it now'])).toEqual(
+      complete
+    );
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: empty and blank phrases are ignored, and no phrase holds nothing', () => {
+    expect(finishPhrases('echo run it', ['', '  ', 'run it'])).toEqual({
+      safe: 'echo',
+      held: 'run it',
+      complete: true,
+      phrase: 'run it'
+    });
+    expect(finishPhrases('echo hi', ['', ' '])).toEqual({
+      safe: 'echo hi',
+      held: '',
+      complete: false,
+      phrase: ''
+    });
+    expect(finishPhrases('echo hi', [])).toMatchObject({
+      safe: 'echo hi',
+      held: ''
+    });
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI ACC-TEXT-242-FINISH-VARIANT: each listed phrase matches punctuation and capitalisation variants', () => {
+    const phrases = ['please execute command', 'Run it!'];
+    expect(finishPhrases('echo hi Please, execute command.', phrases)).toEqual({
+      safe: 'echo hi',
+      held: 'Please, execute command.',
+      complete: true,
+      phrase: 'please execute command'
+    });
+    expect(finishPhrases('make, RUN, IT.', phrases)).toEqual({
+      safe: 'make,',
+      held: 'RUN, IT.',
+      complete: true,
+      phrase: 'Run it!'
+    });
   });
 });

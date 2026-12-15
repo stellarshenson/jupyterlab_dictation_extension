@@ -10,6 +10,8 @@ import { avoided, DictationPanel, IBox, place } from '../panel';
 
 const heights = (panel: DictationPanel) =>
   Array.from(panel.node.querySelectorAll('i'), bar => bar.style.height);
+// The nine waveform bars in silence.
+const FLAT = Array(9).fill('2px');
 
 describe('ACC-CUE-73-PANEL: the floating panel', () => {
   let stop: jest.Mock;
@@ -30,27 +32,80 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     jest.useRealTimers();
   });
 
-  it('shows the glyph, flat bars, the time and the stop button while dictation runs', () => {
+  it('shows the flat waveform, the time and the stop button while dictation runs', () => {
     expect(panel.node.isConnected).toBe(false);
     panel.update(true);
     expect(panel.node.isConnected).toBe(true);
     expect(panel.node.classList.contains('jp-mod-stopped')).toBe(false);
-    expect(panel.node.querySelector('svg')).not.toBeNull();
-    expect(heights(panel)).toEqual(['2px', '2px', '2px', '2px', '2px']);
+    expect(heights(panel)).toEqual(FLAT);
     expect(
       panel.node.querySelector('.jp-Dictation-panelTime')!.textContent
     ).toBe('00:00');
     expect(panel.node.querySelector('button')!.title).toBe('Stop dictation');
   });
 
-  it('the bars follow the level and are flat at level 0', () => {
+  it('ACC-CUE-249-VOICE-WAVE: no microphone glyph while dictation runs, one waveform holds every bar, and the stopped and paused glyphs stay', () => {
+    panel.update(true);
+    expect(
+      Array.from(
+        panel.node.querySelectorAll('.jp-Dictation-panelGlyph'),
+        glyph => glyph.className
+      )
+    ).toEqual([
+      'jp-Dictation-panelGlyph jp-Dictation-panelStopped',
+      'jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph'
+    ]);
+    const wave = panel.node.querySelectorAll('.jp-Dictation-panelBars');
+    expect(wave).toHaveLength(1);
+    expect(wave[0].querySelectorAll('i')).toHaveLength(FLAT.length);
+    expect(panel.node.querySelectorAll('i')).toHaveLength(FLAT.length);
+    // Material mic off and pause, as before the waveform.
+    expect(
+      panel.node
+        .querySelector(
+          '.jp-Dictation-panelGlyph.jp-Dictation-panelStopped path'
+        )!
+        .getAttribute('d')
+    ).toMatch(/^M19 11h-1\.7c0 \.74/);
+    expect(
+      panel.node
+        .querySelector('.jp-Dictation-panelPausedGlyph path')!
+        .getAttribute('d')
+    ).toBe('M6 19h4V5H6v14zm8-14v14h4V5h-4z');
+  });
+
+  // The median and the loudest server level of the speech chunks of librispeech-1272-128104-0000.wav, measured as for LOUD in panel.ts.
+  const MEDIAN = 0.395;
+  const LOUDEST = 0.58;
+  const px = () => heights(panel).map(parseFloat);
+
+  it('ACC-CUE-249-VOICE-WAVE: the measured median speech level draws the tallest bar at 24 px or more and at most 28 px, each bar at its own share', () => {
+    panel.update(true);
+    panel.level(MEDIAN);
+    const median = px();
+    expect(Math.max(...median)).toBeGreaterThanOrEqual(24);
+    expect(Math.max(...median)).toBeLessThanOrEqual(28);
+    expect(new Set(median).size).toBe(median.length);
+    // Level 0.09, the quietest speech chunk of librispeech-1272-128104-0000.wav, draws the tallest bar lower than the median.
+    panel.level(0.09);
+    expect(Math.max(...px())).toBeLessThan(Math.max(...median));
+  });
+
+  it('ACC-CUE-249-VOICE-WAVE: louder speech stops at 28 px: the loudest measured speech level and level 1 draw the tallest bar 28 px, each bar at its own share', () => {
     panel.update(true);
     panel.level(1);
-    expect(heights(panel)).toEqual(['11px', '18px', '22px', '16px', '12px']);
-    panel.level(0.5);
-    expect(heights(panel)).toEqual(['6.5px', '10px', '12px', '9px', '7px']);
+    const full = px();
+    expect(Math.max(...full)).toBe(28);
+    expect(new Set(full).size).toBe(full.length);
+    panel.level(LOUDEST);
+    expect(px()).toEqual(full);
+  });
+
+  it('ACC-CUE-249-VOICE-WAVE: a level at or below the quiet floor, level 0, draws every bar 2 px', () => {
+    panel.update(true);
+    panel.level(1);
     panel.level(0);
-    expect(heights(panel)).toEqual(['2px', '2px', '2px', '2px', '2px']);
+    expect(heights(panel)).toEqual(FLAT);
   });
 
   it('counts the elapsed time from the start', () => {
@@ -71,7 +126,7 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
   it('ACC-PAUSE-247-PAUSE-CUE: shows Paused with the paused class, the pause glyph and the stop button, hides the bars, and returns to running on resume; a stop still shows Stopped', () => {
     panel.update(true);
     panel.level(1);
-    expect(heights(panel)).toEqual(['11px', '18px', '22px', '16px', '12px']);
+    expect(heights(panel)).not.toEqual(FLAT);
 
     panel.update('paused');
     expect(panel.node.isConnected).toBe(true);
@@ -81,7 +136,7 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     expect(
       panel.node.querySelector('.jp-Dictation-panelPausedGlyph svg')
     ).not.toBeNull();
-    expect(heights(panel)).toEqual(['2px', '2px', '2px', '2px', '2px']);
+    expect(heights(panel)).toEqual(FLAT);
     const stopButton = panel.node.querySelector('button')!;
     expect(stopButton.title).toBe('Stop dictation');
     stopButton.click();

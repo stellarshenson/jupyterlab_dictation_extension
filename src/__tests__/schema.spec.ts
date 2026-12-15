@@ -2,6 +2,8 @@
  * The settings schema JupyterLab reads the shortcut and the audio status section item from.
  */
 
+import Ajv from 'ajv';
+
 import schema from '../../schema/plugin.json';
 
 import { TOGGLE_COMMAND } from '../index';
@@ -140,25 +142,93 @@ describe('schema/plugin.json', () => {
     });
   });
 
-  it('ACC-TEXT-235-FINISH-EMPTY ACC-TEXT-237-FINISH-SET: the terminal finishing phrase is a string setting, empty by default, with a title', () => {
-    const phrase = (schema.properties as Record<string, any>)
-      .terminalFinishPhrase;
-    expect(phrase).toMatchObject({
-      type: 'string',
+  it('ACC-TEXT-235-FINISH-EMPTY ACC-TEXT-237-FINISH-SET ACC-TEXT-248-FINISH-MULTI: the terminal finishing phrases are a list of strings, empty by default, with a title, right before the replaced single phrase', () => {
+    const properties = schema.properties as Record<string, any>;
+    expect(properties.terminalFinishPhrases).toEqual({
+      type: 'array',
+      items: { type: 'string' },
       title: 'Send transcription for execution',
       description:
-        'Phrase that sends the terminal command at the end of dictation.',
+        'Phrases that send the terminal command at the end of dictation.',
+      default: []
+    });
+    const keys = Object.keys(properties);
+    expect(keys.indexOf('terminalFinishPhrases')).toBe(
+      keys.indexOf('terminalFinishPhrase') - 1
+    );
+  });
+
+  it('ACC-TEXT-248-FINISH-MULTI: the single terminal finishing phrase stays a string setting, empty by default, marked replaced', () => {
+    const phrase = (schema.properties as Record<string, any>)
+      .terminalFinishPhrase;
+    expect(phrase).toEqual({
+      type: 'string',
+      title: 'Single finishing phrase (replaced)',
+      description:
+        'Replaced by Send transcription for execution; moved there when the page loads.',
       default: ''
     });
   });
 
-  it('ACC-TEXT-239-FINISH-KEY: the terminal finishing key is an enum of Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, enter by default', () => {
+  it('ACC-TEXT-239-FINISH-KEY DEF-ENTRY-56-KEY-ENUM ACC-TEXT-251-KEY-RECORD: the terminal finishing key lists Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter as a oneOf with titles, enter by default, with no enum', () => {
     const key = (schema.properties as Record<string, any>).terminalFinishKey;
-    expect(key).toMatchObject({
+    expect(key).toMatchObject({ default: 'enter' });
+    expect(key.anyOf[0]).toEqual({
       type: 'string',
-      enum: ['enter', 'shift+enter', 'ctrl+enter', 'cmd+enter'],
+      title: 'Listed key',
+      oneOf: [
+        { const: 'enter', title: 'Enter' },
+        { const: 'shift+enter', title: 'Shift+Enter' },
+        { const: 'ctrl+enter', title: 'Ctrl+Enter' },
+        { const: 'cmd+enter', title: 'Cmd+Enter' }
+      ],
+      // The Settings Editor's select of this branch shows no blank first option.
       default: 'enter'
     });
+    expect(JSON.stringify(key)).not.toContain('"enum"');
+  });
+
+  it('ACC-TEXT-251-KEY-RECORD: the terminal finishing key accepts the four keys and a recorded combination, and refuses a value with no key', () => {
+    const key = (schema.properties as Record<string, any>).terminalFinishKey;
+    // No type beside anyOf: the Settings Editor shows only the choice of a listed or a
+    // recorded key, not a text field above it.
+    expect(key).not.toHaveProperty('type');
+    expect(key.anyOf[1]).toMatchObject({
+      type: 'string',
+      title: 'Recorded key combination'
+    });
+    const valid = new Ajv().compile(key);
+    for (const value of [
+      'enter',
+      'shift+enter',
+      'ctrl+enter',
+      'cmd+enter',
+      'ctrl+j',
+      'alt+shift+f5',
+      'tab'
+    ]) {
+      expect([value, valid(value)]).toEqual([value, true]);
+    }
+    // A capital letter is refused: the phrase key is sent only by its lowercase name.
+    for (const value of ['', 'ctrl+', 'ctrl j', 7, 'Enter', 'ctrl+J']) {
+      expect([value, valid(value)]).toEqual([value, false]);
+    }
+  });
+
+  it('ACC-TEXT-253-CTRLC-REFUSE: the terminal finishing key refuses ctrl+c and accepts ctrl+j and the four listed keys', () => {
+    const valid = new Ajv().compile(
+      (schema.properties as Record<string, any>).terminalFinishKey
+    );
+    expect(valid('ctrl+c')).toBe(false);
+    for (const value of [
+      'ctrl+j',
+      'enter',
+      'shift+enter',
+      'ctrl+enter',
+      'cmd+enter'
+    ]) {
+      expect([value, valid(value)]).toEqual([value, true]);
+    }
   });
 
   it('ACC-TEXT-240-FINISH-TOGGLE: the terminal finishing phrase enable setting is a boolean, on by default', () => {

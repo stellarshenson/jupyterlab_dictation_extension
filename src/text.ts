@@ -107,3 +107,27 @@ export function finishPhrase(text: string, phrase: string): IFinishPhraseSplit {
   }
   return { safe: text, held: '', complete: false };
 }
+
+/**
+ * Splits text against each of several phrases (ACC-TEXT-248): the split that holds the most
+ * text wins, a complete one wins a tie; `phrase` names the phrase it matched, empty when none
+ * holds text. A phrase without words holds nothing, so it never matches.
+ */
+export function finishPhrases(
+  text: string,
+  phrases: string[]
+): IFinishPhraseSplit & { phrase: string } {
+  let best = { safe: text, held: '', complete: false, phrase: '' };
+  for (const phrase of phrases) {
+    const split = finishPhrase(text, phrase);
+    if (
+      split.held.length > best.held.length ||
+      (split.held.length === best.held.length &&
+        split.complete &&
+        !best.complete)
+    ) {
+      best = { ...split, phrase };
+    }
+  }
+  return best;
+}

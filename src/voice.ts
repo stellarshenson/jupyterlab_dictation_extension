@@ -1454,6 +1454,13 @@ export class VoiceCard extends Widget {
           spinners.set(name, spinner(row));
           // The actions and the status wrap together as one unit under a narrow name.
           const tail = add(head, 'div', 'jp-Dictation-profileTail');
+          // The status sits first in the tail, left of the actions (ACC-VOICE-254, 212).
+          const chip = add(tail, 'span', 'jp-Dictation-profileStatus');
+          chip.dataset.status = unconfigured ? 'unconfigured' : 'ready';
+          add(chip, 'span', 'jp-Dictation-profileStatusDot');
+          chip.append(
+            unconfigured ? trans.__('unconfigured') : trans.__('ready')
+          );
           const actions = add(tail, 'div', 'jp-Dictation-profileActions');
           const defaultLabel = add(
             actions,
@@ -1482,13 +1489,6 @@ export class VoiceCard extends Widget {
           remove.setAttribute(
             'aria-label',
             `${trans.__('Delete profile')} ${name}`
-          );
-          // The status sits at the row's right end, after its actions (ACC-VOICE-211, 212).
-          const chip = add(tail, 'span', 'jp-Dictation-profileStatus');
-          chip.dataset.status = unconfigured ? 'unconfigured' : 'ready';
-          add(chip, 'span', 'jp-Dictation-profileStatusDot');
-          chip.append(
-            unconfigured ? trans.__('unconfigured') : trans.__('ready')
           );
           // The row click selects the profile and lands on its own source (ACC-VOICE-210).
           choose.onclick = () =>

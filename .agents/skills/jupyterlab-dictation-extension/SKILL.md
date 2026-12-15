@@ -11,6 +11,8 @@ Talks to the lab's own Jupyter server. The browser tab listens; the text lands w
 jupyterlab-dictation start                      # then stop; the text goes where the focus is
 jupyterlab-dictation init --model bark-3.0-clean --accept-licence  # only after the user accepts
 jupyterlab-dictation config punctuation false   # off: no model marks, no end mark
+jupyterlab-dictation config terminalFinishPhrases '["please execute command", "run it"]'  # a JSON list; any phrase said last in a terminal sends the key
+jupyterlab-dictation config terminalFinishKey ctrl+j  # enter, shift+enter, ctrl+enter, cmd+enter or a recorded key combination; ctrl+c is refused because it stops the running command
 jupyterlab-dictation reset --model nemotron-streaming-en-0.6b  # deletes the files; ask first
 rec -q -t wav - trim 0 10 | jupyterlab-dictation transcribe -   # microphone to the transcript on stdout
 jupyterlab-dictation voice configure --model core --accept-licence  # only after the user accepts; also enhancer, refenhancer

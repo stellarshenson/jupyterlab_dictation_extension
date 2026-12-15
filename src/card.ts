@@ -8,7 +8,9 @@ import type { ISettingRegistry } from '@jupyterlab/settingregistry';
 
 import type { TranslationBundle } from '@jupyterlab/translation';
 
-import { caretDownEmptyIcon } from '@jupyterlab/ui-components';
+import { caretDownEmptyIcon, deleteIcon } from '@jupyterlab/ui-components';
+
+import { CommandRegistry } from '@lumino/commands';
 
 import type { ISignal } from '@lumino/signaling';
 
@@ -202,7 +204,11 @@ export class TranscriptionCard extends Widget {
         track.setAttribute('aria-hidden', 'true');
 
         const id = `jp-dictation-${++nextCardId}`;
-        const phraseRow = add(finish, 'div', 'jp-Dictation-finishRow');
+        const phraseRow = add(
+          finish,
+          'div',
+          'jp-Dictation-finishRow jp-Dictation-phraseRow'
+        );
         const phraseLabel = add(
           phraseRow,
           'label',
@@ -211,12 +217,81 @@ export class TranscriptionCard extends Widget {
         );
         phraseLabel.htmlFor = `${id}-phrase`;
         phraseLabel.title = phraseTip;
-        const phrase = add(phraseRow, 'input', 'jp-Dictation-phraseInput');
-        phrase.id = `${id}-phrase`;
-        phrase.type = 'text';
-        phrase.dataset.setting = 'terminalFinishPhrase';
-        phrase.placeholder = trans.__('please execute command');
-        phrase.title = phraseTip;
+        // One field per finishing phrase, each with its delete button, then Add phrase
+        // (ACC-TEXT-248, ACC-TEXT-250).
+        const phraseList = add(phraseRow, 'div', 'jp-Dictation-phrases');
+        const addPhrase = add(
+          phraseList,
+          'button',
+          'jp-Dictation-phraseAdd',
+          trans.__('Add phrase')
+        );
+        addPhrase.type = 'button';
+        const phraseFields = () =>
+          Array.from(phraseList.querySelectorAll('input'));
+        // The non-blank phrases, trimmed, in order: what the card saves and compares.
+        const phrases = (values: readonly string[]) =>
+          values.map(value => value.trim()).filter(Boolean);
+        // The phrase list the card last saved or showed, as JSON. A saved list equal to it
+        // leaves the lines, so the card's own save keeps a line the user types in
+        // (DEF-TEXT-60-PHRASE-RACE).
+        let shown = '';
+        // The phrases of the fields, which the card saves and from then on counts as shown.
+        const saving = () => {
+          const list = phrases(phraseFields().map(field => field.value));
+          shown = JSON.stringify(list);
+          return list;
+        };
+        const phraseField = (value: string) => {
+          const field = add(phraseList, 'input', 'jp-Dictation-phraseInput');
+          field.type = 'text';
+          field.dataset.setting = 'terminalFinishPhrases';
+          field.placeholder = trans.__('please execute command');
+          field.title = phraseTip;
+          field.value = value;
+          const remove = add(phraseList, 'button', 'jp-Dictation-phraseDelete');
+          remove.type = 'button';
+          remove.title = trans.__('Delete phrase');
+          remove.setAttribute('aria-label', remove.title);
+          deleteIcon.element({ container: remove });
+          addPhrase.before(field, remove);
+          // The last line deleted leaves one empty line, which the Phrase label names.
+          remove.onclick = () => {
+            field.remove();
+            remove.remove();
+            if (!phraseFields().length) {
+              phraseField('');
+            }
+            phraseFields()[0].id = `${id}-phrase`;
+            loaded
+              .set('terminalFinishPhrases', saving())
+              .catch((reason: Error) => {
+                show(); // the card shows the saved value, not the refused one
+                Notification.error(reason.message);
+              });
+          };
+          return field;
+        };
+        // Add phrase saves nothing: an empty line is no phrase until text is typed in it.
+        addPhrase.onclick = () => phraseField('').focus();
+        // The fields show the saved phrases, one empty field with none; a saved list the card
+        // last saved or showed leaves the fields, so a save does not move the focus.
+        const showPhrases = () => {
+          const saved = phrases(
+            (loaded.composite.terminalFinishPhrases as string[]) ?? []
+          );
+          if (JSON.stringify(saved) === shown) {
+            return;
+          }
+          shown = JSON.stringify(saved);
+          phraseList
+            .querySelectorAll('input, .jp-Dictation-phraseDelete')
+            .forEach(line => line.remove());
+          for (const value of saved.length ? saved : ['']) {
+            phraseField(value);
+          }
+          phraseFields()[0].id = `${id}-phrase`;
+        };
 
         const keyRow = add(finish, 'div', 'jp-Dictation-finishRow');
         const keyLabel = add(
@@ -254,6 +329,63 @@ export class TranscriptionCard extends Widget {
             top: '5px'
           })
         );
+        // Record key: the next key combination pressed, named as JupyterLab's keyboard
+        // shortcut editor names it, is saved as the finishing key; Escape alone cancels
+        // (ACC-TEXT-251).
+        const record = add(
+          keyRow,
+          'button',
+          'jp-Dictation-keyRecord',
+          trans.__('Record key')
+        );
+        record.type = 'button';
+        record.setAttribute('aria-pressed', 'false');
+        record.title = trans.__(
+          'Press the key combination to send. Escape cancels.'
+        );
+        const stopRecording = () => {
+          window.removeEventListener('keydown', recorded, true);
+          record.textContent = trans.__('Record key');
+          record.setAttribute('aria-pressed', 'false');
+        };
+        // On the window, before JupyterLab's shortcuts and dictation's any-key stop.
+        const recorded = (event: KeyboardEvent) => {
+          if (!record.isConnected) {
+            stopRecording(); // the panel closed: the key does what it does
+            return;
+          }
+          if (CommandRegistry.isModifierKeyPressed(event)) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          stopRecording();
+          const keystroke = CommandRegistry.keystrokeForKeydownEvent(event);
+          if (keystroke === 'Escape') {
+            return;
+          }
+          const key = keystroke.toLowerCase().split(' ').join('+');
+          // Ctrl+C stops the running command, so it is never the finishing key (ACC-TEXT-253).
+          if (key === 'ctrl+c') {
+            Notification.error(
+              trans.__(
+                'Ctrl+C cannot be the terminal finishing key because it stops the running command.'
+              )
+            );
+            return;
+          }
+          loaded.set('terminalFinishKey', key).catch((reason: Error) => {
+            show(); // the card shows the saved value, not the refused one
+            Notification.error(reason.message);
+          });
+        };
+        record.onclick = () => {
+          record.focus();
+          record.textContent = trans.__('Press keys');
+          record.setAttribute('aria-pressed', 'true');
+          window.addEventListener('keydown', recorded, true);
+        };
+        record.onblur = stopRecording;
 
         const continueTip = trans.__(
           'When on, dictation continues after the finishing phrase runs the command. Off finishes dictation.'
@@ -288,7 +420,15 @@ export class TranscriptionCard extends Widget {
         // (ACC-TEXT-244).
         const syncDisabled = () => {
           const on = finishSwitch.getAttribute('aria-checked') !== 'false';
-          phrase.disabled = keySelect.disabled = continueSwitch.disabled = !on;
+          // The phrase fields, their delete buttons and Add phrase.
+          phraseList
+            .querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+              'input, button'
+            )
+            .forEach(control => {
+              control.disabled = !on;
+            });
+          keySelect.disabled = record.disabled = continueSwitch.disabled = !on;
           for (const row of [phraseRow, keyRow, continueRow]) {
             row.classList.toggle('jp-Dictation-finishRowDisabled', !on);
           }
@@ -310,12 +450,19 @@ export class TranscriptionCard extends Widget {
             add(select, 'option', '', name).value = code;
           }
           select.value = loaded.composite.language as string;
-          phrase.value =
-            (loaded.composite.terminalFinishPhrase as string) ?? '';
+          showPhrases();
           const key = loaded.composite.terminalFinishKey as string;
-          keySelect.value = finishKeys.some(([value]) => value === key)
-            ? key
-            : 'enter';
+          // A recorded combination is listed after the four keys, as Ctrl+J (ACC-TEXT-251).
+          keySelect.options[finishKeys.length]?.remove();
+          if (!finishKeys.some(([value]) => value === key)) {
+            add(
+              keySelect,
+              'option',
+              '',
+              key.replace(/(^|\+)./g, start => start.toUpperCase())
+            ).value = key;
+          }
+          keySelect.value = key;
           finishSwitch.setAttribute(
             'aria-checked',
             String(loaded.composite.terminalFinishEnabled !== false)
@@ -354,8 +501,12 @@ export class TranscriptionCard extends Widget {
 
         this.node.addEventListener('change', event => {
           const control = event.target as HTMLInputElement | HTMLSelectElement;
+          const setting = control.dataset.setting!;
           loaded
-            .set(control.dataset.setting!, control.value)
+            .set(
+              setting,
+              setting === 'terminalFinishPhrases' ? saving() : control.value
+            )
             .catch((reason: Error) => {
               show(); // the card shows the saved value, not the refused one
               Notification.error(reason.message);

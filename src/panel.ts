@@ -1,6 +1,6 @@
 /**
- * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a microphone glyph, level
- * bars that follow the voice, the elapsed time and a stop button; while paused for audio
+ * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a waveform that follows the
+ * voice (ACC-CUE-249-VOICE-WAVE), the elapsed time and a stop button; while paused for audio
  * playback it shows a pause glyph and Paused; at the stop it reads Stopped for 2 s
  * (ACC-PAUSE-247-PAUSE-CUE). It floats over the main work area, at the edge opposite the input
  * marker (ACC-CUE-93-OPPOSITE), away from the line being written, the draft and the focused
@@ -19,15 +19,16 @@ export interface IBox {
   bottom: number;
 }
 
-// Each bar's share of the voice level, from the mockup (V07); in silence every bar is 2 px.
-const BARS = [0.45, 0.8, 1, 0.7, 0.5];
-const BAR = 22; // px, the height of a bar at full level
+// Each waveform bar's share of the voice level, uneven so the bars read as a voice waveform; in
+// silence every bar is 2 px.
+const BARS = [0.35, 0.6, 0.45, 0.85, 1, 0.7, 0.9, 0.5, 0.3];
+const BAR = 28; // px, the height of a bar at full level
+// The level from which the bars are full: the 75th percentile of the server levels of the 100 ms speech chunks of librispeech-1272-128104-0000.wav; their median 0.395 draws the tallest bar 25 px, their 90th percentile is 0.48, pauses are 0.
+const LOUD = 0.45;
 const GAP = 16; // px between the panel and the edge of the work area
 const STOPPED = 2000; // ms Stopped shows
 
-// Material icons (Apache 2.0), as JupyterLab's own: mic, mic off, pause, stop.
-const MIC =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm7-3a7 7 0 0 1-6 6.92V21h-2v-3.08A7 7 0 0 1 5 11h2a5 5 0 0 0 10 0z"/></svg>';
+// Material icons (Apache 2.0), as JupyterLab's own: mic off, pause, stop.
 const MIC_OFF =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3 3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"/></svg>';
 const PAUSE =
@@ -142,7 +143,7 @@ export class DictationPanel {
     private readonly _work: () => Element | null
   ) {
     this.node.className = 'jp-Dictation-panel';
-    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph">${MIC}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph">${PAUSE}</span><span class="jp-Dictation-panelBars">${BARS.map(() => '<i></i>').join('')}</span><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><span class="jp-Dictation-panelPaused">Paused</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
+    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph">${PAUSE}</span><span class="jp-Dictation-panelBars">${BARS.map(() => '<i></i>').join('')}</span><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><span class="jp-Dictation-panelPaused">Paused</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
     this._bars = Array.from(this.node.querySelectorAll('i'));
     this._time = this.node.querySelector('.jp-Dictation-panelTime')!;
     this.node.querySelector('button')!.addEventListener('click', stop);
@@ -178,8 +179,9 @@ export class DictationPanel {
 
   /** The voice level of a level frame, 0 in silence to 1 at full scale. */
   level(value: number): void {
+    const voice = Math.min(value / LOUD, 1);
     this._bars.forEach((bar, i) => {
-      bar.style.height = `${2 + value * BARS[i] * (BAR - 2)}px`;
+      bar.style.height = `${2 + voice * BARS[i] * (BAR - 2)}px`;
     });
   }
 

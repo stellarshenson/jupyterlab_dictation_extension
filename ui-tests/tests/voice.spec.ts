@@ -2649,7 +2649,7 @@ test('ACC-VOICE-152-UNCONFIGURED-ROW: each row shows its ready or unconfigured s
   );
 });
 
-test('ACC-VOICE-211-STATUS-RIGHT: the status chip is the last element of the row tail, right of the row actions', async ({
+test('ACC-VOICE-254-STATUS-FIRST: the status chip is the first element of the row tail, left of the Default radio', async ({
   page,
   baseURL
 }) => {
@@ -2658,22 +2658,23 @@ test('ACC-VOICE-211-STATUS-RIGHT: the status chip is the last element of the row
   const profiled = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
   const head = profiled.locator('.jp-Dictation-profileHead');
   const tail = profiled.locator('.jp-Dictation-profileTail');
+  const radio = profiled.locator('.jp-Dictation-profileDefault input');
   await expect(head.locator(':scope > *').last()).toHaveClass(
     'jp-Dictation-profileTail'
   );
-  await expect(tail.locator(':scope > *').last()).toHaveClass(
+  await expect(tail.locator(':scope > *').first()).toHaveClass(
     'jp-Dictation-profileStatus'
   );
 
-  const [actions, chip] = await Promise.all([
-    profiled.locator('.jp-Dictation-profileActions').boundingBox(),
+  const [defaultRadio, chip] = await Promise.all([
+    radio.boundingBox(),
     statusChip(page, 'avasarala').boundingBox()
   ]);
-  expect(actions).not.toBeNull();
+  expect(defaultRadio).not.toBeNull();
   expect(chip).not.toBeNull();
-  expect(chip!.x).toBeGreaterThanOrEqual(actions!.x + actions!.width);
+  expect(chip!.x + chip!.width).toBeLessThanOrEqual(defaultRadio!.x);
 
-  // At the 320 px card minimum the tail wraps below the select, the chip still right of
+  // At the 320 px card minimum the tail wraps below the select, the chip still left of
   // the actions and on their line.
   await page.locator(BOARD).evaluate(node => {
     (node as HTMLElement).style.width = '320px';
@@ -2690,8 +2691,8 @@ test('ACC-VOICE-211-STATUS-RIGHT: the status chip is the last element of the row
   expect(narrowActions!.y).toBeGreaterThanOrEqual(
     select!.y + select!.height - 1
   );
-  expect(narrowChip!.x).toBeGreaterThanOrEqual(
-    narrowActions!.x + narrowActions!.width
+  expect(narrowChip!.x + narrowChip!.width).toBeLessThanOrEqual(
+    narrowActions!.x
   );
   expect(narrowChip!.y).toBeLessThan(narrowActions!.y + narrowActions!.height);
   expect(narrowActions!.y).toBeLessThan(narrowChip!.y + narrowChip!.height);

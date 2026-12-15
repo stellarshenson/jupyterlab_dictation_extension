@@ -2,7 +2,7 @@
  * The Language list of the dictation settings in the Settings Editor. It runs in the real
  * editor: Jest loads another @rjsf release than the one JupyterLab ships.
  */
-import { IJupyterLabPageFixture } from '@jupyterlab/galata';
+import { IJupyterLabPageFixture, JupyterLabPage } from '@jupyterlab/galata';
 
 import { expect, listStandIns, test } from './fixtures';
 
@@ -87,7 +87,7 @@ test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each d
     ['stopPlayback', 'Stop all audio playback when dictation starts.'],
     [
       'terminalFinishPhrase',
-      'Phrase that sends the terminal command at the end of dictation.'
+      'Replaced by Send transcription for execution; moved there when the page loads.'
     ],
     [
       'terminalFinishKey',
@@ -106,34 +106,58 @@ test('ACC-ENTRY-138-BRIEF: the Settings Editor shows one short line under each d
     // The description the form renders beside the field, in the same group.
     const description = page
       .locator('.jp-FormGroup-content', { has: field(key) })
-      .last()
       .locator(':scope > .jp-FormGroup-description');
     await expect(description).toHaveText(line);
   }
 });
 
-test('ACC-TEXT-237-FINISH-SET: the Settings Editor shows the terminal finishing phrase field, empty by default, and saves a phrase', async ({
+test('ACC-TEXT-237-FINISH-SET ACC-TEXT-248-FINISH-MULTI: the Settings Editor shows the single finishing phrase field, empty by default; a phrase saved in it stays there while the lab runs and is moved into the phrase list when the page loads, the field emptied', async ({
   page
 }) => {
   const field = await openSettings(page);
   const phrase = field('terminalFinishPhrase');
   await expect(phrase).toBeVisible();
   await expect(phrase).toHaveValue('');
-  const saved = (value: string) =>
-    expect
-      .poll(() =>
-        page.evaluate(async plugin => {
-          const registry = await (window as any).galata.getPlugin(
-            '@jupyterlab/apputils-extension:settings'
-          );
-          return (await registry.get(plugin, 'terminalFinishPhrase')).composite;
-        }, PLUGIN)
-      )
-      .toBe(value);
-  await phrase.fill('please execute command');
-  await saved('please execute command');
-  await phrase.fill('');
-  await saved('');
+  /** The composite value of a dictation setting. */
+  const composite = (key: string) =>
+    page.evaluate(
+      async ({ plugin, key }) => {
+        const registry = await (window as any).galata.getPlugin(
+          '@jupyterlab/apputils-extension:settings'
+        );
+        return (await registry.get(plugin, key)).composite;
+      },
+      { plugin: PLUGIN, key }
+    );
+  try {
+    await phrase.fill('please execute command');
+    await expect
+      .poll(() => composite('terminalFinishPhrase'))
+      .toBe('please execute command');
+    // No move while the lab runs: a second later the list is still empty.
+    await page.waitForTimeout(1000);
+    expect(await composite('terminalFinishPhrases')).toEqual([]);
+    expect(await composite('terminalFinishPhrase')).toBe(
+      'please execute command'
+    );
+
+    // The next page load moves the phrase into the list and empties the field.
+    // The restored layout has no Launcher tab to wait for; the polls below wait for the settings.
+    // The fixture runs Galata's reload, whose waitForIsReady option the fixture type leaves out.
+    await (page as unknown as JupyterLabPage).reload({ waitForIsReady: false });
+    await expect
+      .poll(() => composite('terminalFinishPhrases'))
+      .toEqual(['please execute command']);
+    await expect.poll(() => composite('terminalFinishPhrase')).toBe('');
+  } finally {
+    await page.evaluate(async plugin => {
+      const registry = await (window as any).galata.getPlugin(
+        '@jupyterlab/apputils-extension:settings'
+      );
+      await registry.set(plugin, 'terminalFinishPhrase', '');
+      await registry.set(plugin, 'terminalFinishPhrases', []);
+    }, PLUGIN);
+  }
 });
 
 test('DEF-MODEL-15-INDENT: in the Settings Editor the label and the list of Language start at the same x as those of Speech model', async ({

@@ -103,7 +103,9 @@
 }
 
 /* The design system's small button, 20px in a dense row. Download is the surface button */
-.jp-Dictation-modelAction {
+.jp-Dictation-modelAction,
+.jp-Dictation-phraseAdd,
+.jp-Dictation-keyRecord {
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--jp-border-color2);
@@ -119,18 +121,24 @@
   cursor: pointer;
 }
 
-.jp-Dictation-modelAction:disabled {
+.jp-Dictation-modelAction:disabled,
+.jp-Dictation-phraseAdd:disabled,
+.jp-Dictation-keyRecord:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
 /* The card class outranks JupyterLab's .jp-ThemedContainer button:focus-visible */
-.jp-Dictation-card .jp-Dictation-modelAction:focus-visible {
+.jp-Dictation-card .jp-Dictation-modelAction:focus-visible,
+.jp-Dictation-card .jp-Dictation-phraseAdd:focus-visible,
+.jp-Dictation-card .jp-Dictation-keyRecord:focus-visible {
   outline: 1px solid var(--jp-brand-color1);
   outline-offset: 1px;
 }
 
-.jp-Dictation-modelAction:hover:not(:disabled) {
+.jp-Dictation-modelAction:hover:not(:disabled),
+.jp-Dictation-phraseAdd:hover:not(:disabled),
+.jp-Dictation-keyRecord:hover:not(:disabled) {
   background: color-mix(
     in srgb,
     var(--jp-ui-font-color0) 11%,
@@ -244,11 +252,64 @@
   outline-offset: -1px;
 }
 
+/* The finishing phrases (ACC-TEXT-248): one field per line with its delete button right of
+   it (ACC-TEXT-250), Add phrase after them, and the Phrase label level with the first field */
+.jp-Dictation-phraseRow {
+  align-items: flex-start;
+}
+
+.jp-Dictation-phraseRow .jp-Dictation-finishLabel {
+  min-height: 26px;
+}
+
+.jp-Dictation-phrases {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 4px;
+  min-width: 0;
+}
+
+.jp-Dictation-card .jp-Dictation-phrases .jp-Dictation-phraseAdd {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+/* A phrase line's delete button: the ghost icon button of a voice profile's Delete
+   (ACC-VOICE-213) */
+.jp-Dictation-phraseDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+}
+
+.jp-Dictation-phraseDelete:hover:not(:disabled) {
+  background: var(--jp-layout-color3);
+}
+
+.jp-Dictation-card .jp-Dictation-phraseDelete:focus-visible {
+  outline: 1px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+.jp-Dictation-phraseDelete svg {
+  width: 14px;
+  height: 14px;
+}
+
 /* Disabled finishing controls (ACC-TEXT-244): with the enable switch off the Phrase field,
    Key to send select, Continue switch and their labels are dimmed in both themes */
 .jp-Dictation-finish .jp-switch:disabled,
 .jp-Dictation-finish .jp-Dictation-finishSelect select:disabled,
-.jp-Dictation-finish .jp-Dictation-phraseInput:disabled {
+.jp-Dictation-finish .jp-Dictation-phraseInput:disabled,
+.jp-Dictation-finish .jp-Dictation-phraseDelete:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -341,16 +402,19 @@
   fill: currentcolor;
 }
 
+/* The waveform (ACC-CUE-249-VOICE-WAVE): level() in src/panel.ts sets each bar's height per
+   level frame; the transition is its motion, with reduced motion on as well */
 .jp-Dictation-panelBars {
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
+  height: 28px;
 }
 
 .jp-Dictation-panelBars i {
   width: 4px;
   background: currentcolor;
+  transition: height 100ms ease-out;
 }
 
 .jp-Dictation-panelTime {
@@ -361,7 +425,7 @@
 
 /* The paused panel (ACC-PAUSE-247-PAUSE-CUE): amber in the light theme and dark amber in the
    dark theme, with at least 9.8:1 contrast between its text and background; the pause glyph
-   and Paused show, the microphone, bars and time are hidden, and the stop button stays. */
+   and Paused show, the waveform and time are hidden, and the stop button stays. */
 .jp-Dictation-panel.jp-mod-paused {
   border: 1px solid light-dark(#8a5200, #ffb74d);
   background: light-dark(#f9ba4e, #5c3d00);
@@ -373,8 +437,6 @@
   display: none;
 }
 
-.jp-Dictation-panel.jp-mod-paused
-  > .jp-Dictation-panelGlyph:not(.jp-Dictation-panelPausedGlyph),
 .jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelBars,
 .jp-Dictation-panel.jp-mod-paused > .jp-Dictation-panelTime {
   display: none;
@@ -429,16 +491,6 @@
 .jp-Dictation-profileDelete svg {
   width: 14px;
   height: 14px;
-}
-
-/* V07 draws the microphone at 12px too; the stopped and paused panels keep their 18px glyphs */
-.jp-Dictation-panelGlyph:not(
-    .jp-Dictation-panelStopped,
-    .jp-Dictation-panelPausedGlyph
-  )
-  svg {
-  width: 12px;
-  height: 12px;
 }
 
 /* It rises 12 px into place once, as it appears */

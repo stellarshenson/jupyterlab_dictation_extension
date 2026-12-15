@@ -146,7 +146,7 @@ test('ACC-CUE-82-NOLINE: while dictation runs the floating panel is the only cue
   await expect(panel).toHaveCount(0, { timeout: 5000 });
 });
 
-test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has the look of mock-up V07 on the theme's error red in the light and the dark theme: the glyph, the bars, the bold time and the outlined stop button are white in the light theme and #111 in the dark theme, whatever the theme's --jp-layout-color0, with no box behind them and no border around the panel; the stopped panel is not red", async ({
+test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has the look of mock-up V07 on the theme's error red in the light and the dark theme: the waveform, the bold time and the outlined stop button are white in the light theme and #111 in the dark theme, whatever the theme's --jp-layout-color0, with no box behind them and no border around the panel; the stopped panel is not red", async ({
   page,
   dictation
 }) => {
@@ -174,7 +174,6 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
       };
       const style = (selector: string) =>
         getComputedStyle(node.querySelector(selector)!);
-      const glyph = '.jp-Dictation-panelGlyph:not(.jp-Dictation-panelStopped)';
       const time = style('.jp-Dictation-panelTime');
       const stop = style('.jp-Dictation-panelStop');
       return {
@@ -182,7 +181,6 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
         error: probe('var(--jp-error-color1)'),
         layout: probe('var(--jp-layout-color0)'),
         parts: [
-          style(`${glyph} path`).fill,
           ...Array.from(
             node.querySelectorAll('.jp-Dictation-panelBars i'),
             bar => getComputedStyle(bar).backgroundColor
@@ -191,7 +189,6 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
           style('.jp-Dictation-panelStop path').fill
         ],
         fills: [
-          style(glyph).backgroundColor,
           style('.jp-Dictation-panelBars').backgroundColor,
           stop.backgroundColor
         ],
@@ -214,10 +211,10 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
   ] as const) {
     expect(theme.background).toBe(theme.error);
     expect(theme.layout).toBe('rgb(37, 43, 50)');
-    // The glyph, the five bars, the time and the stop icon.
-    expect(theme.parts).toEqual(Array(8).fill(colour));
+    // The nine waveform bars, the time and the stop icon.
+    expect(theme.parts).toEqual(Array(11).fill(colour));
     expect(contrast(colour, theme.background)).toBeGreaterThanOrEqual(4.5);
-    expect(theme.fills).toEqual(Array(3).fill('rgba(0, 0, 0, 0)'));
+    expect(theme.fills).toEqual(Array(2).fill('rgba(0, 0, 0, 0)'));
     expect(theme.outline).toBe(`1px solid ${colour}`);
     expect(theme.weight).toBe('600');
     expect(theme.box).toEqual([230, 40]);
@@ -234,7 +231,7 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
   expect(stopped).not.toBe(dark.background);
 });
 
-test('ACC-CUE-73-PANEL: from status listening a floating panel shows the glyph, level bars, the time and a stop button; the bars follow the level frames; the stop button stops dictation and keeps the focus; Stopped shows for 2 s, then the panel goes', async ({
+test('ACC-CUE-73-PANEL: from status listening a floating panel shows the waveform, the time and a stop button; the waveform bars follow the level frames; the stop button stops dictation and keeps the focus; Stopped shows for 2 s, then the panel goes', async ({
   page,
   dictation
 }) => {
@@ -261,16 +258,16 @@ test('ACC-CUE-73-PANEL: from status listening a floating panel shows the glyph, 
   await expect(panel).toHaveCount(0);
   dictation.send({ type: 'status', state: 'listening' });
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.jp-Dictation-panelGlyph').first()).toBeVisible();
+  await expect(panel.locator('.jp-Dictation-panelBars')).toBeVisible();
   await expect(panel.locator('.jp-Dictation-panelTime')).toHaveText(/^00:0\d$/);
   const stop = panel.getByRole('button', { name: 'Stop dictation' });
   await expect(stop).toBeVisible();
-  expect(await bars()).toEqual([2, 2, 2, 2, 2]);
+  expect(await bars()).toEqual(Array(9).fill(2));
 
   dictation.send({ type: 'level', level: 1 });
-  await expect.poll(bars).toEqual([11, 18, 22, 16, 12]);
+  await expect.poll(bars).toEqual([11, 18, 14, 24, 28, 20, 25, 15, 10]);
   dictation.send({ type: 'level', level: 0 });
-  await expect.poll(bars).toEqual([2, 2, 2, 2, 2]);
+  await expect.poll(bars).toEqual(Array(9).fill(2));
 
   await settle(page);
   await stop.click();
@@ -293,7 +290,54 @@ test('ACC-CUE-73-PANEL: from status listening a floating panel shows the glyph, 
   expect(shown).toBeLessThan(3500);
 });
 
-test('ACC-CUE-74-CLEAR: in a notebook a click through the panel beside the glyph reaches the line under it; the panel then leaves that caret line and the draft for the top edge, and comes back when the caret goes up; a click on the panel top row above the visible stop button stops dictation and moves no caret', async ({
+test('ACC-CUE-249-VOICE-WAVE DEF-CUE-59-TINY-MIC: with reduced motion on, while dictation runs a waveform at least 28 px high stands where the microphone glyph was; its bars rise and fall with the level frames and are flat in silence', async ({
+  page,
+  dictation
+}) => {
+  // The owner's operating system always asks for reduced motion; the waveform moves anyway.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(
+    await page.evaluate(
+      () => matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+  ).toBe(true);
+  const panel = page.locator(PANEL);
+  const wave = panel.locator('.jp-Dictation-panelBars');
+  const bars = () =>
+    wave
+      .locator('i')
+      .evaluateAll(nodes =>
+        nodes.map(node => Math.round(node.getBoundingClientRect().height))
+      );
+  const tallest = async () => Math.max(...(await bars()));
+  const flat = Array(9).fill(2);
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(wave).toBeVisible();
+  await expect(panel.locator('.jp-Dictation-panelGlyph:visible')).toHaveCount(
+    0
+  );
+  expect((await wave.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+  expect(await bars()).toEqual(flat);
+  expect(
+    await wave
+      .locator('i')
+      .first()
+      .evaluate(node => getComputedStyle(node).transitionDuration)
+  ).not.toBe('0s');
+
+  // The median server level of the speech chunks of librispeech-1272-128104-0000.wav.
+  dictation.send({ type: 'level', level: 0.395 });
+  await expect.poll(tallest).toBeGreaterThanOrEqual(24);
+  dictation.send({ type: 'level', level: 1 });
+  await expect.poll(tallest).toBeGreaterThanOrEqual(28);
+  dictation.send({ type: 'level', level: 0 });
+  await expect.poll(bars).toEqual(flat);
+  expect((await wave.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+});
+
+test('ACC-CUE-74-CLEAR: in a notebook a click through the panel beside the waveform reaches the line under it; the panel then leaves that caret line and the draft for the top edge, and comes back when the caret goes up; a click on the panel top row above the visible stop button stops dictation and moves no caret', async ({
   page,
   tmpPath,
   dictation
@@ -326,7 +370,7 @@ test('ACC-CUE-74-CLEAR: in a notebook a click through the panel beside the glyph
   const place = (await panel.boundingBox())!;
   expect(place).toEqual(await home(page));
 
-  // Next to the glyph, the click passes the panel and puts the caret on the line under it.
+  // Next to the waveform, the click passes the panel and puts the caret on the line under it.
   const point = { x: place.x + 20, y: place.y + place.height / 2 };
   const under = await page.evaluate(
     ({ x, y }) =>

@@ -474,10 +474,13 @@ function userSetting(
   );
 }
 
-/** Reads the user terminal finishing phrase of the dictation settings. */
-function phraseSetting(page: IJupyterLabPageFixture): Promise<string> {
-  return userSetting(page, 'terminalFinishPhrase') as Promise<string>;
+/** Reads the user terminal finishing phrases of the dictation settings. */
+function phraseSetting(page: IJupyterLabPageFixture): Promise<string[]> {
+  return userSetting(page, 'terminalFinishPhrases') as Promise<string[]>;
 }
+
+// The Phrase fields of the Transcription card, one per finishing phrase (ACC-TEXT-248).
+const PHRASES = 'input[data-setting="terminalFinishPhrases"]';
 
 /** Writes a dictation setting through the settings registry. */
 function saveSetting(
@@ -503,7 +506,7 @@ test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Phrase field in
   await load(page, baseURL);
   await page.locator(GEAR).click();
   const card = page.locator(CARD);
-  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
+  const phrase = card.locator(PHRASES);
   await expect(phrase).toBeVisible();
   await expect(phrase).toHaveAttribute('type', 'text');
   await expect(phrase).toHaveAttribute('placeholder', 'please execute command');
@@ -524,23 +527,125 @@ test('ACC-TEXT-238-FINISH-CARD: the Transcription card shows the Phrase field in
   // Leaving the field commits the phrase.
   await phrase.fill('please execute command');
   await phrase.blur();
-  await expect.poll(() => phraseSetting(page)).toBe('please execute command');
+  await expect
+    .poll(() => phraseSetting(page))
+    .toEqual(['please execute command']);
   await expect(phrase).toHaveValue('please execute command');
 
   // Reopening the panel shows the saved phrase in the field.
   await page.reload();
   await expect(page.locator(MIC)).toBeVisible();
   await page.locator(GEAR).click();
-  const reopened = page.locator(
-    `${CARD} input[data-setting="terminalFinishPhrase"]`
-  );
+  const reopened = page.locator(`${CARD} ${PHRASES}`);
   await expect(reopened).toHaveValue('please execute command');
 
-  // Clearing the field saves the empty phrase.
+  // Clearing the field saves no phrase; the empty field stays.
   await reopened.fill('');
   await reopened.blur();
-  await expect.poll(() => phraseSetting(page)).toBe('');
+  await expect.poll(() => phraseSetting(page)).toEqual([]);
   await expect(reopened).toHaveValue('');
+});
+
+test('ACC-TEXT-248-FINISH-MULTI: Add phrase in the Transcription card adds a line under the saved phrase; a second phrase typed in it is saved beside the first and shown when the panel reopens', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await saveSetting(page, 'terminalFinishPhrases', ['please execute command']);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const phrases = card.locator(PHRASES);
+  const add = card.locator('button.jp-Dictation-phraseAdd');
+  /** The values of the Phrase fields, in order. */
+  const values = (fields = phrases) =>
+    fields.evaluateAll(nodes =>
+      nodes.map(node => (node as HTMLInputElement).value)
+    );
+  try {
+    await expect(phrases).toHaveCount(1);
+    await expect(phrases).toHaveValue('please execute command');
+    await expect(add).toHaveText('Add phrase');
+
+    await add.click();
+    await expect(phrases).toHaveCount(2);
+    await expect(phrases.nth(1)).toBeFocused();
+    await expect(phrases.nth(1)).toHaveValue('');
+    // The empty line saves nothing.
+    expect(await phraseSetting(page)).toEqual(['please execute command']);
+
+    await phrases.nth(1).fill('run it');
+    await phrases.nth(1).blur();
+    await expect
+      .poll(() => phraseSetting(page))
+      .toEqual(['please execute command', 'run it']);
+    expect(await values()).toEqual(['please execute command', 'run it']);
+
+    // The second line sits under the first at its width, and Add phrase under both.
+    const first = (await phrases.nth(0).boundingBox())!;
+    const second = (await phrases.nth(1).boundingBox())!;
+    const button = (await add.boundingBox())!;
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+    expect(second.x).toBeCloseTo(first.x, 0);
+    expect(second.width).toBeCloseTo(first.width, 0);
+    expect(second.height).toBeCloseTo(26, 0);
+    expect(button.y).toBeGreaterThanOrEqual(second.y + second.height);
+
+    await page.reload();
+    await expect(page.locator(MIC)).toBeVisible();
+    await page.locator(GEAR).click();
+    const reopened = page.locator(`${CARD} ${PHRASES}`);
+    await expect(reopened).toHaveCount(2);
+    expect(await values(reopened)).toEqual([
+      'please execute command',
+      'run it'
+    ]);
+  } finally {
+    await saveSetting(page, 'terminalFinishPhrases', []);
+  }
+});
+
+test('ACC-TEXT-250-FINISH-DELETE: each phrase line has a delete button beside it; with two phrases added, deleting the first saves only the second', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await saveSetting(page, 'terminalFinishPhrases', []);
+  await page.locator(GEAR).click();
+  const card = page.locator(CARD);
+  const phrases = card.locator(PHRASES);
+  const remove = card.locator('button.jp-Dictation-phraseDelete');
+  try {
+    await phrases.nth(0).fill('please execute command');
+    await phrases.nth(0).blur();
+    await expect
+      .poll(() => phraseSetting(page))
+      .toEqual(['please execute command']);
+    await card.locator('button.jp-Dictation-phraseAdd').click();
+    await phrases.nth(1).fill('run it');
+    await phrases.nth(1).blur();
+    await expect
+      .poll(() => phraseSetting(page))
+      .toEqual(['please execute command', 'run it']);
+    await expect(remove).toHaveCount(2);
+    await expect(remove.nth(0)).toHaveAttribute('aria-label', 'Delete phrase');
+
+    // The delete button sits right of its field, on the field's line.
+    const field = (await phrases.nth(0).boundingBox())!;
+    const button = (await remove.nth(0).boundingBox())!;
+    expect(button.x).toBeGreaterThanOrEqual(field.x + field.width);
+    expect(button.y + button.height / 2).toBeCloseTo(
+      field.y + field.height / 2,
+      0
+    );
+
+    await remove.nth(0).click();
+    await expect.poll(() => phraseSetting(page)).toEqual(['run it']);
+    await expect(phrases).toHaveCount(1);
+    await expect(phrases).toHaveValue('run it');
+    await expect(remove).toHaveCount(1);
+  } finally {
+    await saveSetting(page, 'terminalFinishPhrases', []);
+  }
 });
 
 test('ACC-TEXT-239-FINISH-KEY: the Key to send dropdown lists Enter, Shift+Enter, Ctrl+Enter and Cmd+Enter, starts at enter, and a choice is saved and shown when the panel reopens', async ({
@@ -584,7 +689,117 @@ test('ACC-TEXT-239-FINISH-KEY: the Key to send dropdown lists Enter, Shift+Enter
       .toBe('enter');
   } finally {
     await saveSetting(page, 'terminalFinishKey', 'enter');
-    await saveSetting(page, 'terminalFinishPhrase', '');
+    await saveSetting(page, 'terminalFinishPhrases', []);
+  }
+});
+
+test('ACC-TEXT-251-KEY-RECORD: Ctrl+J recorded with Record key in the card is listed, and the phrase sends what the terminal receives for it, a line feed that runs the command', async ({
+  page,
+  baseURL,
+  tmpPath,
+  dictation
+}) => {
+  await load(page, baseURL);
+  await saveSetting(page, 'terminalFinishPhrases', ['please execute command']);
+  await saveSetting(page, 'terminalFinishContinue', false);
+  try {
+    await page.locator(GEAR).click();
+    const card = page.locator(CARD);
+    await card.locator('button.jp-Dictation-keyRecord').click();
+    await page.keyboard.press('Control+j');
+    const select = card.locator('select[data-setting="terminalFinishKey"]');
+    await expect(select).toHaveValue('ctrl+j');
+    await expect(select.locator('option:checked')).toHaveText('Ctrl+J');
+    await expect
+      .poll(() => userSetting(page, 'terminalFinishKey'))
+      .toBe('ctrl+j');
+
+    await page.evaluate(async cwd => {
+      await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+        cwd
+      });
+    }, tmpPath);
+    await page.waitForFunction(
+      () =>
+        (window as any).jupyterapp.shell.currentWidget?.content?.session
+          ?.connectionStatus === 'connected'
+    );
+    await page.locator('.jp-Terminal').click();
+    await page.evaluate(() => {
+      const session = (window as any).jupyterapp.shell.currentWidget.content
+        .session;
+      const send = session.send.bind(session);
+      (window as any).__dictationStdin = [];
+      session.send = (message: any) => {
+        if (message?.type === 'stdin') {
+          (window as any).__dictationStdin.push(message.content[0]);
+        }
+        return send(message);
+      };
+    });
+
+    // Started through the command registry, so the terminal keeps the focus.
+    await page.evaluate(() =>
+      (window as any).jupyterapp.commands.execute('dictation:toggle')
+    );
+    await expect.poll(() => dictation.received).toEqual([START]);
+    const command = 'touch recorded.txt';
+    dictation.send({ type: 'text', text: command });
+    dictation.send({ type: 'text', text: ' Please execute command.' });
+    dictation.send({ type: 'draft', text: '' });
+    await expect
+      .poll(() => dictation.received)
+      .toEqual([START, { type: 'stop' }]);
+    // xterm.js makes a line feed of Ctrl+J, which the shell takes as Enter.
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as any).__dictationStdin as string[])
+      )
+      .toEqual([command, '\n']);
+    await expect
+      .poll(() => page.contents.fileExists(`${tmpPath}/recorded.txt`), {
+        timeout: 15000
+      })
+      .toBe(true);
+  } finally {
+    await saveSetting(page, 'terminalFinishPhrases', []);
+    await saveSetting(page, 'terminalFinishKey', 'enter');
+    await saveSetting(page, 'terminalFinishContinue', true);
+  }
+});
+
+test('ACC-TEXT-253-CTRLC-REFUSE: Ctrl+C pressed after Record key is not saved; the key list keeps the previous key and an error says why', async ({
+  page,
+  baseURL
+}) => {
+  await load(page, baseURL);
+  await saveSetting(page, 'terminalFinishKey', 'shift+enter');
+  try {
+    await page.locator(GEAR).click();
+    const card = page.locator(CARD);
+    const select = card.locator('select[data-setting="terminalFinishKey"]');
+    await expect(select).toHaveValue('shift+enter');
+    await card.locator('button.jp-Dictation-keyRecord').click();
+    await page.keyboard.press('Control+c');
+    await expect
+      .poll(async () =>
+        (await page.notifications)
+          .filter(notification => notification.type === 'error')
+          .map(notification => notification.message)
+      )
+      .toContain(
+        'Ctrl+C cannot be the terminal finishing key because it stops the running command.'
+      );
+    await expect(select.locator('option')).toHaveText([
+      'Enter',
+      'Shift+Enter',
+      'Ctrl+Enter',
+      'Cmd+Enter'
+    ]);
+    await expect(select).toHaveValue('shift+enter');
+    expect(await userSetting(page, 'terminalFinishKey')).toBe('shift+enter');
+  } finally {
+    await saveSetting(page, 'terminalFinishKey', 'enter');
   }
 });
 
@@ -627,7 +842,7 @@ test('ACC-TEXT-240-FINISH-TOGGLE: the enable switch is on by default; clicking i
     await expect(reopened).toHaveAttribute('aria-checked', 'true');
   } finally {
     await saveSetting(page, 'terminalFinishEnabled', true);
-    await saveSetting(page, 'terminalFinishPhrase', '');
+    await saveSetting(page, 'terminalFinishPhrases', []);
   }
 });
 
@@ -663,7 +878,7 @@ test('ACC-TEXT-241-FINISH-HELP: the card shows the section title and description
     .locator('label');
   await expect(phraseLabel).toHaveText('Phrase');
   await expect(phraseLabel).toHaveAttribute('title', phraseTip);
-  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
+  const phrase = card.locator(PHRASES).first();
   await expect(phrase).toHaveAttribute('title', phraseTip);
 
   const keyLabel = card
@@ -771,7 +986,7 @@ test('ACC-TEXT-243-FINISH-CONTINUE: the continue switch is on by default; clicki
     await expect(reopened).toHaveAttribute('aria-checked', 'true');
   } finally {
     await saveSetting(page, 'terminalFinishContinue', true);
-    await saveSetting(page, 'terminalFinishPhrase', '');
+    await saveSetting(page, 'terminalFinishPhrases', []);
   }
 });
 
@@ -780,11 +995,12 @@ test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, 
   baseURL
 }) => {
   await load(page, baseURL);
-  await saveSetting(page, 'terminalFinishPhrase', '');
+  await saveSetting(page, 'terminalFinishPhrases', []);
   await saveSetting(page, 'terminalFinishEnabled', true);
   await page.locator(GEAR).click();
   const card = page.locator(CARD);
-  const phrase = card.locator('input[data-setting="terminalFinishPhrase"]');
+  const phrase = card.locator(PHRASES);
+  const add = card.locator('button.jp-Dictation-phraseAdd');
   const toggle = card.locator(
     'button[role="switch"].jp-Dictation-finishSwitch'
   );
@@ -793,6 +1009,7 @@ test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, 
   try {
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await expect(phrase).toBeEnabled();
+    await expect(add).toBeEnabled();
     await expect(key).toBeEnabled();
     await expect(cont).toBeEnabled();
 
@@ -803,6 +1020,7 @@ test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, 
     await expect(toggle).toBeEnabled();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(phrase).toBeDisabled();
+    await expect(add).toBeDisabled();
     await expect(key).toBeDisabled();
     await expect(cont).toBeDisabled();
     await expect(
@@ -815,6 +1033,7 @@ test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, 
       .toBe(true);
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await expect(phrase).toBeEnabled();
+    await expect(add).toBeEnabled();
     await expect(key).toBeEnabled();
     await expect(cont).toBeEnabled();
     await expect(
@@ -822,7 +1041,7 @@ test('ACC-TEXT-244-FINISH-DISABLED: with the enable switch on the Phrase field, 
     ).toHaveCount(0);
   } finally {
     await saveSetting(page, 'terminalFinishEnabled', true);
-    await saveSetting(page, 'terminalFinishPhrase', '');
+    await saveSetting(page, 'terminalFinishPhrases', []);
   }
 });
 

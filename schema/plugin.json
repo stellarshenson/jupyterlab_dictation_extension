@@ -87,17 +87,41 @@
       "minimum": 1,
       "maximum": 72
     },
+    "terminalFinishPhrases": {
+      "type": "array",
+      "items": { "type": "string" },
+      "title": "Send transcription for execution",
+      "description": "Phrases that send the terminal command at the end of dictation.",
+      "default": []
+    },
     "terminalFinishPhrase": {
       "type": "string",
-      "title": "Send transcription for execution",
-      "description": "Phrase that sends the terminal command at the end of dictation.",
+      "title": "Single finishing phrase (replaced)",
+      "description": "Replaced by Send transcription for execution; moved there when the page loads.",
       "default": ""
     },
     "terminalFinishKey": {
-      "type": "string",
       "title": "Terminal finishing key",
       "description": "Key sent to the terminal after the finishing phrase.",
-      "enum": ["enter", "shift+enter", "ctrl+enter", "cmd+enter"],
+      "anyOf": [
+        {
+          "type": "string",
+          "title": "Listed key",
+          "oneOf": [
+            { "const": "enter", "title": "Enter" },
+            { "const": "shift+enter", "title": "Shift+Enter" },
+            { "const": "ctrl+enter", "title": "Ctrl+Enter" },
+            { "const": "cmd+enter", "title": "Cmd+Enter" }
+          ],
+          "default": "enter"
+        },
+        {
+          "type": "string",
+          "title": "Recorded key combination",
+          "pattern": "^(ctrl\\+)?(alt\\+)?(shift\\+)?(cmd\\+)?[^+\\sA-Z]+$",
+          "not": { "const": "ctrl+c" }
+        }
+      ],
       "default": "enter"
     },
     "terminalFinishEnabled": {

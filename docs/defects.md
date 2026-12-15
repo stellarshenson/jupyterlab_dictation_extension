@@ -90,6 +90,15 @@ The moving line under the top bar while dictation runs
   - log: 2026-11-30T15:49:13Z @kj added
   - log: 2026-11-30T17:06:44Z @kj V07's look on the red built and accepted (wf_af9ee4d0-123, 6/6): one colour at least 4.98:1 in 7 themes, 5.13:1 in Steel Dark; the owner chose option A of the mock-up; open until the browser tests and the review pass
   - log: 2026-11-30T18:57:18Z @kj closed: fixed; review round 4 SHIP
+- [x] `DEF-CUE-59-TINY-MIC` **Microphone in the running panel is tiny** - MEDIUM; the running panel's microphone glyph is 18 px in a 40 px panel and never moves; only the 22 px level bars beside it move; fix: a larger waveform that follows what is heard replaces it
+  - evidence: fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; its Jest and Galata tests pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4
+  - related: ACC-CUE-249-VOICE-WAVE - the fix
+  - repro: start dictation; the floating panel shows an 18 px still microphone
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-14T21:04:54Z @kj base.css .jp-Dictation-panelGlyph svg sets 18 px; src/panel.ts MIC is a static Material glyph
+  - log: 2026-12-14T21:04:54Z @kj added
+  - log: 2026-12-15T17:19:37Z @kj closed
+  - log: 2026-12-15T17:19:46Z @kj edited evidence "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; Jest and Galata ACC-CUE-249 pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4" -> "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; its Jest and Galata tests pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4"
 
 ## Dictated text `TEXT`
 
@@ -248,6 +257,16 @@ The text dictation writes at the caret
   - repro: pytest: drive listen_stream with R, T, X fed one token per frame; the final text stays 'R T X.'
   - log: 2026-12-08T16:45:42Z @kj added
   - log: 2026-12-08T17:28:53Z @kj closed
+- [x] `DEF-TEXT-60-PHRASE-RACE` **Typed phrase line deleted by a late save** - MINOR; a settings save that finishes after the user starts typing in a new Add phrase line redraws the phrase lines and deletes that line and its text; the focus moves to the page body; needs a save slower than the pause before the first key press
+  - evidence: Jest DEF-TEXT-60-PHRASE-RACE fails before fix R and passes after (race-ctrlc/verify.json); Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4
+  - related: ACC-TEXT-248-FINISH-MULTI - the phrase lines this race deletes
+  - repro: Jest card.spec.ts: hold the registry changed signal, click Add phrase, type into the new line, then emit changed: the line and its text are gone
+  - test-tags: UNIT
+  - root-cause: 2026-12-15T13:50:52Z @kj showPhrases (src/card.ts:270-287) redraws every line when the saved list differs from typed(), the live field values, so a line typed after the save started counts as a difference
+  - log: 2026-12-15T13:50:52Z @kj added
+  - log: 2026-12-15T13:50:58Z @kj owner decision 2026-12-15: fix now, in the workflow after final-confirm
+  - log: 2026-12-15T16:42:48Z @kj WF8 wf_c28f2c9a-19e: fix R applied, Jest DEF-TEXT-60 fails before and passes after; slow suite Galata 184/184, Jest 337/337, pytest 448/448, lint exit 0; pinned confirm round 3 PLAN: delete stale comment ui-tests/tests/statusbar.spec.ts:620
+  - log: 2026-12-15T17:19:36Z @kj closed
 
 ## Speech model `MODEL`
 
@@ -355,6 +374,13 @@ The extension's entry in the Settings Editor list
   - root-cause: 2026-12-14T15:26:43Z @kj src/card.ts disables the section controls from the empty-phrase state instead of the terminalFinishEnabled setting
   - log: 2026-12-14T15:26:43Z @kj added
   - log: 2026-12-14T15:59:09Z @kj closed
+- [x] `DEF-ENTRY-56-KEY-ENUM` **Finishing key setting is an enum, lint warns** - MINOR; jlpm run lint:check warns jupyter/no-schema-enum at schema/plugin.json:100: terminalFinishKey lists its values with enum, so the Settings Editor shows the raw values and offers no translatable labels
+  - evidence: terminalFinishKey uses oneOf const/title; lint:check 0 errors 0 warnings; jest 299/299; make test pytest 444 passed; Galata 179/179; adversarial review architect+bug-hunter SHIP round 1
+  - repro: run jlpm run lint:check; it prints 1 warning jupyter/no-schema-enum at schema/plugin.json:100
+  - test-tags: UNIT
+  - root-cause: 2026-12-14T19:38:03Z @kj terminalFinishKey was added with enum; the house pattern for model and language is oneOf with const and title
+  - log: 2026-12-14T19:38:03Z @kj added
+  - log: 2026-12-14T20:20:59Z @kj closed
 
 ## Voice generation `VOICE`
 
@@ -574,4 +600,23 @@ the jupyterlab-dictation command and its help text
   - root-cause: 2026-12-13T17:53:56Z @kj the two skill tests count every line, and the improve-skill certificate rule appends one line on each run, so the third certificate pushes the file from 29 to 30 and the budget fails
   - log: 2026-12-13T17:53:56Z @kj added
   - log: 2026-12-13T17:58:11Z @kj closed: fixed: both skill tests count body lines only, certificate lines excluded
+
+## CI/CD pipeline `CICD`
+
+- log: 2026-12-14T19:53:18Z @kj category created
+
+- [x] `DEF-CICD-57-PRUNE-TEST` **Build job fails on the retain prune test** - MAJOR; GitHub Actions Build fails on main on every push since 5e1b669; pytest test_the_prune_keeps_a_retained_wav_the_player_holds_acc_voice_231_retain_prune raises RuntimeError NOT_FOUND tokenizer.model; it passes locally where the voice model is cached
+  - evidence: test passes its stub runner; XDG_CACHE_HOME empty: test_voice_state.py 31 passed, the CI condition; reversed fix fails with NOT_FOUND tokenizer.model; make test pytest 448 passed; GitHub run follows the next push
+  - repro: run pytest on that test with an empty ~/.cache/jupyterlab_dictation_extension, or read Build job 151872113695 on 49589b0
+  - test-tags: UNIT
+  - root-cause: 2026-12-14T19:53:18Z @kj the test defines a stub runner but never sets manager.runner, so speak() calls the real voice worker, which needs velvet-voice-small-onnx files the CI runner does not have
+  - log: 2026-12-14T19:53:18Z @kj added
+  - log: 2026-12-15T01:20:37Z @kj closed
+- [x] `DEF-CICD-58-PAYPAL-LINK` **Check Links job fails on the PayPal donate link** - MEDIUM; GitHub Actions Check Links fails on main: https://www.paypal.com/donate/?hosted_button_id=B4KPBJDLLXTSA in README.md answers 403: Forbidden
+  - evidence: build.yml ignore_links gains https://www.paypal.com/.* beside npmjs.com and pepy.tech; no other link ignored, no test changed (tmp/workflows/cicd-fix/verify.json); GitHub Check Links run follows the next push
+  - repro: read Check Links job 151872114413 on 49589b0; the link check of README.md fails with 403 on the PayPal link
+  - test-tags: MANUAL
+  - root-cause: 2026-12-14T19:53:18Z @kj PayPal answers automated link checks with 403; ignore_links in .github/workflows/build.yml does not list paypal.com, as it lists npmjs.com and pepy.tech for the same reason
+  - log: 2026-12-14T19:53:18Z @kj added
+  - log: 2026-12-15T01:20:38Z @kj closed
 

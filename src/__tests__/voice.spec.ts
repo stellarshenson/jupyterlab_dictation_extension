@@ -2302,7 +2302,7 @@ describe('Voice generation card', () => {
     expect(chip(card, 'partless').dataset.status).toBe('unconfigured');
   });
 
-  it('ACC-VOICE-211-STATUS-RIGHT: the status chip is the last element of the row tail, after its actions', async () => {
+  it('ACC-VOICE-254-STATUS-FIRST: the status chip is the first element of the row tail, before its actions', async () => {
     const { api } = server();
     const card = await open(api);
     const status = chip(card, 'setrakian');
@@ -2320,12 +2320,12 @@ describe('Voice generation card', () => {
     expect(head.firstElementChild).toBe(choose(card, 'setrakian'));
     expect(head.lastElementChild).toBe(tail);
     expect(tail.children).toHaveLength(2);
-    expect(tail.firstElementChild).toBe(actions);
-    expect(tail.lastElementChild).toBe(status);
+    expect(tail.firstElementChild).toBe(status);
+    expect(tail.lastElementChild).toBe(actions);
     expect(actions.parentElement).toBe(tail);
     expect(choose(card, 'setrakian').contains(status)).toBe(false);
     expect(
-      actions.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING
+      status.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
   });
 

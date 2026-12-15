@@ -278,6 +278,7 @@ async def test_config_prints_the_settings_acc_cli_77_config(lab, capsys):
         "stopPlayback: true",
         "retainWavs: false",
         "retainHours: 72",
+        "terminalFinishPhrases: []",
         'terminalFinishPhrase: ""',
         'terminalFinishKey: "enter"',
         "terminalFinishEnabled: true",
@@ -324,6 +325,69 @@ async def test_config_sets_the_terminal_finishing_phrase_and_reads_it_back_acc_t
     )
     assert (await saved(jp_fetch)).get("terminalFinishPhrase") == "please execute command"
     assert 'terminalFinishPhrase: "please execute command"' in (await run(capsys, "config"))[1].splitlines()
+
+
+PHRASES = '["please execute command", "run it"]'
+
+
+async def test_config_sets_the_terminal_finishing_phrases_from_a_json_list_and_reads_them_back_acc_text_248_finish_multi(
+    lab, capsys, jp_fetch
+):
+    code, out, err = await run(capsys, "config")
+    assert code == 0, err
+    assert "terminalFinishPhrases: []" in out.splitlines()
+
+    code, out, err = await run(capsys, "config", "terminalFinishPhrases", PHRASES)
+    assert code == 0, err
+    assert out == (
+        f"terminalFinishPhrases: {PHRASES} saved; open JupyterLab tabs take it after a reload of the page\n"
+    )
+    assert (await saved(jp_fetch)).get("terminalFinishPhrases") == ["please execute command", "run it"]
+    assert f"terminalFinishPhrases: {PHRASES}" in (await run(capsys, "config"))[1].splitlines()
+
+    code, out, err = await run(capsys, "config", "terminalFinishPhrases", "run it")
+    assert code == 1 and "'run it' is not of type 'array'" in err and "config --help" in err
+    assert (await saved(jp_fetch)).get("terminalFinishPhrases") == ["please execute command", "run it"]
+
+
+def test_config_help_names_the_phrase_list_with_a_json_example_and_the_single_phrase_replaced_acc_text_248_finish_multi(
+    capsys,
+):
+    with pytest.raises(SystemExit):
+        cli.main(["config", "--help"])
+    lines = capsys.readouterr().out.splitlines()
+    phrases = next(line for line in lines if line.startswith("  terminalFinishPhrases "))
+    assert "JSON list" in phrases and f"'{PHRASES}'" in phrases
+    single = next(line for line in lines if line.startswith("  terminalFinishPhrase "))
+    assert "replaced by terminalFinishPhrases" in single
+    assert f"  jupyterlab-dictation config terminalFinishPhrases '{PHRASES}'" in lines
+
+
+async def test_config_takes_a_recorded_finishing_key_combination_acc_text_251_key_record(lab, capsys, jp_fetch):
+    code, out, err = await run(capsys, "config", "terminalFinishKey", "ctrl+j")
+    assert code == 0, err
+    assert out == 'terminalFinishKey: "ctrl+j" saved; open JupyterLab tabs take it after a reload of the page\n'
+    assert (await saved(jp_fetch)).get("terminalFinishKey") == "ctrl+j"
+    assert 'terminalFinishKey: "ctrl+j"' in (await run(capsys, "config"))[1].splitlines()
+
+    code, out, err = await run(capsys, "config", "terminalFinishKey", "ctrl+")
+    assert code == 1 and "'ctrl+' is not valid under any of the given schemas" in err and "config --help" in err
+    assert (await saved(jp_fetch)).get("terminalFinishKey") == "ctrl+j"
+
+    # A capital letter is refused: the key is sent only by its lowercase name.
+    code, out, err = await run(capsys, "config", "terminalFinishKey", "Enter")
+    assert code == 1 and "'Enter' is not valid under any of the given schemas" in err
+    assert (await saved(jp_fetch)).get("terminalFinishKey") == "ctrl+j"
+
+
+def test_config_help_and_the_skill_name_a_recorded_finishing_key_acc_text_251_key_record(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["config", "--help"])
+    lines = capsys.readouterr().out.splitlines()
+    key = next(line for line in lines if line.startswith("  terminalFinishKey "))
+    assert "enter, shift+enter, ctrl+enter, cmd+enter, or a recorded key combination such as ctrl+j" in key
+    skill = (PROJECT / ".agents" / "skills" / "jupyterlab-dictation-extension" / "SKILL.md").read_text()
+    assert "jupyterlab-dictation config terminalFinishKey ctrl+j" in skill
 
 
 async def test_config_refuses_a_keep_time_above_72_hours_acc_voice_230_retain_hours(lab, capsys, jp_fetch):

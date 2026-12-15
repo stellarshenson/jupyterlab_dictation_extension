@@ -41,7 +41,7 @@ import type { IModel } from './init';
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { DictationPanel } from './panel';
 
-import { finishPhrase, spaced, targetKind } from './text';
+import { finishPhrase, finishPhrases, spaced, targetKind } from './text';
 
 /**
  * The command that starts and stops dictation, bound to Ctrl+Shift+Space in the schema.
@@ -65,6 +65,9 @@ const AUDIO_PLAYER = 'audio:player';
 
 // The interval in ms between checks of the audio extension's player while dictation runs.
 const PLAYER_POLL = 200;
+
+// The pause in ms that sends a phrase that may still grow (ACC-TEXT-248); changed here at development time, not a setting.
+const PHRASE_PAUSE_MS = 1000;
 
 // Server status states that show the progress notification.
 const PROGRESS: Record<string, string> = {
@@ -104,6 +107,8 @@ interface ISession {
   replay: (() => void) | null;
   /** The trailing terminal text held back as a possible finishing phrase (ACC-TEXT-234). */
   phrase: IPhraseHold | null;
+  /** The PHRASE_PAUSE_MS timer of a held phrase that may still grow, 0 when none. */
+  phraseTimer: number;
 }
 
 /** The trailing candidate text of a terminal finishing phrase. */
@@ -114,8 +119,11 @@ interface IPhraseHold {
   complete: boolean;
   /** The finishing key was sent for the candidate; the phrase is not typed. */
   sent: boolean;
-  /** The finishing phrase setting the candidate was split against. */
+  /** The finishing phrase the candidate was matched against, one of the listed phrases. */
   phrase: string;
+  /** A complete listed phrase that ends the candidate text, empty when none; an incomplete
+   * candidate sends its key after a pause or at the stop (ACC-TEXT-248). */
+  ends: string;
   /** The terminal the candidate came from; Enter goes there. */
   terminal: TerminalWidget;
   /** Stopping dictation on the phrase was requested; status stopped confirms it. */
@@ -175,8 +183,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let punctuation = true;
     // Stop playback on start (ACC-AUDIO-144-STOP-PLAYBACK).
     let stopPlayback = true;
-    // The phrase that finishes terminal input, whether it is on, and the key sent after it.
-    let terminalPhrase = '';
+    // The phrases that finish terminal input, whether they are on, and the key sent after them.
+    let terminalPhrases: string[] = [];
     let terminalKey = 'enter';
     let terminalEnabled = true;
     let terminalContinue = true;
@@ -194,7 +202,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let initialising = false;
     // The running dictation; a stopped one finishes on its own socket.
     let session: ISession | null = null;
-    // The replay of the Enter that stopped dictation is running; its keydown is no stopping key.
+    // The replay of the Enter that stopped dictation, or a recorded finishing key, is being
+    // pressed; its keydown is no stopping key.
     let replaying = false;
     // The last two characters written, across dictations: a terminal decides the space before a
     // new dictation's first segment from them, so a closing quote carried over still takes its
@@ -263,12 +272,50 @@ const plugin: JupyterFrontEndPlugin<void> = {
     };
 
     // Sends the configured finishing key: Shift+Enter is a line feed; Enter, Ctrl+Enter
-    // and Cmd+Enter send carriage return.
+    // and Cmd+Enter send carriage return. A recorded combination is pressed on the
+    // terminal's xterm.js textarea, and xterm.js turns it into what the terminal receives,
+    // as for a real key press (ACC-TEXT-251).
     const sendPhraseKey = (terminal: TerminalWidget) => {
-      terminal.content.session.send({
-        type: 'stdin',
-        content: [terminalKey === 'shift+enter' ? '\n' : '\r']
-      });
+      if (
+        ['enter', 'shift+enter', 'ctrl+enter', 'cmd+enter'].includes(
+          terminalKey
+        )
+      ) {
+        terminal.content.session.send({
+          type: 'stdin',
+          content: [terminalKey === 'shift+enter' ? '\n' : '\r']
+        });
+        return;
+      }
+      const parts = terminalKey.split('+');
+      const key = parts.pop()!;
+      // xterm.js reads keyCode: the one the keyboard layout names this key for.
+      // shortcut: a key the layout names at two codes (; = - . /) takes the first, which
+      // xterm.js does not map with Alt; take the last code when Alt with those is needed.
+      const keyCode = [...Array(256).keys()].find(
+        code =>
+          CommandRegistry.keystrokeForKeydownEvent(
+            new KeyboardEvent('keydown', { keyCode: code })
+          ).toLowerCase() === key
+      );
+      // The pressed key is no stopping key.
+      replaying = true;
+      try {
+        terminal.node.querySelector('.xterm-helper-textarea')?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            keyCode,
+            ctrlKey: parts.includes('ctrl'),
+            altKey: parts.includes('alt'),
+            shiftKey: parts.includes('shift'),
+            metaKey: parts.includes('cmd'),
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      } finally {
+        replaying = false;
+      }
     };
 
     const finish = (current: ISession) => {
@@ -276,19 +323,27 @@ const plugin: JupyterFrontEndPlugin<void> = {
         return;
       }
       current.done = true;
+      clearPhraseTimer(current);
       const phrase = current.phrase;
       current.phrase = null;
       let enter = false;
       if (phrase?.text && !phrase.sent) {
+        const ends = phrase.complete ? phrase.phrase : phrase.ends;
         if (
-          phrase.complete &&
-          phrase.phrase === terminalPhrase &&
+          terminalPhrases.includes(ends) &&
           terminalEnabled &&
-          terminalPhrase.trim() &&
           phrase.terminal.node.isConnected &&
           phrase.terminal.node.contains(focused()) &&
           !current.paused
         ) {
+          if (!phrase.complete) {
+            // The held words before the shorter listed phrase that ends them are written
+            // (ACC-TEXT-248).
+            flushPhrase(current, {
+              ...phrase,
+              text: finishPhrase(phrase.text, ends).safe
+            });
+          }
           // The finishing phrase is not written; its key joins the replay rule: a stopping
           // Enter the user pressed already sends its own (ACC-KEYS-84-ENTER).
           enter = !current.replay;
@@ -457,7 +512,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       if (current.phrase && !current.phrase.terminal.node.contains(active)) {
         flushPhrase(current, current.phrase);
       }
-      if (!terminalEnabled || !terminal || !terminalPhrase.trim()) {
+      if (!terminalEnabled || !terminal || !terminalPhrases.length) {
         clearPhrase(current);
         return false;
       }
@@ -465,7 +520,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
       const combined = current.phrase
         ? current.phrase.text + spaced(current.phrase.text, text)
         : text;
-      const split = finishPhrase(combined, terminalPhrase);
+      const split = finishPhrases(combined, terminalPhrases);
       if (split.safe) {
         write(current, split.safe);
       }
@@ -474,7 +529,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
             text: split.held,
             complete: split.complete,
             sent: false,
-            phrase: terminalPhrase,
+            phrase: split.phrase,
+            ends:
+              terminalPhrases.find(
+                entry => finishPhrase(split.held, entry).complete
+              ) ?? '',
             terminal,
             stopped: current.phrase?.stopped ?? false
           }
@@ -482,13 +541,44 @@ const plugin: JupyterFrontEndPlugin<void> = {
       return true;
     };
 
+    // Starts the PHRASE_PAUSE_MS timer of a held phrase that may still grow, unless it runs;
+    // when no new word ends it first, the pause settles the phrase (ACC-TEXT-248).
+    const startPhraseTimer = (current: ISession) => {
+      if (!current.phraseTimer) {
+        current.phraseTimer = window.setTimeout(() => {
+          current.phraseTimer = 0;
+          if (session === current) {
+            phraseDraft(current, '', true);
+          }
+        }, PHRASE_PAUSE_MS);
+      }
+    };
+
+    const clearPhraseTimer = (current: ISession) => {
+      window.clearTimeout(current.phraseTimer);
+      current.phraseTimer = 0;
+    };
+
+    // The held words begin a longer listed phrase.
+    const grows = (phrase: IPhraseHold) =>
+      terminalPhrases.some(entry => {
+        const split = finishPhrase(phrase.text, entry);
+        return split.held === phrase.text && !split.complete;
+      });
+
     // Settles a held phrase on a draft frame: a word-bearing draft means more text follows
     // the phrase, which then is not the finishing phrase; a punctuation-only draft leaves the
     // phrase held; an empty draft after a complete phrase sends the key and, with the continue
     // switch on, keeps dictating from a fresh line, else stops dictation and finish() sends
-    // the key once status stopped confirms that nothing else followed.
-    const phraseDraft = (current: ISession, text: string): boolean => {
-      const phrase = current.phrase;
+    // the key once status stopped confirms that nothing else followed. Held words that may
+    // still grow into a longer listed phrase wait until PHRASE_PAUSE_MS with no new word has
+    // `elapsed`.
+    const phraseDraft = (
+      current: ISession,
+      text: string,
+      elapsed = false
+    ): boolean => {
+      let phrase = current.phrase;
       if (phrase?.sent) {
         return false;
       }
@@ -496,25 +586,47 @@ const plugin: JupyterFrontEndPlugin<void> = {
         flushPhrase(current, phrase);
         return false;
       }
-      if (!terminalEnabled || !phrase || !terminalPhrase.trim()) {
+      if (!terminalEnabled || !phrase || !terminalPhrases.length) {
         if (phrase) {
           clearPhrase(current);
         }
         return false;
       }
       if (!phrase.complete) {
-        return false;
+        // After a pause, held words that end with a shorter listed phrase send its key: the
+        // words before it are written and it is held alone (ACC-TEXT-248).
+        if (text || !terminalPhrases.includes(phrase.ends)) {
+          return false;
+        }
+        if (!elapsed) {
+          startPhraseTimer(current);
+          return false;
+        }
+        const split = finishPhrase(phrase.text, phrase.ends);
+        flushPhrase(current, { ...phrase, text: split.safe });
+        phrase = current.phrase = {
+          ...phrase,
+          text: split.held,
+          complete: true,
+          phrase: phrase.ends
+        };
       }
+      // A word in the draft ends the phrase, unless the phrase and the draft begin a longer
+      // listed phrase (ACC-TEXT-248).
+      const joined = phrase.text + spaced(phrase.text, text);
       if (
-        phrase.phrase !== terminalPhrase ||
-        /[A-Za-z0-9']/.test(text) ||
+        !terminalPhrases.includes(phrase.phrase) ||
+        (/[A-Za-z0-9']/.test(text) &&
+          finishPhrases(joined, terminalPhrases).held !== joined) ||
         !phrase.terminal.node.isConnected
       ) {
         clearPhrase(current);
         return false;
       }
       if (!text && !phrase.stopped && !current.done) {
-        if (terminalContinue) {
+        if (!elapsed && session === current && grows(phrase)) {
+          startPhraseTimer(current);
+        } else if (terminalContinue) {
           // The command runs and dictation keeps listening: the next text starts a new line.
           if (session === current) {
             sendPhraseKey(phrase.terminal);
@@ -636,6 +748,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
     };
 
     const receive = (current: ISession, frame: IFrame) => {
+      // A new word, in the draft or the final text, ends the pause of a held phrase.
+      if (/[A-Za-z0-9']/.test(frame.text ?? '')) {
+        clearPhraseTimer(current);
+      }
       if (frame.type === 'text') {
         clearDraft(); // the final text takes the place of its draft
         const text = frame.text ?? '';
@@ -760,7 +876,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
         done: false,
         paused: false,
         replay: null,
-        phrase: null
+        phrase: null,
+        phraseTimer: 0
       };
       session = current;
       setRunning(true);
@@ -839,6 +956,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }
         return;
       }
+      clearPhraseTimer(current);
       idle(current);
       if (current.socket?.readyState === WebSocket.OPEN) {
         current.socket.send(JSON.stringify({ type: 'stop' }));
@@ -1119,23 +1237,47 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     settings
       .then(loaded => {
-        const read = () => {
+        // load: the first read, when the page loads; only it moves a single phrase into the list.
+        const read = (load = false) => {
           statusButton = loaded.composite.statusButton as boolean;
           model = loaded.composite.model as string;
           language = loaded.composite.language as string;
           punctuation = loaded.composite.punctuation as boolean;
           stopPlayback = loaded.composite.stopPlayback as boolean;
-          terminalPhrase =
-            (loaded.composite.terminalFinishPhrase as string) ?? '';
+          const saved =
+            (loaded.composite.terminalFinishPhrases as string[]) ?? [];
+          const single = (
+            (loaded.composite.terminalFinishPhrase as string) ?? ''
+          ).trim();
+          // The single phrase of a release before the list counts until it is moved (ACC-TEXT-248).
+          terminalPhrases = [
+            ...new Set([...saved, single].map(entry => entry.trim()))
+          ].filter(Boolean);
           terminalKey =
             (loaded.composite.terminalFinishKey as string) ?? 'enter';
           terminalEnabled = loaded.composite.terminalFinishEnabled !== false;
           terminalContinue = loaded.composite.terminalFinishContinue !== false;
           update();
           fit(loaded);
+          if (single && load) {
+            loaded
+              .set(
+                'terminalFinishPhrases',
+                saved.some(entry => entry.trim() === single)
+                  ? saved
+                  : [...saved, single]
+              )
+              .then(() => loaded.set('terminalFinishPhrase', ''))
+              .catch(reason =>
+                console.error(
+                  'Failed to move terminalFinishPhrase into terminalFinishPhrases.',
+                  reason
+                )
+              );
+          }
         };
-        read();
-        loaded.changed.connect(read);
+        read(true);
+        loaded.changed.connect(() => read());
       })
       .catch(reason => {
         console.error(
