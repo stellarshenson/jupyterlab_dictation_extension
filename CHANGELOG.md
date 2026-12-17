@@ -2,6 +2,13 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.38] - 2026-12-17
+
+### Fixed
+
+- New profile on the Voice generation card starts a fresh editor on the saved defaults with the style hint cleared, instead of copying the selected profile's voice, style hint and other settings
+- An open new-profile draft keeps its unsaved edits tracked and asks before they are dropped on a profile row switch or a second New profile click
+
 ## [1.1.37] - 2026-12-15
 
 ### Added

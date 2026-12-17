@@ -432,6 +432,11 @@ const speedInput = (card: VoiceCard) =>
     '.jp-Dictation-voiceSpeedInput'
   )!;
 
+const pitchInput = (card: VoiceCard) =>
+  editor(card).querySelector<HTMLInputElement>(
+    '.jp-Dictation-voicePitchInput'
+  )!;
+
 const enhanceToggle = (card: VoiceCard) =>
   editor(card).querySelector<HTMLInputElement>(
     '.jp-Dictation-voiceEnhance input'
@@ -2078,13 +2083,9 @@ describe('Voice generation card', () => {
     expect(summary(card, 'avasarala')).not.toContain('clip enhanced');
   });
 
-  it('ACC-VOICE-124-PROFILE-ROWS: New profile saves the current editor settings under the typed name and selects its row', async () => {
+  it('ACC-VOICE-124-PROFILE-ROWS: New profile saves the saved defaults under the typed name and selects its row', async () => {
     const { api, storedProfiles } = server();
     const card = await open(api);
-
-    // Change the editor first: the new profile takes the current settings, not the server copy.
-    speedInput(card).value = '1.5';
-    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
 
     newProfile(card).click();
     expect(addRow(card).hidden).toBe(false);
@@ -2097,16 +2098,16 @@ describe('Voice generation card', () => {
 
     expect(api.saveProfile).toHaveBeenCalledTimes(1);
     expect(api.saveProfile).toHaveBeenCalledWith('dijkstra', {
-      source: 'clone',
-      clip: 'setrakian-clip',
-      candidate: 1,
-      speed: 1.5,
+      source: 'predefined',
+      preset: 'anna',
+      speed: 1,
       pitch: 1,
       enhance: true,
-      normalise: true,
-      ref_enhance: false
+      normalise: true
     });
-    expect(storedProfiles().dijkstra.speed).toBe(1.5);
+    expect(storedProfiles().dijkstra.speed).toBe(1);
+    expect(storedProfiles().dijkstra).not.toHaveProperty('style');
+    expect(storedProfiles().dijkstra).not.toHaveProperty('clip');
     expect(rows(card)).toHaveLength(3);
     expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
       'setrakian',
@@ -2117,7 +2118,7 @@ describe('Voice generation card', () => {
       true
     );
     expect(captionName(card)).toBe('dijkstra');
-    expect(summary(card, 'dijkstra')).toBe('cloned clip - 1.5x - enhancer on');
+    expect(summary(card, 'dijkstra')).toBe('preset Anna - 1.0x - enhancer on');
     expect(counter(card).textContent).toBe('3');
     expect(addRow(card).hidden).toBe(true);
     expect(nameInput(card).value).toBe('');
@@ -2157,6 +2158,137 @@ describe('Voice generation card', () => {
     );
     expect(captionName(card)).toBe('dijkstra');
     expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-255-NEW-FRESH: with a styled profile selected, New profile clears the editor and style hint to the saved defaults, and Add saves the fresh config', async () => {
+    const styled = {
+      ...PROFILES.avasarala,
+      pitch: 0.85,
+      style: 'dry and precise'
+    };
+    const { api, storedProfiles } = server(voiceStatus(), DEFAULTS, {
+      ...PROFILES,
+      avasarala: styled
+    });
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    expect(captionName(card)).toBe('avasarala');
+    expect(styleInput(card).value).toBe('dry and precise');
+    expect(preset(card).value).toBe('alba');
+    expect(speedInput(card).value).toBe('1.2');
+    expect(pitchInput(card).value).toBe('0.85');
+    expect(enhanceToggle(card).checked).toBe(false);
+    expect(normaliseToggle(card).checked).toBe(false);
+
+    newProfile(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(nameInput(card));
+    expect(nameInput(card).value).toBe('');
+    expect(captionName(card)).toBe('new voice');
+    expect(
+      editor(card).querySelector('.jp-Dictation-profileCaption')!.textContent
+    ).toBe('Editing new voice');
+    expect(styleInput(card).value).toBe('');
+    expect(sourceRadio(card, 'predefined').checked).toBe(true);
+    expect(preset(card).value).toBe('anna');
+    expect(speedInput(card).value).toBe('1.0');
+    expect(pitchInput(card).value).toBe('1.0');
+    expect(enhanceToggle(card).checked).toBe(true);
+    expect(normaliseToggle(card).checked).toBe(true);
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      false
+    );
+    expect(storedProfiles().avasarala.style).toBe('dry and precise');
+
+    nameInput(card).value = 'fresh';
+    addButton(card).click();
+    await flush();
+    await flush();
+
+    expect(api.saveProfile).toHaveBeenCalledTimes(1);
+    expect(api.saveProfile).toHaveBeenCalledWith('fresh', {
+      source: 'predefined',
+      preset: 'anna',
+      speed: 1,
+      pitch: 1,
+      enhance: true,
+      normalise: true
+    });
+    expect(storedProfiles().fresh).not.toHaveProperty('style');
+    expect(storedProfiles().fresh).not.toHaveProperty('clip');
+    expect(storedProfiles().avasarala.style).toBe('dry and precise');
+    expect(rows(card).map(entry => entry.dataset.profile)).toEqual([
+      'setrakian',
+      'avasarala',
+      'fresh'
+    ]);
+    expect(row(card, 'fresh').classList.contains('jp-mod-selected')).toBe(true);
+    expect(captionName(card)).toBe('fresh');
+    expect(styleInput(card).value).toBe('');
+    expect(Notification.error).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-255-NEW-FRESH: New profile with unsaved edits asks first, and Discard changes opens the fresh editor with the style hint cleared', async () => {
+    const { api, storedProfiles } = server(voiceStatus(), DEFAULTS, {
+      ...PROFILES,
+      avasarala: { ...PROFILES.avasarala, style: 'dry and precise' }
+    });
+    const card = await open(api);
+
+    choose(card, 'avasarala').click();
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(dirty(card).hidden).toBe(false);
+
+    newProfile(card).click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(prompt(card).textContent).toContain('Unsaved changes to avasarala.');
+    expect(addRow(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(speedInput(card).value).toBe('1.5');
+    expect(styleInput(card).value).toBe('dry and precise');
+    expect(document.activeElement).toBe(keepEditing(card));
+
+    keepEditing(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(speedInput(card).value).toBe('1.5');
+    expect(dirty(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(newProfile(card));
+
+    newProfile(card).click();
+    expect(prompt(card).hidden).toBe(false);
+    discardChanges(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(false);
+    expect(nameInput(card).value).toBe('');
+    expect(document.activeElement).toBe(nameInput(card));
+    expect(captionName(card)).toBe('new voice');
+    expect(
+      editor(card).querySelector('.jp-Dictation-profileCaption')!.textContent
+    ).toBe('Editing new voice');
+    expect(styleInput(card).value).toBe('');
+    expect(sourceRadio(card, 'predefined').checked).toBe(true);
+    expect(preset(card).value).toBe('anna');
+    expect(speedInput(card).value).toBe('1.0');
+    expect(pitchInput(card).value).toBe('1.0');
+    expect(enhanceToggle(card).checked).toBe(true);
+    expect(normaliseToggle(card).checked).toBe(true);
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      false
+    );
+    expect(dirty(card).hidden).toBe(true);
+    expect(storedProfiles().avasarala.style).toBe('dry and precise');
+    expect(api.saveProfile).not.toHaveBeenCalled();
   });
 
   it('ACC-VOICE-125-DEFAULT-PROFILE: the first profile saved from the card becomes the default and its radio is marked', async () => {
@@ -3330,6 +3462,120 @@ describe('Voice generation card', () => {
     expect(dirty(card).hidden).toBe(false);
     expect(saveButton(card).disabled).toBe(false);
     expect(document.activeElement).toBe(choose(card, 'avasarala'));
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-131-DISCARD-PROMPT: a dirty fresh New profile draft asks before a row switch or another New profile click, Keep editing keeps it, and Discard resets it and clears the old row mark', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    // Discarding an edited profile through New profile opens the fresh editor and clears the mark.
+    choose(card, 'avasarala').click();
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(dirty(card).hidden).toBe(false);
+    expect(unsaved(card, 'avasarala').hidden).toBe(false);
+
+    newProfile(card).click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(
+      prompt(card).querySelector('.jp-Dictation-profilePromptText')!.textContent
+    ).toBe('Unsaved changes to avasarala.');
+    discardChanges(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(false);
+    expect(document.activeElement).toBe(nameInput(card));
+    expect(captionName(card)).toBe('new voice');
+    expect(dirty(card).hidden).toBe(true);
+    expect(unsaved(card, 'avasarala').hidden).toBe(true);
+
+    // Editing the fresh draft is an unsaved change, and switching to a row asks first.
+    styleInput(card).value = 'dry and precise';
+    styleInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    nameInput(card).value = 'fresh';
+    expect(dirty(card).hidden).toBe(false);
+
+    choose(card, 'setrakian').click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(
+      prompt(card).querySelector('.jp-Dictation-profilePromptText')!.textContent
+    ).toBe('Unsaved changes to new voice.');
+    expect(document.activeElement).toBe(keepEditing(card));
+    expect(addRow(card).hidden).toBe(false);
+    expect(nameInput(card).value).toBe('fresh');
+    expect(captionName(card)).toBe('new voice');
+
+    keepEditing(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(false);
+    expect(nameInput(card).value).toBe('fresh');
+    expect(styleInput(card).value).toBe('dry and precise');
+    expect(captionName(card)).toBe('new voice');
+    expect(dirty(card).hidden).toBe(false);
+    expect(row(card, 'setrakian').classList.contains('jp-mod-selected')).toBe(
+      false
+    );
+    expect(document.activeElement).toBe(choose(card, 'setrakian'));
+
+    // Discarding a row click from the dirty fresh draft loads the clicked row and hides the name row.
+    choose(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(
+      prompt(card).querySelector('.jp-Dictation-profilePromptText')!.textContent
+    ).toBe('Unsaved changes to new voice.');
+    discardChanges(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(addRow(card).hidden).toBe(true);
+    expect(speedInput(card).value).toBe('1.2');
+    expect(dirty(card).hidden).toBe(true);
+
+    // A second New profile click while the fresh draft is dirty asks and Discard resets the draft.
+    newProfile(card).click();
+    expect(addRow(card).hidden).toBe(false);
+    expect(nameInput(card).value).toBe('');
+    nameInput(card).value = 'fresh';
+    speedInput(card).value = '1.5';
+    speedInput(card).dispatchEvent(new Event('input', { bubbles: true }));
+    expect(dirty(card).hidden).toBe(false);
+
+    newProfile(card).click();
+    expect(prompt(card).hidden).toBe(false);
+    expect(
+      prompt(card).querySelector('.jp-Dictation-profilePromptText')!.textContent
+    ).toBe('Unsaved changes to new voice.');
+    discardChanges(card).click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(addRow(card).hidden).toBe(false);
+    expect(nameInput(card).value).toBe('');
+    expect(document.activeElement).toBe(nameInput(card));
+    expect(styleInput(card).value).toBe('');
+    expect(speedInput(card).value).toBe('1.0');
+    expect(captionName(card)).toBe('new voice');
+    expect(dirty(card).hidden).toBe(true);
+    expect(api.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('ACC-VOICE-255-NEW-FRESH: clicking a profile row from a clean fresh draft switches at once and hides the name row', async () => {
+    const { api } = server();
+    const card = await open(api);
+
+    expect(captionName(card)).toBe('setrakian');
+    newProfile(card).click();
+    expect(addRow(card).hidden).toBe(false);
+    nameInput(card).value = 'copy';
+
+    choose(card, 'avasarala').click();
+    expect(prompt(card).hidden).toBe(true);
+    expect(captionName(card)).toBe('avasarala');
+    expect(row(card, 'avasarala').classList.contains('jp-mod-selected')).toBe(
+      true
+    );
+    expect(addRow(card).hidden).toBe(true);
+    expect(speedInput(card).value).toBe('1.2');
     expect(api.saveProfile).not.toHaveBeenCalled();
   });
 

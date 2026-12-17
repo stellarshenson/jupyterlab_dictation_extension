@@ -1184,15 +1184,30 @@ test('ACC-VOICE-169-CLIP-LAYOUT: with a clip and its candidates, in the dark and
   await expect(
     clone.locator('[aria-label="Reference candidate"] button')
   ).toHaveText(['1', '2', '3']);
-  // The profile name field shows after New profile.
-  await page.locator(`${CARD} .jp-Dictation-profileNew`).click();
-  await expect(
-    page.locator(`${CARD} .jp-Dictation-profileInput`)
-  ).toBeVisible();
+  const addRow = page.locator(`${CARD} .jp-Dictation-profileAdd`);
+  const input = page.locator(`${CARD} .jp-Dictation-profileInput`);
+  const setrakian = page.locator(
+    `${PROFILE_ROW}[data-profile="setrakian"] .jp-Dictation-profileSelect`
+  );
 
   for (const theme of ['JupyterLab Dark', 'JupyterLab Light']) {
     await page.theme.setTheme(theme);
+    // New profile opens the name row on the fresh predefined editor; measure it in this theme.
+    await page.locator(`${CARD} .jp-Dictation-profileNew`).click();
+    await expect(addRow).toBeVisible();
+    await expect(input).toBeVisible();
+    const nameField = await input.evaluate(el => ({
+      height: el.getBoundingClientRect().height,
+      size: getComputedStyle(el).fontSize
+    }));
+    // The setrakian row loads the clone editor and hides the name row.
+    await setrakian.click();
+    await expect(addRow).toBeHidden();
+    await expect(input).toBeHidden();
     await expect(clone).toBeVisible();
+    await expect(
+      clone.locator('[aria-label="Reference candidate"] button')
+    ).toHaveText(['1', '2', '3']);
     const m = await clone.evaluate(field => {
       const box = (el: Element) => el.getBoundingClientRect();
       // A label's own text, apart from the control inside it.
@@ -1217,7 +1232,6 @@ test('ACC-VOICE-169-CLIP-LAYOUT: with a clip and its candidates, in the dark and
       const upload = Array.from(field.querySelectorAll(':scope > button')).find(
         el => el.textContent === 'Upload clip'
       )!;
-      const input = document.querySelector('.jp-Dictation-profileInput')!;
       const hint = field.querySelector('.jp-Dictation-voiceNote')!;
       const style = (el: Element) => {
         const computed = getComputedStyle(el);
@@ -1236,7 +1250,6 @@ test('ACC-VOICE-169-CLIP-LAYOUT: with a clip and its candidates, in the dark and
       return {
         labels: [clip, reference, candidate].map(style),
         controls: [select, ...squares, upload].map(control),
-        field: control(input),
         clipRow: [centre(clipText), centre(box(path))],
         controlRow: [
           centre(referenceText),
@@ -1263,8 +1276,8 @@ test('ACC-VOICE-169-CLIP-LAYOUT: with a clip and its candidates, in the dark and
 
     expect(new Set(m.labels.map(entry => entry.join())).size, theme).toBe(1);
     for (const { height, size } of m.controls) {
-      expect(size, theme).toBe(m.field.size);
-      expect(Math.abs(height - m.field.height), theme).toBeLessThan(1);
+      expect(size, theme).toBe(nameField.size);
+      expect(Math.abs(height - nameField.height), theme).toBeLessThan(1);
     }
     expect(spread(m.clipRow), theme).toBeLessThanOrEqual(1);
     expect(spread(m.controlRow), theme).toBeLessThanOrEqual(1);
@@ -3142,7 +3155,7 @@ test('ACC-VOICE-179-NARROW-ROWS: at the 320 px card minimum every name keeps its
   }
 });
 
-test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the editor settings under the typed name and adds its row', async ({
+test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the saved defaults under the typed name and adds its row', async ({
   page,
   baseURL
 }) => {
@@ -3162,14 +3175,12 @@ test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the editor settings under th
       {
         name: 'lucinia',
         config: {
-          source: 'clone',
-          clip: 'setrakian-clip',
-          candidate: 1,
+          source: 'predefined',
+          preset: 'anna',
           speed: 1,
           pitch: 1,
           enhance: true,
-          normalise: true,
-          ref_enhance: false
+          normalise: true
         }
       }
     ]);
@@ -3178,7 +3189,7 @@ test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the editor settings under th
   const added = page.locator(`${PROFILE_ROW}[data-profile="lucinia"]`);
   await expect(added).toHaveClass(/jp-mod-selected/);
   await expect(added.locator('.jp-Dictation-profileSummary')).toHaveText(
-    'cloned clip - 1.0x - enhancer on'
+    'preset Anna - 1.0x - enhancer on'
   );
   await expect(
     page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
@@ -3187,6 +3198,108 @@ test('ACC-VOICE-124-PROFILE-ROWS: New profile saves the editor settings under th
     '4'
   );
   await expect(addRow).toBeHidden();
+});
+
+test('ACC-VOICE-255-NEW-FRESH: with a styled profile selected, New profile clears the editor and style hint to the saved defaults, and Add saves the fresh config', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  voice.profiles.avasarala.pitch = 0.85;
+  voice.profiles.avasarala.style = 'dry and precise';
+  await open(page, baseURL, voice);
+  const style = page.locator(`${EDITOR} textarea[aria-label="Style hint"]`);
+  const preset = page.locator(`${EDITOR} select[aria-label="Preset"]`);
+  const speed = page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`);
+  const pitch = page.locator(`${EDITOR} .jp-Dictation-voicePitchInput`);
+  const enhance = page.locator(`${EDITOR} .jp-Dictation-voiceEnhance input`);
+  const normalise = page
+    .locator(`${EDITOR} label`, { hasText: 'Normalise' })
+    .locator('input');
+  const avasarala = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+
+  await avasarala.locator('.jp-Dictation-profileSelect').click();
+  await expect(style).toHaveValue('dry and precise');
+  await expect(preset).toHaveValue('alba');
+  await expect(speed).toHaveValue('1.2');
+  await expect(pitch).toHaveValue('0.85');
+  await expect(enhance).not.toBeChecked();
+  await expect(normalise).not.toBeChecked();
+
+  await page.locator(`${CARD} .jp-Dictation-profileNew`).click();
+  const addRow = page.locator(`${CARD} .jp-Dictation-profileAdd`);
+  const nameInput = addRow.locator('input');
+  await expect(addRow).toBeVisible();
+  await expect(nameInput).toBeFocused();
+  await expect(nameInput).toHaveValue('');
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
+  ).toHaveText('Editing new voice');
+  await expect(style).toHaveValue('');
+  await expect(page.locator(`${SOURCE}[value="predefined"]`)).toBeChecked();
+  await expect(preset).toHaveValue('anna');
+  await expect(speed).toHaveValue('1.0');
+  await expect(pitch).toHaveValue('1.0');
+  await expect(enhance).toBeChecked();
+  await expect(normalise).toBeChecked();
+  await expect(avasarala).not.toHaveClass(/jp-mod-selected/);
+  expect(voice.profiles.avasarala.style).toBe('dry and precise');
+
+  await nameInput.fill('fresh');
+  await addRow.locator('button').click();
+  await expect
+    .poll(() => voice.profileSaves)
+    .toEqual([
+      {
+        name: 'fresh',
+        config: {
+          source: 'predefined',
+          preset: 'anna',
+          speed: 1,
+          pitch: 1,
+          enhance: true,
+          normalise: true
+        }
+      }
+    ]);
+  const added = page.locator(`${PROFILE_ROW}[data-profile="fresh"]`);
+  await expect(added).toHaveClass(/jp-mod-selected/);
+  await expect(added.locator('.jp-Dictation-profileSummary')).toHaveText(
+    'preset Anna - 1.0x - enhancer on'
+  );
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-profileCaption`)
+  ).toHaveText('Editing fresh');
+  // The previously selected profile keeps its stored style hint.
+  await avasarala.locator('.jp-Dictation-profileSelect').click();
+  await expect(style).toHaveValue('dry and precise');
+});
+
+test('ACC-VOICE-255-NEW-FRESH: clicking a profile row from a clean fresh draft switches at once and hides the name row', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const caption = page.locator(`${EDITOR} .jp-Dictation-profileCaption`);
+  const prompt = page.locator(`${CARD} .jp-Dictation-profilePrompt`);
+  const addRow = page.locator(`${CARD} .jp-Dictation-profileAdd`);
+  const nameInput = addRow.locator('input');
+  const avasarala = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+
+  await expect(caption).toHaveText('Editing setrakian');
+  await page.locator(`${CARD} .jp-Dictation-profileNew`).click();
+  await expect(addRow).toBeVisible();
+  await nameInput.fill('copy');
+  await avasarala.locator('.jp-Dictation-profileSelect').click();
+  await expect(prompt).toBeHidden();
+  await expect(caption).toHaveText('Editing avasarala');
+  await expect(avasarala).toHaveClass(/jp-mod-selected/);
+  await expect(addRow).toBeHidden();
+  await expect(
+    page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`)
+  ).toHaveValue('1.2');
+  expect(voice.profileSaves).toEqual([]);
 });
 
 test('ACC-VOICE-128-REFENHANCE ACC-VOICE-129-OPTIONS-SAVE: Enhance reference shows for a cloned profile only, takes effect on Save with ref_enhance, and a reload shows it saved', async ({
@@ -3344,6 +3457,100 @@ test('ACC-VOICE-131-DISCARD-PROMPT: a row switch with unsaved edits asks first; 
   await expect(caption).toHaveText('Editing avasarala');
   await expect(avasarala).toHaveClass(/jp-mod-selected/);
   await expect(speed).toHaveValue('1.2');
+  await expect(dirty).toBeHidden();
+  expect(voice.profileSaves).toEqual([]);
+});
+
+test('ACC-VOICE-131-DISCARD-PROMPT: a dirty fresh New profile draft asks before a row switch or another New profile click, Keep editing keeps it, and Discard resets it and clears the old row mark', async ({
+  page,
+  baseURL
+}) => {
+  const voice = new VoiceMock();
+  await open(page, baseURL, voice);
+  const caption = page.locator(`${EDITOR} .jp-Dictation-profileCaption`);
+  const dirty = page.locator(`${EDITOR} .jp-Dictation-profileDirty`);
+  const prompt = page.locator(`${CARD} .jp-Dictation-profilePrompt`);
+  const promptText = prompt.locator('.jp-Dictation-profilePromptText');
+  const speed = page.locator(`${EDITOR} .jp-Dictation-voiceSpeedInput`);
+  const style = page.locator(`${EDITOR} textarea[aria-label="Style hint"]`);
+  const newProfile = page.locator(`${CARD} .jp-Dictation-profileNew`);
+  const addRow = page.locator(`${CARD} .jp-Dictation-profileAdd`);
+  const nameInput = addRow.locator('input');
+  const avasarala = page.locator(`${PROFILE_ROW}[data-profile="avasarala"]`);
+  const setrakian = page.locator(`${PROFILE_ROW}[data-profile="setrakian"]`);
+  const avasaralaMark = avasarala.locator('.jp-Dictation-profileUnsaved');
+
+  await expect(caption).toHaveText('Editing setrakian');
+  await avasarala.locator('.jp-Dictation-profileSelect').click();
+  await expect(caption).toHaveText('Editing avasarala');
+  await speed.fill('1.5');
+  await expect(dirty).toBeVisible();
+  await expect(avasaralaMark).toBeVisible();
+
+  // Discarding an edited profile through New profile opens the fresh editor and clears the mark.
+  await newProfile.click();
+  await expect(prompt).toBeVisible();
+  await expect(promptText).toHaveText('Unsaved changes to avasarala.');
+  await prompt.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(addRow).toBeVisible();
+  await expect(nameInput).toBeFocused();
+  await expect(caption).toHaveText('Editing new voice');
+  await expect(dirty).toBeHidden();
+  await expect(avasaralaMark).toBeHidden();
+
+  // Editing the fresh draft is an unsaved change, and switching to a row asks first.
+  await style.fill('dry and precise');
+  await nameInput.fill('fresh');
+  await expect(dirty).toBeVisible();
+  await setrakian.locator('.jp-Dictation-profileSelect').click();
+  await expect(prompt).toBeVisible();
+  await expect(promptText).toHaveText('Unsaved changes to new voice.');
+  await expect(
+    prompt.getByRole('button', { name: 'Keep editing' })
+  ).toBeFocused();
+  await expect(addRow).toBeVisible();
+  await expect(caption).toHaveText('Editing new voice');
+
+  await prompt.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(addRow).toBeVisible();
+  await expect(nameInput).toHaveValue('fresh');
+  await expect(style).toHaveValue('dry and precise');
+  await expect(caption).toHaveText('Editing new voice');
+  await expect(dirty).toBeVisible();
+  await expect(setrakian).not.toHaveClass(/jp-mod-selected/);
+
+  // Discard on a row click loads the clicked row and hides the name row.
+  await setrakian.locator('.jp-Dictation-profileSelect').click();
+  await expect(prompt).toBeVisible();
+  await expect(promptText).toHaveText('Unsaved changes to new voice.');
+  await prompt.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(caption).toHaveText('Editing setrakian');
+  await expect(setrakian).toHaveClass(/jp-mod-selected/);
+  await expect(addRow).toBeHidden();
+  await expect(dirty).toBeHidden();
+
+  // A second New profile click while the fresh draft is dirty asks and Discard resets it.
+  await newProfile.click();
+  await expect(addRow).toBeVisible();
+  await expect(nameInput).toHaveValue('');
+  await expect(caption).toHaveText('Editing new voice');
+  await nameInput.fill('fresh');
+  await speed.fill('1.5');
+  await expect(dirty).toBeVisible();
+  await newProfile.click();
+  await expect(prompt).toBeVisible();
+  await expect(promptText).toHaveText('Unsaved changes to new voice.');
+  await prompt.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(prompt).toBeHidden();
+  await expect(addRow).toBeVisible();
+  await expect(nameInput).toHaveValue('');
+  await expect(nameInput).toBeFocused();
+  await expect(style).toHaveValue('');
+  await expect(speed).toHaveValue('1.0');
+  await expect(caption).toHaveText('Editing new voice');
   await expect(dirty).toBeHidden();
   expect(voice.profileSaves).toEqual([]);
 });

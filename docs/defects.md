@@ -579,6 +579,13 @@ Cloned voice generation through the ONNX engine
   - log: 2026-12-11T12:05:21Z @kj rejected: rejected by the owner: the loss is in the audio extension and is solved there by the jupyterlab_audio_extension session as DEF-SPEAK-43-RING-START, with ACC-SPEAK-33-LATENCY, ACC-SPEAK-143-HOLD-START, ACC-PLAYER-141-DUMP-AUDIO and ACC-PLAYER-142-START-GATE; the dictation lead-in ACC-VOICE-224-LEAD-IN is closed; reason: the reason names the owner session and its five item ids
   - log: 2026-12-11T15:52:46Z @kj audio session closed DEF-SPEAK-43-RING-START: a late burst keeps its first 500 ms; start gate merged; live after a lab restart
   - log: 2026-12-11T17:12:02Z @kj owner accepted the audio fix DEF-SPEAK-43-RING-START: live voice speak at 18:11 CET played 3.7 s to 1 tab, owner heard the first word
+- [x] `DEF-VOICE-61-NEW-PROFILE` **New profile copies the selected profile including its style hint** - MAJOR; creating a profile on the Voice generation card copies the selected profile, style hint included; cause: New profile leaves the editor on the selected profile and Add saves its config; fix: New profile starts the editor on the saved defaults with no style hint; `src/voice.ts`
+  - evidence: New profile via switchTo(null) clears the editor and style hint; fail-before 2/2; Jest 341/341, Galata 187/187, lint exit 0; review round 2 SHIP
+  - repro: select a profile with a style hint, click New profile, type a name, click Add; the new row has the same style hint and settings
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-17T20:40:14Z @kj the New profile click only reveals the name input; the editor keeps the selected profile's config, and newProfile saves editorConfig from that editor
+  - log: 2026-12-17T20:40:14Z @kj added
+  - log: 2026-12-17T21:33:22Z @kj closed: fixed: New profile opens the saved defaults with the style hint empty; the fresh draft is dirty-tracked and asks before losing edits; adversarial confirm SHIP
 
 ## Command-line tool `CLI`
 

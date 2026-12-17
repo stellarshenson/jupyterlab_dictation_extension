@@ -1151,7 +1151,7 @@ export class VoiceCard extends Widget {
           style.value.trim() ? style.value.trim().split(/\s+/).length : 0;
 
         const syncDirty = () => {
-          // No profile to write to: New profile saves the editor (ACC-VOICE-132).
+          // The zero-profile empty state has no profile to write to: New profile saves the editor (ACC-VOICE-132).
           saveButton.hidden = !selected;
           // The head Rename opener hides while the rename row holds its own Rename.
           renameButton.hidden = !selected || !renameRow.hidden;
@@ -1166,7 +1166,7 @@ export class VoiceCard extends Widget {
           } else {
             style.removeAttribute('aria-invalid');
           }
-          if (!selected) {
+          if (!selected && Object.keys(profiles).length === 0) {
             dirty.hidden = true;
             saveButton.disabled = true;
             markInvalid(false);
@@ -1175,8 +1175,8 @@ export class VoiceCard extends Widget {
           }
           const config = editorConfig();
           markInvalid(config === null);
-          const changed =
-            config === null || !sameData(config, profiles[selected]);
+          const baseline = selected ? profiles[selected] : savedDefaults;
+          const changed = config === null || !sameData(config, baseline);
           dirty.hidden = !changed;
           for (const row of Array.from(list.children) as HTMLElement[]) {
             const mark = row.querySelector<HTMLElement>(
@@ -1188,7 +1188,7 @@ export class VoiceCard extends Widget {
           }
           // A hint over the cap blocks the Save the server would refuse (ACC-VOICE-195).
           saveButton.disabled =
-            config === null || !changed || words > STYLE_WORDS;
+            !selected || config === null || !changed || words > STYLE_WORDS;
           // An edit changes the voice Play would speak, and with it the gate.
           refreshPlay();
         };
@@ -1375,6 +1375,9 @@ export class VoiceCard extends Widget {
 
         const select = (name: string | null) => {
           selected = name && profiles[name] ? name : null;
+          if (selected) {
+            addRow.hidden = true;
+          }
           pending = null;
           // A change of selection ends any Play that waited for its downloads.
           queued = null;
@@ -1393,11 +1396,11 @@ export class VoiceCard extends Widget {
 
         // A clean editor switches at once; unsaved edits ask first (ACC-VOICE-131).
         const switchTo = (
-          name: string,
+          name: string | null,
           trigger: HTMLElement,
           then: () => void
         ) => {
-          if (selected === name || dirty.hidden) {
+          if ((selected === name && name !== null) || dirty.hidden) {
             if (selected !== name) {
               select(name);
             }
@@ -1411,7 +1414,7 @@ export class VoiceCard extends Widget {
             },
             trigger
           };
-          promptText.textContent = `${trans.__('Unsaved changes to')} ${selected}.`;
+          promptText.textContent = `${trans.__('Unsaved changes to')} ${selected ?? trans.__('new voice')}.`;
           prompt.hidden = false;
           keepButton.focus();
         };
@@ -2222,11 +2225,12 @@ export class VoiceCard extends Widget {
             closeRename();
           }
         };
-        newButton.onclick = () => {
-          addRow.hidden = false;
-          nameInput.value = '';
-          nameInput.focus();
-        };
+        newButton.onclick = () =>
+          switchTo(null, newButton, () => {
+            addRow.hidden = false;
+            nameInput.value = '';
+            nameInput.focus();
+          });
         addButton.onclick = () => void newProfile();
         nameInput.onkeydown = event => {
           if (event.key === 'Enter') {

@@ -1957,6 +1957,12 @@ Local text-to-speech on the Audio Settings page, its API, profiles and model set
   - log: 2026-12-15T15:06:05Z @kj edited test "jest and galata voice.spec.ts ACC-VOICE-STATUS-FIRST: the chip is the first element of the row tail and its right edge is left of the Default radio's left edge" -> "jest and galata voice.spec.ts ACC-VOICE-254-STATUS-FIRST: the chip is the first element of the row tail and its right edge is left of the Default radio's left edge"
   - log: 2026-12-15T15:06:06Z @kj owner request 2026-12-15: ready chip leftmost of the row's right-side group, screenshot paste-20261215-160505.png; queued after WF8
   - log: 2026-12-15T17:19:35Z @kj closed
+- [x] `ACC-VOICE-255-NEW-FRESH` **A new profile starts fresh** - HIGH; clicking New profile on the Voice generation card starts the editor on the saved defaults with the style hint empty, never copying the selected profile's voice, description or style hint; Add saves the new profile from that fresh editor and the empty state keeps its live editor (ACC-VOICE-132)
+  - evidence: Jest ACC-VOICE-255-NEW-FRESH 2 cases and Galata ACC-VOICE-255-NEW-FRESH pass; fail-before on HEAD; Jest 341/341, Galata 187/187, lint exit 0; review last round SHIP
+  - test: jest voice.spec.ts and galata voice.spec.ts: with a styled profile selected, New profile clears the editor and style hint to the saved defaults, and Add saves the fresh config
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-17T20:40:27Z @kj added
+  - log: 2026-12-17T21:33:22Z @kj closed
 
 ## Dictation pause for audio playback `PAUSE`
 
