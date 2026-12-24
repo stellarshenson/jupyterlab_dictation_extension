@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.5.0", "hatch-nodejs-version>=0.3.2", "jupyter-builder>=1.3,<2"]
+requires = ["hatchling>=1.5.0", "hatch-nodejs-version>=0.3.2", "jupyter-builder>=1.4,<2"]
 build-backend = "hatchling.build"
 
 [project]
@@ -24,11 +24,11 @@ classifiers = [
 dependencies = [
     "jupyter_server>=2.21,<3",
     "jupyterlab_audio_extension>=1.0.71,<2",
-    "json5>=0.12,<1",
+    "json5>=0.17,<1",
     "onnxruntime>=1.32,<2",
     "brotli>=1.2,<2",
     "numpy>=2.5,<3",
-    "av>=19,<20",
+    "av>=19.1,<20",
     "sentencepiece>=0.2,<1",
     "tokenizers>=0.23,<1",
     "pedalboard>=0.9,<1",
@@ -43,11 +43,11 @@ jupyterlab-dictation = "jupyterlab_dictation_extension.cli:main"
 
 [project.optional-dependencies]
 dev = [
-    "jupyterlab>=4.6,<5",
-    "jupyter-builder>=1.3,<2",
+    "jupyterlab>=4.7,<5",
+    "jupyter-builder>=1.4,<2",
 ]
 test = [
-    "coverage>=7.17,<8",
+    "coverage>=7.18,<8",
     "pytest>=9.2,<10",
     "pytest-asyncio>=1.5,<2",
     "pytest-cov>=7.1,<8",
@@ -97,11 +97,14 @@ version_cmd = "hatch version"
 
 [tool.jupyter-releaser.hooks]
 before-build-npm = [
-    "python -m pip install 'jupyter-builder>=1.3,<2'",
+    "python -m pip install 'jupyter-builder>=1.4,<2'", # template-sync: keep
     "jlpm",
     "jlpm build:prod"
 ]
 before-build-python = ["jlpm clean:all"]
+# The mock PyPI of the check, pypiserver 2.3.2 on Python 3.13, answers 400 when metadata plus a file part held in memory pass 102400 bytes.
+# Newer pypiserver prints "Listening on" to stderr and jupyter-releaser waits for it on stdout, so the limit is raised in place.
+before-publish-assets = ["""python -c "import pathlib, pypiserver; [f.write_text(f.read_text().replace('MEMFILE_MAX = 102400', 'MEMFILE_MAX = 2 ** 30')) for f in pathlib.Path(pypiserver.__file__).parent.rglob('bottle.py')]" """]
 
 [tool.check-wheel-contents]
 ignore = ["W002"]

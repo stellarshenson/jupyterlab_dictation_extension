@@ -1392,10 +1392,14 @@ describe('terminal finishing phrase', () => {
   /**
    * A focused terminal widget holding a real xterm.js terminal, whose input goes to the
    * session as JupyterLab's terminal widget sends it (ACC-TEXT-251). jsdom has no canvas,
-   * which xterm.js only measures colours and text with, from its load on.
+   * which xterm.js only measures colours and text with, from its load on; xterm.js 6.1
+   * refuses to open without one.
    */
   function xtermTarget() {
-    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      createLinearGradient: () => ({}),
+      measureText: () => ({ width: 1 })
+    } as unknown as null);
     const { Terminal: XTerm } = jest.requireActual(
       '@xterm/xterm'
     ) as typeof import('@xterm/xterm');

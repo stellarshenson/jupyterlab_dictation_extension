@@ -2030,6 +2030,7 @@ the GitHub Build workflow and the checks it runs
   - related: DEF-ENTRY-56-KEY-ENUM - the warning that passed the Lint step and reached main
   - test: a scratch copy with one added eslint warning and one added stylelint warning: jlpm run lint:check exits non-zero for each (eslint 1, stylelint 2); the tree: exit 0
   - test-tags: INTEGRATION
+  - mechanism: 2026-12-24T19:50:36Z @kj lint:check in package.json ends with stylelint:check and eslint:check at --max-warnings 0; the two scripts alone carry no limit, as the template renders them
   - mechanism: 2026-12-15T11:35:44Z @kj --max-warnings 0 on eslint:check and stylelint:check in package.json
   - log: 2026-12-15T11:35:44Z @kj added
   - log: 2026-12-15T11:52:09Z @kj edited test "a scratch copy with one added eslint warning and one added stylelint warning: jlpm run lint:check exits 1 for each; the tree: exit 0" -> "a scratch copy with one added eslint warning and one added stylelint warning: jlpm run lint:check exits non-zero for each (eslint 1, stylelint 2); the tree: exit 0"

@@ -43,7 +43,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 ## Requirements
 
-- JupyterLab >= 4.6
+- JupyterLab >= 4.7.0
 - `jupyterlab_audio_extension`, which captures the browser microphone and delivers the audio to the server
 - `parec` (PulseAudio utilities) and `setpriv` (util-linux) on the server
 
