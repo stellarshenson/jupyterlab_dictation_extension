@@ -1,6 +1,6 @@
 import { IJupyterLabPageFixture } from '@jupyterlab/galata';
 
-import { expect, START, test } from './fixtures';
+import { expect, openFrame, START, test } from './fixtures';
 
 const COMMAND = 'dictation:toggle';
 
@@ -531,6 +531,116 @@ test('ACC-TEXT-225-EDITABLE: text goes in at the caret of a focused contentedita
   await expect
     .poll(() => box.evaluate(b => (b as HTMLElement).innerText))
     .toBe('line1\nhello world\nnext');
+});
+
+test('ACC-TEXT-258-FRAME DEF-TEXT-64-FRAME-TEXT ACC-KEYS-16-ANYKEY ACC-KEYS-84-ENTER: in a page in a lab tab text goes into a text area and into an editor that keeps its own copy of the text; the draft shows at the field, a key pressed there stops dictation, Enter sends the final text, and the stop button keeps the focus', async ({
+  page,
+  dictation
+}) => {
+  // The editor works as Slate does: it takes the text of beforeinput into its own copy, shows it
+  // a moment later, reads the caret on selectionchange and sends the copy at Enter.
+  const frame = await openFrame(
+    page,
+    `<textarea style="position: fixed; left: 40px; top: 40px">ab</textarea>
+    <div id="editor" contenteditable="true"
+      style="position: fixed; left: 40px; top: 140px; width: 400px; height: 30px; outline: 1px solid"></div>
+    <div id="sent" style="position: fixed; left: 40px; top: 240px"></div>
+    <script>
+      const editor = document.getElementById('editor');
+      const sent = document.getElementById('sent');
+      let own = '';
+      let caret = 0;
+      const show = () => {
+        editor.textContent = own;
+        getSelection().collapse(editor.firstChild ?? editor, caret);
+      };
+      document.addEventListener('selectionchange', () => {
+        const { anchorNode, anchorOffset } = getSelection();
+        if (editor.textContent === own && anchorNode === editor.firstChild) {
+          caret = anchorOffset;
+        }
+      });
+      editor.addEventListener('beforeinput', event => {
+        event.preventDefault();
+        own = own.slice(0, caret) + event.data + own.slice(caret);
+        caret += event.data.length;
+        setTimeout(show);
+      });
+      editor.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          sent.textContent = own;
+          own = '';
+          caret = 0;
+          setTimeout(show);
+        }
+      });
+    </script>`
+  );
+  const area = frame.locator('textarea');
+  const editor = frame.locator('#editor');
+  const label = page.locator('.jp-Dictation-draftLabel');
+  const running = () =>
+    page.evaluate(
+      id => (window as any).jupyterapp.commands.isToggled(id),
+      COMMAND
+    );
+  await area.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowLeft');
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  dictation.send({ type: 'draft', text: 'hello' });
+  await expect(label).toHaveText('hello');
+  const areaBox = (await area.boundingBox())!;
+  const labelBox = (await label.boundingBox())!;
+  expect(labelBox.x).toBeCloseTo(areaBox.x);
+  expect(labelBox.y).toBeCloseTo(areaBox.y + areaBox.height);
+  dictation.send({ type: 'text', text: 'hello' });
+  dictation.send({ type: 'text', text: 'world' });
+  await expect(area).toHaveValue('a hello worldb');
+
+  // A click into the other field while dictation runs; its draft goes with the next click.
+  await editor.click();
+  dictation.send({ type: 'text', text: 'one' });
+  dictation.send({ type: 'text', text: 'two' });
+  await expect(editor).toHaveText('one two');
+  dictation.send({ type: 'draft', text: 'three' });
+  await expect(label).toHaveText('three');
+  await editor.click();
+  await expect(label).toHaveCount(0);
+
+  await page.keyboard.press('Shift');
+  expect(await running()).toBe(true);
+  dictation.stopText = 'three';
+  await page.keyboard.press('Enter');
+  await expect(frame.locator('#sent')).toHaveText('one two three');
+  await expect(editor).toHaveText('');
+  expect(await running()).toBe(false);
+
+  // The panel's stop button leaves the focus in the field, so the last words go there.
+  await toggle(page);
+  await page.locator('.jp-Dictation-panel:not(.jp-mod-stopped)').waitFor();
+  dictation.stopText = 'four';
+  await page.locator('.jp-Dictation-panelStop').click();
+  await expect(editor).toHaveText('four');
+  await expect(editor).toBeFocused();
+  // With dictation stopped the page has its keys back.
+  await page.keyboard.type('x');
+  await expect(editor).toHaveText('fourx');
+
+  // Started with the focus in the lab and the model still loading, then a click into the page.
+  // The stopped panel, which asks for the focus on every frame, is gone by then.
+  await expect(page.locator('.jp-Dictation-panel')).toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  dictation.startStates = ['loading'];
+  dictation.stopText = '';
+  await toggle(page);
+  await editor.click();
+  await page.keyboard.press('y');
+  await expect.poll(running).toBe(false);
+  await expect(editor).toHaveText('fourx');
 });
 
 test('ACC-TEXT-31-NOTARGET: with nothing that takes text in focus, no notification carries the text, and exactly one says no active input', async ({

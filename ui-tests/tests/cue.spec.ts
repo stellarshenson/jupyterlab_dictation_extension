@@ -1,6 +1,6 @@
 import { IJupyterLabPageFixture } from '@jupyterlab/galata';
 
-import { expect, START, test } from './fixtures';
+import { expect, openFrame, START, test } from './fixtures';
 
 const PANEL = '.jp-Dictation-panel';
 
@@ -961,6 +961,64 @@ test('ACC-CUE-93-OPPOSITE: in a terminal the panel is at the top edge while the 
   expect(await panel.boundingBox()).toEqual(await home(page, 'top'));
   expect(await cursorAt(0.3)).toBeLessThan(0.5);
   expect(await panel.boundingBox()).toEqual(await home(page, 'bottom'));
+  expect(dictation.received).toEqual([START]);
+});
+
+test('DEF-CUE-63-FRAME-COVER: with the focus in a text field of a same-origin page in a lab tab the panel leaves the field clear, at the top edge for a field at the bottom of the page and at the bottom edge for one at the top', async ({
+  page,
+  dictation
+}) => {
+  // At the bottom both fields reach into the bottom place of the panel, 16 to 56 px up.
+  const style = 'position: fixed; left: 10%; width: 80%; height: 20px;';
+  const frame = await openFrame(
+    page,
+    ['top', 'bottom']
+      .map(
+        edge => `<div id="${edge}-div" contenteditable="true"
+          style="${style} ${edge}: 4px; outline: 1px solid">message</div>
+          <textarea id="${edge}-textarea"
+          style="${style} ${edge}: 34px">message</textarea>`
+      )
+      .join('')
+  );
+  const panel = page.locator(PANEL);
+  await frame.locator('#bottom-div').click();
+
+  await toggle(page);
+  await expect.poll(() => dictation.received).toEqual([START]);
+  await expect(panel).toBeVisible();
+
+  for (const kind of ['div', 'textarea']) {
+    for (const [edge, opposite] of [
+      ['bottom', 'top'],
+      ['top', 'bottom']
+    ] as const) {
+      const field = frame.locator(`#${edge}-${kind}`);
+      await field.click();
+      await expect(field).toBeFocused();
+      await settle(page);
+      const fieldBox = (await field.boundingBox())!;
+      const panelBox = (await panel.boundingBox())!;
+      expect(overlap(await home(page, edge), fieldBox)).toBe(true);
+      expect(overlap(panelBox, fieldBox)).toBe(false);
+      expect(panelBox).toEqual(await home(page, opposite));
+
+      // The draft at the field, in the window, clear of the field and of the panel.
+      dictation.send({ type: 'draft', text: 'notes dra' });
+      const label = page.locator('.jp-Dictation-draftLabel');
+      await expect(label).toBeInViewport({ ratio: 1 });
+      await settle(page);
+      const labelBox = (await label.boundingBox())!;
+      expect(labelBox.x).toBeCloseTo(fieldBox.x);
+      expect(
+        Math.min(
+          Math.abs(labelBox.y - fieldBox.y - fieldBox.height),
+          Math.abs(labelBox.y + labelBox.height - fieldBox.y)
+        )
+      ).toBeLessThan(1);
+      expect(overlap((await panel.boundingBox())!, labelBox)).toBe(false);
+    }
+  }
   expect(dictation.received).toEqual([START]);
 });
 

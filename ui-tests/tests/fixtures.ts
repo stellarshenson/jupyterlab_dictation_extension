@@ -9,7 +9,7 @@ import {
   JupyterLabPage,
   test as base
 } from '@jupyterlab/galata';
-import type { Route, WebSocketRoute } from '@playwright/test';
+import type { FrameLocator, Route, WebSocketRoute } from '@playwright/test';
 
 export { expect } from '@jupyterlab/galata';
 
@@ -376,6 +376,35 @@ export class AudioStub {
       };
     }, state);
   }
+}
+
+/**
+ * Opens a page with `body` in an iframe as the content of a main-area tab, as a page behind the
+ * lab's proxy is shown, and returns its frame. The launcher of the start page gives the widget
+ * classes.
+ */
+export async function openFrame(
+  page: IJupyterLabPageFixture,
+  body: string
+): Promise<FrameLocator> {
+  await page.evaluate(srcdoc => {
+    const { shell } = (window as any).jupyterapp;
+    const MainAreaWidget = shell.currentWidget.constructor;
+    let Widget = shell.currentWidget.content.constructor;
+    while (Object.getPrototypeOf(Widget).prototype) {
+      Widget = Object.getPrototypeOf(Widget);
+    }
+    const node = document.createElement('iframe');
+    node.className = 'dictation-test-frame';
+    node.setAttribute('sandbox', 'allow-same-origin allow-scripts');
+    node.srcdoc = srcdoc;
+    const widget = new MainAreaWidget({ content: new Widget({ node }) });
+    widget.id = 'dictation-test-page';
+    widget.title.label = 'Page';
+    shell.add(widget, 'main');
+    shell.activateById(widget.id);
+  }, body);
+  return page.frameLocator('.dictation-test-frame');
 }
 
 export const test = base.extend<{

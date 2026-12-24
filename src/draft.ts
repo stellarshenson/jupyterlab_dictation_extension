@@ -15,7 +15,7 @@ import {
   WidgetType
 } from '@codemirror/view';
 
-import { spaced } from './text';
+import { pageBox, spaced } from './text';
 
 // Sets the draft of an editor; an empty string removes it.
 const setDraft = StateEffect.define<string>();
@@ -100,17 +100,20 @@ export function draftInEditor(view: EditorView, text: string): void {
 
 /**
  * Shows `text` as the draft in the label: in the bottom right corner of `anchor` when
- * `inside` is set, which keeps a terminal's prompt in view, else under its left edge.
+ * `inside` is set, which keeps a terminal's prompt in view, else under its left edge, or
+ * above it where the window ends under it, as under the message field of a chat page.
  */
 export function draftLabel(
   anchor: Element,
   text: string,
   inside: boolean
 ): void {
-  const box = anchor.getBoundingClientRect();
+  const box = pageBox(anchor);
   label.textContent = text;
-  label.style.maxWidth = `${box.width}px`;
+  label.style.maxWidth = `${box.right - box.left}px`;
   document.body.appendChild(label);
   label.style.left = `${inside ? box.right - label.offsetWidth : box.left}px`;
-  label.style.top = `${inside ? box.bottom - label.offsetHeight : box.bottom}px`;
+  const height = label.offsetHeight;
+  const above = inside || box.bottom + height > window.innerHeight;
+  label.style.top = `${above ? (inside ? box.bottom : box.top) - height : box.bottom}px`;
 }

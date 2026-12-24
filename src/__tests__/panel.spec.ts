@@ -343,6 +343,64 @@ describe('ACC-CUE-93-OPPOSITE: the input marker', () => {
     expect(topFor(boxed(field, 100, 124))).toBe(ABOVE_BOTTOM);
   });
 
+  // An iframe on `parent` with its top edge at `top` and a 2 px border.
+  const framed = (parent: Element, top: number) => {
+    const frame = document.createElement('iframe');
+    parent.appendChild(frame);
+    frame.getBoundingClientRect = () =>
+      ({ left: 100, right: 1100, top, bottom: 850 }) as DOMRect;
+    jest.spyOn(frame, 'clientLeft', 'get').mockReturnValue(2);
+    jest.spyOn(frame, 'clientTop', 'get').mockReturnValue(2);
+    return frame;
+  };
+  // The focused element of the frame's page: a `tag` element with a box of that page.
+  const focusIn = (
+    frame: HTMLIFrameElement,
+    tag: string,
+    top: number,
+    attribute = 'id'
+  ) => {
+    const page = frame.contentDocument!;
+    const field = page.createElement(tag);
+    field.setAttribute(attribute, '');
+    field.tabIndex = 0;
+    field.getBoundingClientRect = () =>
+      ({ left: 10, right: 310, top, bottom: top + 24 }) as DOMRect;
+    page.body.appendChild(field);
+    field.focus();
+    expect(page.activeElement).toBe(field);
+    return field;
+  };
+
+  it.each([
+    ['textarea', 'id'],
+    ['input', 'id'],
+    ['div', 'contenteditable']
+  ])(
+    'DEF-CUE-63-FRAME-COVER: is the focused %s (%s) of a page in an iframe, at its place on the lab page',
+    (tag, attribute) => {
+      const frame = framed(document.body, 50);
+      // 600 px down the page of the frame is 652 px down the lab page.
+      const field = focusIn(frame, tag, 600, attribute);
+      const [boxes, , marker] = avoided(field);
+      expect(marker).toEqual({ left: 112, right: 412, top: 652, bottom: 676 });
+      expect(boxes).toEqual([marker]);
+      expect(topFor(field)).toBe(UNDER_TOP);
+      expect(topFor(focusIn(frame, tag, 100, attribute))).toBe(ABOVE_BOTTOM);
+    }
+  );
+
+  it('DEF-CUE-63-FRAME-COVER: adds the place of each iframe around the field', () => {
+    const outer = framed(document.body, 50);
+    const inner = framed(outer.contentDocument!.body, 200);
+    expect(avoided(focusIn(inner, 'textarea', 300))[2]).toEqual({
+      left: 214,
+      right: 514,
+      top: 554,
+      bottom: 578
+    });
+  });
+
   it('is the cursor row of a terminal, not the terminal', () => {
     const terminal = boxed(document.createElement('div'), 50, 850);
     terminal.className = 'jp-Terminal';

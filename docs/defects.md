@@ -99,12 +99,14 @@ The moving line under the top bar while dictation runs
   - log: 2026-12-14T21:04:54Z @kj added
   - log: 2026-12-15T17:19:37Z @kj closed
   - log: 2026-12-15T17:19:46Z @kj edited evidence "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; Jest and Galata ACC-CUE-249 pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4" -> "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; its Jest and Galata tests pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4"
-- [ ] `DEF-CUE-63-FRAME-COVER` **Panel covers the input field of a page in a lab tab** - MAJOR; Microchat page open in a lab tab, focus in its message field at the bottom: the red panel sits at the bottom edge and covers the field; expected at the top edge, as ACC-CUE-93-OPPOSITE says
+- [x] `DEF-CUE-63-FRAME-COVER` **Panel covers the input field of a page in a lab tab** - MAJOR; Microchat page open in a lab tab, focus in its message field at the bottom: the red panel sits at the bottom edge and covers the field; expected at the top edge, as ACC-CUE-93-OPPOSITE says
+  - evidence: cue.spec.ts:967 fails on the old source and passes now; Jest 352/352, Galata 189/189; screenshot: panel at the top edge, field at the bottom
   - related: ACC-CUE-74-CLEAR, ACC-CUE-93-OPPOSITE
   - repro: open a page with a text field at its bottom in a lab tab, click into the field, start dictation
   - test-tags: UNIT, FUNCTIONAL
   - root-cause: 2026-12-24T20:04:50Z @kj focused() stops at the iframe element; avoided() in src/panel.ts gets no input marker from it, so place() takes the bottom edge
   - log: 2026-12-24T20:04:50Z @kj added
+  - log: 2026-12-24T20:52:59Z @kj closed
 
 ## Dictated text `TEXT`
 
@@ -273,6 +275,14 @@ The text dictation writes at the caret
   - log: 2026-12-15T13:50:58Z @kj owner decision 2026-12-15: fix now, in the workflow after final-confirm
   - log: 2026-12-15T16:42:48Z @kj WF8 wf_c28f2c9a-19e: fix R applied, Jest DEF-TEXT-60 fails before and passes after; slow suite Galata 184/184, Jest 337/337, pytest 448/448, lint exit 0; pinned confirm round 3 PLAN: delete stale comment ui-tests/tests/statusbar.spec.ts:620
   - log: 2026-12-15T17:19:36Z @kj closed
+- [x] `DEF-TEXT-64-FRAME-TEXT` **Dictated text does not reach the field of a page in a lab tab** - MAJOR; focus in the message field of the Microchat page open in a lab tab, dictation runs, no dictated word appears in the field
+  - evidence: text.spec.ts:536 fails on the old source and passes now; Jest 352/352, Galata 189/189; Cinny check with a stand-in server passed
+  - related: ACC-TEXT-258-FRAME, DEF-CUE-63-FRAME-COVER
+  - repro: open a page with a text field in a lab tab, click into the field, start dictation, speak, stop
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-24T20:07:32Z @kj focused() in src/index.ts stops at the iframe element, targetKind() gives none for it, so write() inserts nothing
+  - log: 2026-12-24T20:07:32Z @kj added
+  - log: 2026-12-24T20:52:58Z @kj closed
 
 ## Speech model `MODEL`
 

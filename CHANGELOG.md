@@ -2,6 +2,18 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.42] - 2026-12-24
+
+### Added
+
+- Dictation works in a text field of a page that is open in a lab tab and comes from the lab's own address, such as the message field of a chat page: the words go in at the cursor, the grey draft shows at the field, any key pressed there stops dictation, and Enter acts after the last words are written
+
+### Fixed
+
+- The floating panel no longer covers the text field of such a page; it moves to the opposite edge
+- Editors that keep their own copy of the text, such as Slate, take the dictated words into it, so a sent message holds them
+- The grey draft of a text field shows above the field when there is no room below it
+
 ## [1.1.41] - 2026-12-24
 
 ### Changed

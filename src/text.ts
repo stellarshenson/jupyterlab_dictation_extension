@@ -19,13 +19,16 @@ export function targetKind(active: Element | null): TargetKind {
   if (active.closest('.jp-Terminal')) {
     return 'terminal';
   }
-  if (active.closest('.cm-editor')) {
+  // One of a page in an iframe is not the lab's; it takes text as any contenteditable field.
+  if (active.closest('.cm-editor') && active.ownerDocument === document) {
     return 'editor';
   }
+  // By name: an element of a page in an iframe is no instance of the lab window's classes.
+  const field = active as HTMLInputElement;
   if (
-    (active instanceof HTMLTextAreaElement ||
-      (active instanceof HTMLInputElement && TEXT_INPUT.test(active.type))) &&
-    !active.readOnly
+    (field.localName === 'textarea' ||
+      (field.localName === 'input' && TEXT_INPUT.test(field.type))) &&
+    !field.readOnly
   ) {
     return 'input';
   }
@@ -35,6 +38,25 @@ export function targetKind(active: Element | null): TargetKind {
     return 'editable';
   }
   return 'none';
+}
+
+/**
+ * The box of `node` on the lab page: that of a node in an iframe counts from the inner edge
+ * of the iframe's border.
+ */
+export function pageBox(node: Element) {
+  let { left, top, right, bottom } = node.getBoundingClientRect();
+  let view = node.ownerDocument.defaultView;
+  let frame: Element | null | undefined;
+  while (view !== window && (frame = view?.frameElement)) {
+    const box = frame.getBoundingClientRect();
+    left += box.left + frame.clientLeft;
+    right += box.left + frame.clientLeft;
+    top += box.top + frame.clientTop;
+    bottom += box.top + frame.clientTop;
+    view = frame.ownerDocument.defaultView;
+  }
+  return { left, top, right, bottom };
 }
 
 /**

@@ -1023,6 +1023,197 @@ describe('dictation state', () => {
   });
 });
 
+describe('ACC-TEXT-258-FRAME: the focus is in a field of a page in an iframe', () => {
+  let frame: HTMLIFrameElement;
+  let page: Document;
+  let end: () => Promise<void>;
+
+  beforeEach(() => {
+    frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    page = frame.contentDocument!;
+  });
+
+  // The stop ends every dictation, so none runs into the next test.
+  afterEach(async () => {
+    await end();
+    jest.restoreAllMocks();
+    frame.remove();
+  });
+
+  /** A focused field of the page: a text area, or a contenteditable box with the caret at its end. */
+  function field<T extends HTMLElement>(tag: string, text = ''): T {
+    const node = page.createElement(tag) as T;
+    node.textContent = text;
+    if (tag === 'div') {
+      node.setAttribute('contenteditable', 'true');
+    }
+    page.body.appendChild(node);
+    frame.focus();
+    node.focus();
+    if (tag === 'div') {
+      page.getSelection()!.selectAllChildren(node);
+      page.getSelection()!.collapseToEnd();
+    }
+    expect(document.activeElement).toBe(frame);
+    expect(page.activeElement).toBe(node);
+    return node;
+  }
+
+  async function dictate() {
+    const { commands } = await activate();
+    await commands.execute(TOGGLE_COMMAND);
+    await flush();
+    const socket = FakeSocket.last!;
+    socket.open();
+    socket.receive({ type: 'status', state: 'listening' });
+    end = async () => {
+      if (commands.isToggled(TOGGLE_COMMAND)) {
+        await commands.execute(TOGGLE_COMMAND);
+      }
+      socket.receive({ type: 'status', state: 'stopped' });
+    };
+    return { commands, socket };
+  }
+
+  /** Presses a key in the page. */
+  function pressIn(target: Element, init: KeyboardEventInit): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      ...init
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it('text goes in at the caret of a text area, and the draft shows under it, at its place on the lab page', async () => {
+    const area = field<HTMLTextAreaElement>('textarea', 'one two');
+    area.setSelectionRange(3, 3);
+    frame.getBoundingClientRect = () => ({ left: 100, top: 50 }) as DOMRect;
+    jest.spyOn(frame, 'clientLeft', 'get').mockReturnValue(2);
+    jest.spyOn(frame, 'clientTop', 'get').mockReturnValue(3);
+    area.getBoundingClientRect = () =>
+      ({ left: 10, right: 310, top: 20, bottom: 44 }) as DOMRect;
+    const { socket } = await dictate();
+
+    socket.receive({ type: 'draft', text: 'and' });
+    const label = document.querySelector<HTMLElement>(
+      '.jp-Dictation-draftLabel'
+    )!;
+    expect(label.textContent).toBe('and');
+    expect(label.style.left).toBe('112px');
+    expect(label.style.top).toBe('97px');
+    expect(label.style.maxWidth).toBe('300px');
+    // A press in the page moves the caret, as one in the lab.
+    area.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(label.isConnected).toBe(false);
+
+    socket.receive({ type: 'text', text: 'and a half' });
+    expect(area.value).toBe('one and a half two');
+    expect(Notification.info).not.toHaveBeenCalled();
+  });
+
+  it('an editor of the page that takes the text itself gets it in a beforeinput event, with the space before a second segment that comes before it shows the first', async () => {
+    const box = field('div', 'call');
+    const execCommand = jest.fn(() => true);
+    page.execCommand = execCommand;
+    const taken: Array<string | null> = [];
+    box.addEventListener('beforeinput', event => {
+      expect(event).toBeInstanceOf((frame.contentWindow as any).InputEvent);
+      expect(event.inputType).toBe('insertText');
+      event.preventDefault();
+      taken.push(event.data);
+    });
+    const { socket } = await dictate();
+    socket.receive({ type: 'text', text: '(' });
+    socket.receive({ type: 'text', text: 'hello' });
+    socket.receive({ type: 'text', text: 'world' });
+    expect(taken).toEqual([' (', 'hello', ' world']);
+    expect(execCommand).not.toHaveBeenCalled();
+
+    // Once the page shows a change, the text before the caret alone decides.
+    box.textContent = '';
+    page.getSelection()!.collapse(box, 0);
+    await flush();
+    socket.receive({ type: 'text', text: 'next' });
+    expect(taken[3]).toBe('next');
+  });
+
+  it('a plain contenteditable field of the page, also one of a code editor, takes the insertion of its own document', async () => {
+    field('div', 'call').className = 'cm-editor';
+    const execCommand = jest.fn(() => true);
+    page.execCommand = execCommand;
+    const { socket } = await dictate();
+    socket.receive({ type: 'text', text: 'hello' });
+    expect(execCommand.mock.calls).toEqual([['insertText', false, ' hello']]);
+  });
+
+  it('ACC-KEYS-16-ANYKEY: a letter and the dictation key pressed in the page stop dictation, a modifier alone does not; after the stop the page keeps no listener', async () => {
+    const area = field('textarea');
+    const { commands, socket } = await dictate();
+    expect(
+      pressIn(area, { keyCode: 16, shiftKey: true }).defaultPrevented
+    ).toBe(false);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(true);
+
+    expect(pressIn(area, { keyCode: 65 }).defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(pressIn(area, { keyCode: 65 }).defaultPrevented).toBe(false);
+    socket.receive({ type: 'status', state: 'stopped' });
+
+    // The lab's command does not get the key of a page, so the listener stops for it.
+    await commands.execute(TOGGLE_COMMAND);
+    expect(
+      pressIn(area, { keyCode: 32, ctrlKey: true, shiftKey: true })
+        .defaultPrevented
+    ).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+  });
+
+  it('ACC-KEYS-84-ENTER: Enter pressed in a page that got the focus after the start reaches its field once, after the final text', async () => {
+    const { commands, socket } = await dictate();
+    const area = field<HTMLTextAreaElement>('textarea');
+    window.dispatchEvent(new Event('blur')); // as the browser sends when the focus goes into an iframe
+    const reached: string[] = [];
+    page.addEventListener('keydown', event => {
+      reached.push(`${event.key} ${area.value}`);
+    });
+    const enter = pressIn(area, { key: 'Enter', keyCode: 13 });
+    expect(enter.defaultPrevented).toBe(true);
+    expect(commands.isToggled(TOGGLE_COMMAND)).toBe(false);
+    expect(reached).toEqual([]);
+    socket.receive({ type: 'text', text: 'final words' });
+    socket.receive({ type: 'status', state: 'stopped' });
+    expect(reached).toEqual(['Enter final words']);
+  });
+
+  it('the focus goes back to the field of the page after a click on the status section button', async () => {
+    const area = field('textarea');
+    const { commands } = await dictate();
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    void commands.execute(TOGGLE_COMMAND, { toolbar: true });
+    // The toolbar button takes the focus, and the browser clears that of the page.
+    button.focus();
+    area.blur();
+    await flush();
+    expect(document.activeElement).toBe(frame);
+    expect(page.activeElement).toBe(area);
+    button.remove();
+  });
+
+  it('ACC-TEXT-31-NOTARGET: a page of another origin takes no text and raises no error', async () => {
+    field('textarea');
+    jest.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null);
+    const { socket } = await dictate();
+    socket.receive({ type: 'draft', text: 'hello' });
+    socket.receive({ type: 'text', text: 'hello' });
+    expect(document.querySelector('.jp-Dictation-draftLabel')).toBeNull();
+    expect(Notification.info).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ACC-MODEL-91-LANGSWITCH: the chosen model does not have the saved language', () => {
   beforeEach(() => {
     const model = (id: string, languages: string[]) => ({

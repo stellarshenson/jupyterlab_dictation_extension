@@ -9,7 +9,7 @@
 
 import { EditorView } from '@codemirror/view';
 
-import { targetKind } from './text';
+import { pageBox, targetKind } from './text';
 
 /** A box on the page, as getBoundingClientRect gives it. */
 export interface IBox {
@@ -115,7 +115,7 @@ export function avoided(
     const { top, bottom } = active!.getBoundingClientRect();
     marker = { left, right, top, bottom };
   } else if (kind === 'input' || kind === 'editable') {
-    marker = active!.getBoundingClientRect();
+    marker = pageBox(active!);
   }
   return [marker ? [...boxes, marker] : boxes, rest, marker];
 }

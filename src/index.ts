@@ -31,6 +31,8 @@ import { IFormRendererRegistry, LabIcon } from '@jupyterlab/ui-components';
 
 import { CommandRegistry } from '@lumino/commands';
 
+// The listeners that remove the draft are added in activate() at once, so this import cannot be deferred.
+// eslint-disable-next-line jupyter/prefer-lazy-imports
 import { clearDraft, draftInEditor, draftLabel } from './draft';
 
 import { languageField } from './field';
@@ -95,6 +97,8 @@ interface ISession {
   last: string;
   /** The id of the progress notification; empty when none shows. */
   progress: string;
+  /** The text an editor has taken and does not show yet; the next segment is spaced after it. */
+  unshown: string;
   /** The no-active-input notification has shown in this dictation. */
   noTarget: boolean;
   /** The server reported status listening; the floating panel shows from then. */
@@ -213,6 +217,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let ownsCapture = false;
     // Dictation is paused for audio playback; running stays true (ACC-PAUSE-245).
     let paused = false;
+    // Ends the listeners on the pages in lab tabs at the stop (focused()).
+    let pages = new AbortController();
     // The session detached by a pause, kept for the Enter replay until it finishes.
     let pausedSession: ISession | null = null;
     // The player state poll timer, 0 while not polling, and whether a poll waits for its answer.
@@ -248,8 +254,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     const setRunning = (value: boolean) => {
       running = value;
-      if (!value) {
+      if (value) {
+        focused(); // listens on the page that has the focus
+      } else {
         stopPolling();
+        pages.abort();
+        pages = new AbortController();
       }
       update();
     };
@@ -374,14 +384,23 @@ const plugin: JupyterFrontEndPlugin<void> = {
       current.replay = null;
     };
 
-    // The focused element.
+    // The focused element. A toolkit field such as the file browser filter (jp-search) keeps its
+    // input in a shadow root, and a page in a lab tab keeps its fields in the document of an
+    // iframe, null for a page of another origin. While dictation runs, each such page gets the
+    // listeners, since its events do not reach the lab's document; adding them again does nothing.
     const focused = () => {
       let active = document.activeElement;
-      // A toolkit field such as the file browser filter (jp-search) keeps its input in a shadow root.
-      while (active?.shadowRoot?.activeElement) {
-        active = active.shadowRoot.activeElement;
+      for (;;) {
+        const page = (active as HTMLIFrameElement | null)?.contentDocument;
+        if (page && running) {
+          listen(page, pages.signal);
+        }
+        const inner = (page ?? active?.shadowRoot)?.activeElement;
+        if (!inner) {
+          return active;
+        }
+        active = inner;
       }
-      return active;
     };
 
     // The notebook cell or file editor that holds the focus.
@@ -444,7 +463,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
         );
         written = true;
       } else if (kind === 'editable') {
-        const selection = document.getSelection();
+        const page = active!.ownerDocument;
+        const selection = page.getSelection();
         if (selection?.rangeCount) {
           const caret = selection.getRangeAt(0).cloneRange();
           // The field's text before the caret, for the space before the segment: the selection's text
@@ -455,11 +475,37 @@ const plugin: JupyterFrontEndPlugin<void> = {
             caret.startContainer,
             caret.startOffset
           );
-          const before = selection.toString();
+          const before = selection.toString() + current.unshown;
           selection.removeAllRanges();
           selection.addRange(caret);
-          // The browser's own insertion shows a newline, keeps the undo history and fires the input event.
-          written = document.execCommand('insertText', false, next(before));
+          const data = next(before);
+          new MutationObserver((_, observer) => {
+            observer.disconnect();
+            current.unshown = '';
+          }).observe(active!, {
+            characterData: true,
+            childList: true,
+            subtree: true
+          });
+          // An editor that keeps its own copy of the text, such as Slate, takes it from beforeinput
+          // and prevents the browser's insertion; execCommand fires no beforeinput in Chromium.
+          if (
+            active!.dispatchEvent(
+              new page.defaultView!.InputEvent('beforeinput', {
+                inputType: 'insertText',
+                data,
+                bubbles: true,
+                cancelable: true,
+                composed: true
+              })
+            )
+          ) {
+            // The browser's own insertion shows a newline, keeps the undo history and fires the input event.
+            written = page.execCommand('insertText', false, data);
+          } else {
+            current.unshown += data;
+            written = true;
+          }
         }
       }
       if (written) {
@@ -871,6 +917,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         model,
         last: lastWritten,
         progress: '',
+        unshown: '',
         noTarget: false,
         listening: false,
         done: false,
@@ -1079,7 +1126,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }
         // The toolbar button focuses itself after its click; the focus goes back to where the user types.
         if (args.toolbar) {
-          const typing = document.activeElement as HTMLElement | null;
+          const typing = focused() as HTMLElement | null;
           setTimeout(() => typing?.focus());
         }
         return running ? stop() : void start();
@@ -1117,60 +1164,66 @@ const plugin: JupyterFrontEndPlugin<void> = {
       true
     );
 
-    // The draft goes when its text target loses the focus, and at a pointer press, which
-    // moves the caret or the focus; the next draft frame shows it at the caret of that time.
-    document.addEventListener('focusout', clearDraft, true);
-    document.addEventListener('pointerdown', clearDraft, true);
-
     // Any key press stops dictation. A modifier alone is the start of a chord, and the
     // dictation key and Enter or Space on the focused button stop it through the command -
     // stopping here too would start it again. Every stopping key is consumed; an Enter is
     // recorded and replayed at its target once the final text is written (ACC-KEYS-84-ENTER),
-    // and the replay's own keydown is not a stopping key.
-    document.addEventListener(
-      'keydown',
-      event => {
-        if (
-          !running ||
-          replaying ||
-          CommandRegistry.isModifierKeyPressed(event) ||
-          ((event.key === 'Enter' || event.key === ' ') &&
-            (event.target as Element).closest?.('.jp-Dictation-button'))
-        ) {
-          return;
-        }
-        const keystroke = CommandRegistry.keystrokeForKeydownEvent(event);
-        const ownKey = app.commands.keyBindings.some(
+    // and the replay's own keydown is not a stopping key. In a page the dictation key stops here
+    // too, since the command does not get it.
+    const stopOnKey = (event: KeyboardEvent) => {
+      if (
+        !running ||
+        replaying ||
+        CommandRegistry.isModifierKeyPressed(event) ||
+        ((event.key === 'Enter' || event.key === ' ') &&
+          (event.target as Element).closest?.('.jp-Dictation-button'))
+      ) {
+        return;
+      }
+      const keystroke = CommandRegistry.keystrokeForKeydownEvent(event);
+      const ownKey =
+        event.currentTarget === document &&
+        app.commands.keyBindings.some(
           binding =>
             binding.command === TOGGLE_COMMAND &&
             binding.keys.includes(keystroke)
         );
-        if (!ownKey) {
-          // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
-          event.preventDefault();
-          event.stopPropagation();
-          const replay = event.key === 'Enter' ? enterReplay(event) : null;
-          if (event.key !== 'Enter') {
-            stop();
-          } else if (session) {
-            session.replay = replay;
-            stop();
-          } else if (paused && pausedSession && !pausedSession.done) {
-            pausedSession.replay = replay;
-            stop();
-          } else {
-            stop();
-            replaying = true;
-            try {
-              replay?.();
-            } finally {
-              replaying = false;
-            }
+      if (!ownKey) {
+        // The stopping key reaches neither Lumino's shortcuts nor the editor or terminal.
+        event.preventDefault();
+        event.stopPropagation();
+        const replay = event.key === 'Enter' ? enterReplay(event) : null;
+        if (event.key !== 'Enter') {
+          stop();
+        } else if (session) {
+          session.replay = replay;
+          stop();
+        } else if (paused && pausedSession && !pausedSession.done) {
+          pausedSession.replay = replay;
+          stop();
+        } else {
+          stop();
+          replaying = true;
+          try {
+            replay?.();
+          } finally {
+            replaying = false;
           }
         }
-      },
-      true
-    );
+      }
+    };
+
+    // The draft goes when its text target loses the focus, and at a pointer press, which
+    // moves the caret or the focus; the next draft frame shows it at the caret of that time.
+    const listen = (page: Document, signal?: AbortSignal) => {
+      const options = { capture: true, signal };
+      page.addEventListener('focusout', clearDraft, options);
+      page.addEventListener('pointerdown', clearDraft, options);
+      page.addEventListener('keydown', stopOnKey, options);
+    };
+    listen(document);
+    // The focus can go into a page before the panel shows, which asks for it on every frame.
+    window.addEventListener('blur', focused);
 
     const settings = settingRegistry.load(plugin.id);
 

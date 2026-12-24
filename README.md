@@ -18,7 +18,7 @@ Dictation for JupyterLab: speak, and the transcribed text appears where you are 
 
 ## Features
 
-- Speech to text: your words are written where you type - a notebook cell or code editor, the terminal, a text input or textarea, or an editable field such as a chat message box - with no pause needed
+- Speech to text: your words are written where you type - a notebook cell or code editor, the terminal, a text input or textarea, or an editable field such as a chat message box, also in a page of the lab's own address open in a lab tab - with no pause needed
 - Grey draft: words not yet final show in grey; only final text is written
 - Spoken punctuation: say comma, full stop or new line to write that mark
 - Spoken numbers and letters: a count is written as digits and spoken letters join into an acronym; a price stays words

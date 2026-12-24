@@ -838,6 +838,14 @@ Where the transcribed text is written
   - log: 2026-12-15T13:50:58Z @kj owner decision 2026-12-15: Record key refuses Ctrl+C
   - log: 2026-12-15T16:42:48Z @kj owner decision 2026-12-15: the notification-centre entry is enough for the Ctrl+C refusal while this lab draws no toasts; Ctrl+C is an edge case, no on-screen line; WF8 fresh review SHIP round 1, owner asked one confirmation round
   - log: 2026-12-15T17:19:36Z @kj closed
+- [x] `ACC-TEXT-258-FRAME` **Dictation works in a page open in a lab tab** - HIGH; focus in a text field of a same-origin page in a lab tab: final text goes in at the caret and the page's own editor keeps it, the grey draft shows at the field, any key pressed there stops dictation, Enter acts after the final text
+  - evidence: text.spec.ts ACC-TEXT-258-FRAME, Jest iframe cases; Jest 352/352, Galata 189/189; real Cinny 5.0.3 in an iframe with a stand-in server: sent messages hold every dictated word once, in order; live chat not tried
+  - mechanism: 2026-12-24T20:52:58Z @kj focused() goes into same-origin iframes and listens there for keys while dictation runs; write() offers beforeinput first, execCommand only when the page did not take it; pageBox() gives the field's place on the lab page
+  - related: ACC-TEXT-30-INPUT, ACC-KEYS-16-ANYKEY, ACC-KEYS-84-ENTER, ACC-CUE-74-CLEAR
+  - test: jest dictation.spec.ts: iframe with textarea and contenteditable; galata text.spec.ts: the same in a main-area tab, with an editor that keeps its own copy of the text
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-24T20:07:32Z @kj added
+  - log: 2026-12-24T20:52:58Z @kj closed
 
 ## Audio status bar control `STATUS`
 
