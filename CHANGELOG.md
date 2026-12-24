@@ -2,6 +2,14 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.41] - 2026-12-24
+
+### Changed
+
+- The extension needs JupyterLab 4.7.0 or newer; before it was 4.6
+- The JupyterLab frontend packages it builds against are at their 4.7 versions, which brings xterm.js 6.1 for the terminal
+- The Python packages `json5` and `av` are needed at 0.17 and 19.1 or newer
+
 ## [1.1.39] - 2026-12-24
 
 ### Changed

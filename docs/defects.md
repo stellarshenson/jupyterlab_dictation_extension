@@ -99,6 +99,12 @@ The moving line under the top bar while dictation runs
   - log: 2026-12-14T21:04:54Z @kj added
   - log: 2026-12-15T17:19:37Z @kj closed
   - log: 2026-12-15T17:19:46Z @kj edited evidence "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; Jest and Galata ACC-CUE-249 pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4" -> "fixed by ACC-CUE-249-VOICE-WAVE: the waveform replaces the 18 px glyph; its Jest and Galata tests pass; Galata 184/184, Jest 337/337, lint:check exit 0 (tmp/workflows/chip-first/slow.json); pytest 448/448 (race-ctrlc/slow.json); pinned confirm SHIP round 4"
+- [ ] `DEF-CUE-63-FRAME-COVER` **Panel covers the input field of a page in a lab tab** - MAJOR; Microchat page open in a lab tab, focus in its message field at the bottom: the red panel sits at the bottom edge and covers the field; expected at the top edge, as ACC-CUE-93-OPPOSITE says
+  - related: ACC-CUE-74-CLEAR, ACC-CUE-93-OPPOSITE
+  - repro: open a page with a text field at its bottom in a lab tab, click into the field, start dictation
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-24T20:04:50Z @kj focused() stops at the iframe element; avoided() in src/panel.ts gets no input marker from it, so place() takes the bottom edge
+  - log: 2026-12-24T20:04:50Z @kj added
 
 ## Dictated text `TEXT`
 
