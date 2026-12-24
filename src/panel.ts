@@ -1,8 +1,8 @@
 /**
- * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a waveform that follows the
- * voice (ACC-CUE-249-VOICE-WAVE), the elapsed time and a stop button; while paused for audio
- * playback it shows a pause glyph and Paused; at the stop it reads Stopped for 2 s
- * (ACC-PAUSE-247-PAUSE-CUE). It floats over the main work area, at the edge opposite the input
+ * The floating panel that shows dictation is on (ACC-CUE-73-PANEL): a waveform of the
+ * pitches of the present sound (ACC-CUE-256-WAVE-LIVE), the elapsed time and a stop button;
+ * while paused for audio playback it shows a pause glyph and Paused; at the stop it reads
+ * Stopped for 2 s (ACC-PAUSE-247-PAUSE-CUE). It floats over the main work area, at the edge opposite the input
  * marker (ACC-CUE-93-OPPOSITE), away from the line being written, the draft and the focused
  * field (ACC-CUE-74-CLEAR).
  */
@@ -19,12 +19,10 @@ export interface IBox {
   bottom: number;
 }
 
-// Each waveform bar's share of the voice level, uneven so the bars read as a voice waveform; in
-// silence every bar is 2 px.
-const BARS = [0.35, 0.6, 0.45, 0.85, 1, 0.7, 0.9, 0.5, 0.3];
-const BAR = 28; // px, the height of a bar at full level
-// The level from which the bars are full: the 75th percentile of the server levels of the 100 ms speech chunks of librispeech-1272-128104-0000.wav; their median 0.395 draws the tallest bar 25 px, their 90th percentile is 0.48, pauses are 0.
-const LOUD = 0.45;
+const SILENT: number[] = Array(25).fill(0); // the strength of each bar's pitch band in silence
+const HALF = 50; // ms of sound one list of a level frame covers
+const RISE = 35; // ms, the time constant of a bar that rises
+const FALL = 90; // ms, of a bar that falls
 const GAP = 16; // px between the panel and the edge of the work area
 const STOPPED = 2000; // ms Stopped shows
 
@@ -143,11 +141,10 @@ export class DictationPanel {
     private readonly _work: () => Element | null
   ) {
     this.node.className = 'jp-Dictation-panel';
-    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph">${PAUSE}</span><span class="jp-Dictation-panelBars">${BARS.map(() => '<i></i>').join('')}</span><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><span class="jp-Dictation-panelPaused">Paused</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
-    this._bars = Array.from(this.node.querySelectorAll('i'));
+    this.node.innerHTML = `<span class="jp-Dictation-panelGlyph jp-Dictation-panelStopped">${MIC_OFF}</span><span class="jp-Dictation-panelGlyph jp-Dictation-panelPausedGlyph">${PAUSE}</span><svg class="jp-Dictation-panelBars" viewBox="0 0 123 28" aria-hidden="true"><path fill="none" stroke="currentcolor" stroke-width="3" stroke-linecap="round"/></svg><span class="jp-Dictation-panelTime"></span><span class="jp-Dictation-panelStopped">Stopped</span><span class="jp-Dictation-panelPaused">Paused</span><button class="jp-Dictation-panelStop" tabindex="-1" title="Stop dictation" aria-label="Stop dictation">${STOP}</button>`;
+    this._wave = this.node.querySelector('.jp-Dictation-panelBars path')!;
     this._time = this.node.querySelector('.jp-Dictation-panelTime')!;
     this.node.querySelector('button')!.addEventListener('click', stop);
-    this.level(0);
   }
 
   /**
@@ -167,7 +164,8 @@ export class DictationPanel {
       if (state === true) {
         this._since = Date.now();
       }
-      this.level(0);
+      this._bands = [SILENT, SILENT];
+      this._draw(SILENT);
       if (!this.node.isConnected) {
         document.body.appendChild(this.node);
         this._tick();
@@ -177,15 +175,49 @@ export class DictationPanel {
     }
   }
 
-  /** The voice level of a level frame, 0 in silence to 1 at full scale. */
-  level(value: number): void {
-    const voice = Math.min(value / LOUD, 1);
-    this._bars.forEach((bar, i) => {
-      bar.style.height = `${2 + voice * BARS[i] * (BAR - 2)}px`;
-    });
+  /**
+   * The bands of a level frame: the strengths of 25 pitch bands, 0 to 1, in each 50 ms of its
+   * sound. They take the place of the frame before, so a burst of frames plays no old sound.
+   */
+  level(bands: number[][]): void {
+    this._bands = bands;
+    this._heard = performance.now();
   }
 
-  // Every frame while the panel shows: the elapsed time, and the place clear of the text.
+  // One vertical line per bar, 5 px apart: with its round ends 3 px high at 0 and 28 px at 1.
+  private _draw(bars: number[]): void {
+    this._bars = bars;
+    this._wave.setAttribute(
+      'd',
+      bars
+        .map((bar, i) => {
+          const half = 12.5 * bar;
+          return `M${1.5 + 5 * i} ${(14 - half).toFixed(2)}V${(14 + half).toFixed(2)}`;
+        })
+        .join('')
+    );
+  }
+
+  // Moves each bar towards the strength of its band; bars that all have theirs are not drawn again.
+  private _ease(): void {
+    const now = performance.now();
+    const target = this._bands[now - this._heard < HALF ? 0 : 1];
+    const elapsed = now - this._eased;
+    this._eased = now;
+    if (this._bars.some((bar, i) => bar !== target[i])) {
+      this._draw(
+        this._bars.map((bar, i) => {
+          const gap = target[i] - bar;
+          return Math.abs(gap) < 0.01
+            ? target[i]
+            : target[i] - gap * Math.exp(-elapsed / (gap > 0 ? RISE : FALL));
+        })
+      );
+    }
+  }
+
+  // Every frame while the panel shows: the elapsed time, the place clear of the text, and the
+  // waveform, last because a change before the boxes are read makes the browser lay out twice.
   private _tick = () => {
     if (!this.node.isConnected) {
       return;
@@ -205,12 +237,17 @@ export class DictationPanel {
       this.node.style.left = `${left}px`;
       this.node.style.top = `${top}px`;
     }
+    this._ease();
     requestAnimationFrame(this._tick);
   };
 
   private _state: boolean | 'paused' = false;
   private _since = 0;
   private _hide = 0;
-  private readonly _bars: HTMLElement[];
+  private _bands: number[][] = [];
+  private _heard = 0;
+  private _eased = 0;
+  private _bars = SILENT;
+  private readonly _wave: Element;
   private readonly _time: HTMLElement;
 }

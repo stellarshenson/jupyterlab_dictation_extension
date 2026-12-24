@@ -4,10 +4,24 @@
  * microphone commands of jupyterlab_audio_extension, whose own plugin the test server keeps
  * off (jupyter_server_test_config.py).
  */
-import { IJupyterLabPageFixture, test as base } from '@jupyterlab/galata';
+import {
+  IJupyterLabPageFixture,
+  JupyterLabPage,
+  test as base
+} from '@jupyterlab/galata';
 import type { Route, WebSocketRoute } from '@playwright/test';
 
 export { expect } from '@jupyterlab/galata';
+
+// Galata waits 15 s for the lab to start, with no option for it; on a loaded machine the start
+// took up to 26 s. Its page.goto passes both of its start waits through this method.
+const { waitForCondition } = JupyterLabPage.prototype;
+JupyterLabPage.prototype.waitForCondition = function (
+  condition,
+  timeout = 30000
+) {
+  return waitForCondition.call(this, condition, timeout);
+};
 
 export interface IFrame {
   type: string;

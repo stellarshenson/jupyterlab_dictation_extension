@@ -28,11 +28,12 @@ The websocket at stream takes four messages from the browser:
 
 The server answers a start with {"type": "status", "state": "loading" | "listening" |
 "stopped"}, {"type": "text", "text": ...}, {"type": "draft", "text": ...}, {"type": "level",
-"level": ...} and {"type": "error", "message": ...}. A text frame holds final text, which the
-browser writes. A draft frame holds every word after the last final text; the browser shows it in
+"bands": [[...], [...]]} and {"type": "error", "message": ...}. A text frame holds final text,
+which the browser writes. A draft frame holds every word after the last final text; the browser shows it in
 grey in place of the draft before it and never writes it, and an empty text removes it. A level
-frame comes with each 100 ms of audio read: the voice level from 0, at the speech gate (-40 dBFS)
-and under it, to 1 at full scale, on a decibel scale. A start for a
+frame comes with each 100 ms of audio as parec gives it, also while the model decodes: two lists,
+one per 50 ms, of the strengths of 25 pitch bands, from 0 to 1 (bands() below), all 0 under the
+speech gate (-40 dBFS). A start for a
 model that has not passed initialisation gets an error with "code": "uninitialised". Every start
 ends with status stopped; after a stop the server sends the remaining text first.
 
@@ -82,11 +83,11 @@ carries that group's files, state and usable flag, and its download's done bytes
 
 import asyncio
 import json
-import math
 import re
 import threading
 from asyncio.subprocess import PIPE
 
+import numpy as np
 import tornado
 from jupyter_server.auth.decorator import ws_authenticated
 from jupyter_server.base.handlers import APIHandler, JupyterHandler
@@ -95,7 +96,7 @@ from jupyter_server.utils import url_path_join
 from tornado.websocket import WebSocketClosedError, WebSocketHandler
 
 from .models import MODELS, choices
-from .transcriber import GATE, PAREC, downloaded, initialised, listen, model_for, reset
+from .transcriber import CHUNK, GATE, PAREC, downloaded, initialised, listen, model_for, reset
 from .voice.manager import VoiceManager
 from .voice.runtime import AlreadyRunning, LicenceNotAccepted
 
@@ -113,6 +114,27 @@ SCHEMA = {
 # Seconds a start waits for a dictation to listen, and a stop for it to stop: the tab asks for the
 # model list, turns on the microphone and opens the socket, and the server loads the model
 WAIT = 30
+
+WINDOW = 1024  # samples (64 ms) that one list of band strengths is computed from; a list ends every 50 ms
+BEFORE = 2 * WINDOW - CHUNK // 2  # bytes of the chunk before that the first window of a chunk reaches back into
+HANN = np.hanning(WINDOW)
+_EDGES = np.geomspace(120, 6000, 26) * WINDOW / 16000  # of the 25 pitch bands, in FFT bins
+_POINTS = np.linspace(_EDGES[:-1], _EDGES[1:], 8, axis=1)[..., None]
+# The FFT bins to the mean power of each band, read at 8 points between the bins
+BANDS = np.clip(1 - np.abs(_POINTS - np.arange(WINDOW // 2 + 1)), 0, 1).mean(axis=1).T
+# Decibels of loud speech per band, a line that falls because speech is quieter at high pitches: fitted to the 92nd
+# percentile of each band over the chunks from GATE up of tests/data/librispeech-1272-128104-0000.wav
+LOUD = 22.0 - 1.21 * np.arange(25)
+
+
+def bands(pcm):
+    """The strengths of 25 pitch bands, 120 to 6000 Hz, in each half of a chunk that BEFORE bytes come before: 1 at
+    LOUD, 0 from 26 dB under it and in a chunk under GATE."""
+    sound = np.frombuffer(pcm, np.int16) / 32768
+    if np.sqrt(np.mean(sound[-CHUNK // 2 :] ** 2)) < GATE:
+        return [[0] * 25] * 2
+    power = np.abs(np.fft.rfft(np.stack([sound[:WINDOW], sound[-WINDOW:]]) * HANN)) ** 2 @ BANDS
+    return (np.clip((10 * np.log10(power + 1e-9) - LOUD) / 26 + 1, 0, 1) ** 1.4).round(2).tolist()
 
 
 def _transcription(running):
@@ -487,7 +509,12 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
             self._status("listening")
             language = None if language == "auto" else language  # auto gives the model no language
             punctuation = message.get("punctuation", True)
-            await listen(self._parec.stdout, model, self._text, self._draft, language, self._level, punctuation)
+            sound = asyncio.StreamReader()
+            hearing = asyncio.ensure_future(self._hear(sound))
+            try:
+                await listen(sound, model, self._text, self._draft, language, punctuation)
+            finally:
+                hearing.cancel()  # it has ended with parec's output, unless listen failed
             if await self._parec.wait() and not self._stopping:
                 error = (await self._parec.stderr.read()).decode().strip()
                 raise RuntimeError(error or f"parec ended with code {self._parec.returncode}")
@@ -512,9 +539,20 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
         """Sends the words after the last final text; an empty text removes the draft shown."""
         self._send({"type": "draft", "text": text})
 
-    def _level(self, rms):
-        """Sends the voice level of a chunk: 0 at the speech gate and under it, 1 at full scale."""
-        self._send({"type": "level", "level": round(math.log(max(rms, GATE) / GATE) / math.log(1 / GATE), 2)})
+    async def _hear(self, sound):
+        """Sends a level frame per chunk of parec's output as it arrives, and passes the output on to sound, which
+        listen reads at the pace of the model."""
+        rest = bytes(BEFORE)
+        try:
+            while data := await self._parec.stdout.read(1 << 16):
+                sound.feed_data(data)
+                rest += data
+                while len(rest) >= BEFORE + CHUNK:
+                    self._send({"type": "level", "bands": bands(rest[: BEFORE + CHUNK])})
+                    rest = rest[CHUNK:]
+            sound.feed_eof()
+        except Exception as error:
+            sound.set_exception(error)  # listen raises it, so the dictation ends with the error
 
     def _send(self, frame):
         for frames in self._waits:

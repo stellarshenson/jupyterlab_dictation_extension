@@ -187,7 +187,8 @@ test('DEF-ENTRY-22-NAME-ICON: the Settings Editor lists the extension as Dictati
   );
   const entry = page.locator(`.jp-PluginList-entry[data-id="${PLUGIN}"]`);
   await expect(entry.locator('.jp-PluginList-entry-label-text')).toHaveText(
-    'Dictation Extension'
+    'Dictation Extension',
+    { timeout: 30000 }
   );
   // The path of waveformIcon, the LabIcon "dictation:waveform" in src/index.ts.
   await expect(entry.locator('svg path')).toHaveAttribute(

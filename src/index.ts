@@ -135,7 +135,7 @@ interface IFrame {
   type: 'status' | 'text' | 'draft' | 'level' | 'error';
   state?: string;
   text?: string;
-  level?: number;
+  bands?: number[][];
   message?: string;
 }
 
@@ -769,8 +769,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
           phraseDraft(current, frame.text ?? '');
         }
       } else if (frame.type === 'level') {
-        if (!paused) {
-          panel.level(frame.level ?? 0);
+        if (!paused && frame.bands) {
+          panel.level(frame.bands);
         }
       } else if (frame.type === 'error') {
         Notification.error(frame.message ?? '');

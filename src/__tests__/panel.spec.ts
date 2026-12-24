@@ -1,5 +1,5 @@
 /**
- * The floating panel: its states, the level bars, the elapsed time and the stop button
+ * The floating panel: its states, the waveform bars, the elapsed time and the stop button
  * (ACC-CUE-73-PANEL), and the place it takes: at the edge opposite the input marker
  * (ACC-CUE-93-OPPOSITE), clear of the text (ACC-CUE-74-CLEAR).
  */
@@ -8,10 +8,21 @@ import { EditorView } from '@codemirror/view';
 
 import { avoided, DictationPanel, IBox, place } from '../panel';
 
+const bars = (panel: DictationPanel) =>
+  panel.node.querySelector('.jp-Dictation-panelBars path')!;
+// Each line of the path as [x, top, bottom].
+const lines = (panel: DictationPanel) =>
+  bars(panel)
+    .getAttribute('d')!
+    .slice(1)
+    .split('M')
+    .map(line => line.split(/[ V]/).map(Number));
+// The heights of the bars in px: each line with its two round ends, 3 px together.
 const heights = (panel: DictationPanel) =>
-  Array.from(panel.node.querySelectorAll('i'), bar => bar.style.height);
-// The nine waveform bars in silence.
-const FLAT = Array(9).fill('2px');
+  lines(panel).map(([, top, bottom]) => bottom - top + 3);
+const FLAT = Array(25).fill(3);
+const SILENT = Array(25).fill(0);
+const LOW = [1, 1, 1, ...Array(22).fill(0)]; // sound in the three lowest pitch bands
 
 describe('ACC-CUE-73-PANEL: the floating panel', () => {
   let stop: jest.Mock;
@@ -44,7 +55,7 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     expect(panel.node.querySelector('button')!.title).toBe('Stop dictation');
   });
 
-  it('ACC-CUE-249-VOICE-WAVE: no microphone glyph while dictation runs, one waveform holds every bar, and the stopped and paused glyphs stay', () => {
+  it('ACC-CUE-256-WAVE-LIVE: no microphone glyph while dictation runs, one waveform holds the 25 bars, 5 px apart, and the stopped and paused glyphs stay', () => {
     panel.update(true);
     expect(
       Array.from(
@@ -57,8 +68,9 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     ]);
     const wave = panel.node.querySelectorAll('.jp-Dictation-panelBars');
     expect(wave).toHaveLength(1);
-    expect(wave[0].querySelectorAll('i')).toHaveLength(FLAT.length);
-    expect(panel.node.querySelectorAll('i')).toHaveLength(FLAT.length);
+    expect(lines(panel).map(([x]) => x)).toEqual(
+      Array.from({ length: 25 }, (_, i) => 1.5 + 5 * i)
+    );
     // Material mic off and pause, as before the waveform.
     expect(
       panel.node
@@ -74,38 +86,56 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
     ).toBe('M6 19h4V5H6v14zm8-14v14h4V5h-4z');
   });
 
-  // The median and the loudest server level of the speech chunks of librispeech-1272-128104-0000.wav, measured as for LOUD in panel.ts.
-  const MEDIAN = 0.395;
-  const LOUDEST = 0.58;
-  const px = () => heights(panel).map(parseFloat);
-
-  it('ACC-CUE-249-VOICE-WAVE: the measured median speech level draws the tallest bar at 24 px or more and at most 28 px, each bar at its own share', () => {
+  it('ACC-CUE-256-WAVE-LIVE: a low band raises left bars only, a full band is 28 px high, silence is 3 px', () => {
     panel.update(true);
-    panel.level(MEDIAN);
-    const median = px();
-    expect(Math.max(...median)).toBeGreaterThanOrEqual(24);
-    expect(Math.max(...median)).toBeLessThanOrEqual(28);
-    expect(new Set(median).size).toBe(median.length);
-    // Level 0.09, the quietest speech chunk of librispeech-1272-128104-0000.wav, draws the tallest bar lower than the median.
-    panel.level(0.09);
-    expect(Math.max(...px())).toBeLessThan(Math.max(...median));
-  });
-
-  it('ACC-CUE-249-VOICE-WAVE: louder speech stops at 28 px: the loudest measured speech level and level 1 draw the tallest bar 28 px, each bar at its own share', () => {
-    panel.update(true);
-    panel.level(1);
-    const full = px();
-    expect(Math.max(...full)).toBe(28);
-    expect(new Set(full).size).toBe(full.length);
-    panel.level(LOUDEST);
-    expect(px()).toEqual(full);
-  });
-
-  it('ACC-CUE-249-VOICE-WAVE: a level at or below the quiet floor, level 0, draws every bar 2 px', () => {
-    panel.update(true);
-    panel.level(1);
-    panel.level(0);
+    panel.level([LOW, LOW]);
+    jest.advanceTimersByTime(500);
+    expect(heights(panel)).toEqual([28, 28, 28, ...Array(22).fill(3)]);
+    panel.level([SILENT, SILENT]);
+    jest.advanceTimersByTime(1000);
     expect(heights(panel)).toEqual(FLAT);
+  });
+
+  it('ACC-CUE-256-WAVE-LIVE: the first list shows at once and the second 50 ms later; of a burst only the newest frame shows, and a resume starts flat', () => {
+    const high = [...LOW].reverse();
+    panel.update(true);
+    panel.level([LOW, high]);
+    jest.advanceTimersByTime(48);
+    expect(heights(panel)[0]).toBeGreaterThan(12);
+    expect(heights(panel)[24]).toBe(3);
+    jest.advanceTimersByTime(1000);
+    expect(heights(panel)).toEqual([...Array(22).fill(3), 28, 28, 28]);
+
+    panel.level([LOW, LOW]);
+    panel.level([SILENT, SILENT]);
+    jest.advanceTimersByTime(16);
+    expect(heights(panel)[0]).toBe(3);
+    expect(heights(panel)[24]).toBeLessThan(28);
+
+    panel.level([LOW, LOW]);
+    jest.advanceTimersByTime(500);
+    panel.update('paused');
+    panel.update(true);
+    expect(heights(panel)).toEqual(FLAT);
+    jest.advanceTimersByTime(500);
+    expect(heights(panel)).toEqual(FLAT);
+  });
+
+  it('ACC-CUE-257-WAVE-CPU: the bars are drawn once per animation frame while they move, and not at all once silence has settled', () => {
+    panel.update(true);
+    const draw = jest.spyOn(bars(panel), 'setAttribute');
+    panel.level([LOW, LOW]);
+    jest.advanceTimersByTime(80); // 5 animation frames of 16 ms
+    expect(draw).toHaveBeenCalledTimes(5);
+    panel.level([SILENT, SILENT]);
+    jest.advanceTimersByTime(1000);
+    expect(heights(panel)).toEqual(FLAT);
+    draw.mockClear();
+    for (let i = 0; i < 10; i++) {
+      panel.level([SILENT, SILENT]);
+      jest.advanceTimersByTime(100);
+    }
+    expect(draw).not.toHaveBeenCalled();
   });
 
   it('counts the elapsed time from the start', () => {
@@ -125,7 +155,8 @@ describe('ACC-CUE-73-PANEL: the floating panel', () => {
 
   it('ACC-PAUSE-247-PAUSE-CUE: shows Paused with the paused class, the pause glyph and the stop button, hides the bars, and returns to running on resume; a stop still shows Stopped', () => {
     panel.update(true);
-    panel.level(1);
+    panel.level([LOW, LOW]);
+    jest.advanceTimersByTime(100);
     expect(heights(panel)).not.toEqual(FLAT);
 
     panel.update('paused');

@@ -101,19 +101,24 @@ test('ACC-TEXT-29-TERMINAL: text goes to the focused terminal as typed input, wi
   tmpPath,
   dictation
 }) => {
-  await page.evaluate(
-    cwd =>
-      (window as any).jupyterapp.commands.execute('terminal:create-new', {
-        cwd
-      }),
-    tmpPath
-  );
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
   await page.waitForFunction(
     () =>
       (window as any).jupyterapp.shell.currentWidget?.content?.session
         ?.connectionStatus === 'connected'
   );
   await page.locator('.jp-Terminal').click();
+  // The shell reads its input from here on, so an Enter in the dictated text would run at once.
+  await page.keyboard.type('touch ready.txt\n');
+  await expect
+    .poll(() => page.contents.fileExists(`${tmpPath}/ready.txt`), {
+      timeout: 30000
+    })
+    .toBe(true);
 
   await toggle(page);
   await expect.poll(() => dictation.received).toEqual([START]);
@@ -129,7 +134,7 @@ test('ACC-TEXT-29-TERMINAL: text goes to the focused terminal as typed input, wi
   await toggle(page);
   await page.keyboard.press('Enter');
   await expect
-    .poll(() => page.contents.fileExists(file), { timeout: 15000 })
+    .poll(() => page.contents.fileExists(file), { timeout: 30000 })
     .toBe(true);
 });
 
@@ -168,13 +173,11 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST ACC-TEXT-248-FINISH-MUL
         ];
       })
     ).toEqual([[], 'please execute command']);
-    await page.evaluate(
-      cwd =>
-        (window as any).jupyterapp.commands.execute('terminal:create-new', {
-          cwd
-        }),
-      tmpPath
-    );
+    await page.evaluate(async cwd => {
+      await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+        cwd
+      });
+    }, tmpPath);
     await page.waitForFunction(
       () =>
         (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -197,7 +200,7 @@ test('ACC-TEXT-234-FINISH-ENTER ACC-TEXT-236-FINISH-LAST ACC-TEXT-248-FINISH-MUL
     // The phrase and its automatic full stop stayed out of the command; Enter ran it.
     const file = `${tmpPath}/executed.txt`;
     await expect
-      .poll(() => page.contents.fileExists(file), { timeout: 15000 })
+      .poll(() => page.contents.fileExists(file), { timeout: 30000 })
       .toBe(true);
     expect(await page.contents.fileExists(`${tmpPath}/please`)).toBe(false);
     expect(await page.contents.fileExists(`${tmpPath}/Please`)).toBe(false);
@@ -223,13 +226,12 @@ for (const [key, sequence, file] of FINISH_KEYS) {
     await setSetting(page, 'terminalFinishKey', key);
     await setSetting(page, 'terminalFinishContinue', false);
     try {
-      await page.evaluate(
-        cwd =>
-          (window as any).jupyterapp.commands.execute('terminal:create-new', {
-            cwd
-          }),
-        tmpPath
-      );
+      await page.evaluate(async cwd => {
+        await (window as any).jupyterapp.commands.execute(
+          'terminal:create-new',
+          { cwd }
+        );
+      }, tmpPath);
       await page.waitForFunction(
         () =>
           (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -266,7 +268,7 @@ for (const [key, sequence, file] of FINISH_KEYS) {
       if (key === 'enter') {
         await expect
           .poll(() => page.contents.fileExists(`${tmpPath}/${file}`), {
-            timeout: 15000
+            timeout: 30000
           })
           .toBe(true);
       }
@@ -290,13 +292,11 @@ test('ACC-TEXT-243-FINISH-CONTINUE ACC-TEXT-248-FINISH-MULTI: with the switch on
   await setSetting(page, 'terminalFinishKey', 'enter');
   await setSetting(page, 'terminalFinishContinue', true);
   try {
-    await page.evaluate(
-      cwd =>
-        (window as any).jupyterapp.commands.execute('terminal:create-new', {
-          cwd
-        }),
-      tmpPath
-    );
+    await page.evaluate(async cwd => {
+      await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+        cwd
+      });
+    }, tmpPath);
     await page.waitForFunction(
       () =>
         (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -329,7 +329,7 @@ test('ACC-TEXT-243-FINISH-CONTINUE ACC-TEXT-248-FINISH-MULTI: with the switch on
       .toEqual([command, '\r']);
     await expect
       .poll(() => page.contents.fileExists(`${tmpPath}/continued.txt`), {
-        timeout: 15000
+        timeout: 30000
       })
       .toBe(true);
     // Dictation stays toggled and listening: no stop frame was sent.
@@ -372,13 +372,11 @@ test("ACC-TEXT-29-TERMINAL ACC-TEXT-48-OPENER: a closing quote from the previous
   tmpPath,
   dictation
 }) => {
-  await page.evaluate(
-    cwd =>
-      (window as any).jupyterapp.commands.execute('terminal:create-new', {
-        cwd
-      }),
-    tmpPath
-  );
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
   await page.waitForFunction(
     () =>
       (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -423,13 +421,11 @@ test("ACC-TEXT-29-TERMINAL ACC-TEXT-48-OPENER: a close quote the server sends as
   tmpPath,
   dictation
 }) => {
-  await page.evaluate(
-    cwd =>
-      (window as any).jupyterapp.commands.execute('terminal:create-new', {
-        cwd
-      }),
-    tmpPath
-  );
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
   await page.waitForFunction(
     () =>
       (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -732,13 +728,11 @@ test('ACC-TEXT-70-DRAFT: a draft shows in a label in the corner of the focused t
   tmpPath,
   dictation
 }) => {
-  await page.evaluate(
-    cwd =>
-      (window as any).jupyterapp.commands.execute('terminal:create-new', {
-        cwd
-      }),
-    tmpPath
-  );
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
   await page.waitForFunction(
     () =>
       (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -771,7 +765,7 @@ test('ACC-TEXT-70-DRAFT: a draft shows in a label in the corner of the focused t
   await page.keyboard.press('Enter');
   await expect
     .poll(() => page.contents.fileExists(`${tmpPath}/final.txt`), {
-      timeout: 15000
+      timeout: 30000
     })
     .toBe(true);
   expect(await page.contents.fileExists(`${tmpPath}/drafted.txt`)).toBe(false);
@@ -1038,7 +1032,8 @@ test('DEF-TEXT-6-SCROLL: dictated text that wraps past the last visible row of a
   }, path);
   await page.waitForFunction(
     () =>
-      !!(window as any).jupyterapp.shell.currentWidget?.content?.editor?.editor
+      (window as any).jupyterapp.shell.currentWidget?.content?.editor?.editor
+        ?.state.doc.lines === 200
   );
   await measure(page);
   // The caret at the end of the last row wholly inside the editor's scroller.
@@ -1130,13 +1125,11 @@ test('ACC-TEXT-85-PUNCTWORDS: final text with a spoken mark and a new line lands
   await expect
     .poll(() => dictation.received)
     .toEqual([START, { type: 'stop' }]);
-  await page.evaluate(
-    cwd =>
-      (window as any).jupyterapp.commands.execute('terminal:create-new', {
-        cwd
-      }),
-    tmpPath
-  );
+  await page.evaluate(async cwd => {
+    await (window as any).jupyterapp.commands.execute('terminal:create-new', {
+      cwd
+    });
+  }, tmpPath);
   await page.waitForFunction(
     () =>
       (window as any).jupyterapp.shell.currentWidget?.content?.session
@@ -1151,7 +1144,7 @@ test('ACC-TEXT-85-PUNCTWORDS: final text with a spoken mark and a new line lands
   dictation.send({ type: 'text', text: '\n' });
   await expect
     .poll(() => page.contents.fileExists(`${tmpPath}/a,b.txt`), {
-      timeout: 15000
+      timeout: 30000
     })
     .toBe(true);
 });

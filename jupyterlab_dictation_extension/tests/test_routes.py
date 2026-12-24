@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 import tornado.httpclient
 
@@ -100,7 +101,7 @@ async def test_start_stop_sends_status_then_text_acc_model_27_transcribe_acc_ini
 
 
 async def test_draft_reaches_the_socket_between_text_frames_acc_text_70_draft(jp_ws_fetch, parecs, monkeypatch):
-    async def listen(stream, model, text, draft, language, level, punctuation):
+    async def listen(stream, model, text, draft, language, punctuation):
         draft("hello wor")
         text("Hello,")
         draft("world")
@@ -121,23 +122,89 @@ async def test_draft_reaches_the_socket_between_text_frames_acc_text_70_draft(jp
     ws.close()
 
 
-async def test_level_frames_reach_the_socket_while_dictation_runs_acc_cue_73_panel(jp_ws_fetch, parecs, monkeypatch):
-    # 0.5 s of silence, then 0.5 s at half of full scale (RMS 0.5, 34 of the 40 dB from the speech gate to full scale)
-    speaker = "import sys, time; sys.stdout.buffer.write(bytes(16000) + b'\\x00\\x40' * 8000); sys.stdout.flush(); time.sleep(60)"
-    monkeypatch.setattr(routes, "PAREC", [sys.executable, "-c", speaker])
+def tone(pitch, seconds):
+    """PCM of a sine of one pitch in Hz at RMS 0.1, -20 dBFS."""
+    at = np.arange(int(seconds * 16000)) / 16000
+    return (0.1 * 2**0.5 * 32768 * np.sin(2 * np.pi * pitch * at)).astype(np.int16).tobytes()
+
+
+async def levels(ws, count):
+    """The bands of the next level frames, each with the time it came; drafts and text may come between them."""
+    found = []
+    while len(found) < count:
+        if (received := await frame(ws))["type"] == "level":
+            found.append((received["bands"], time.monotonic()))
+    return found
+
+
+async def test_level_frames_hold_the_pitches_of_the_sound_acc_cue_256_wave_live(
+    jp_ws_fetch, parecs, monkeypatch, tmp_path
+):
+    # 0.5 s each of silence, a low tone, a high tone and silence
+    (tmp_path / "pcm").write_bytes(bytes(16000) + tone(200, 0.5) + tone(3000, 0.5) + bytes(16000))
+    monkeypatch.setattr(routes, "PAREC", ["sh", "-c", 'cat "$0"; exec sleep 60', str(tmp_path / "pcm")])
     ws = await jp_ws_fetch(*ROUTE)
     await ws.write_message(START)
-    assert await frame(ws) == {"type": "status", "state": "loading"}
-    assert await frame(ws) == {"type": "status", "state": "listening"}
 
-    levels = []
-    while len(levels) < 10:  # the drafts of the speech come between them
-        if (received := await frame(ws))["type"] == "level":
-            levels.append(received["level"])
+    lists = [half for bands, _ in await levels(ws, 20) for half in bands]  # one per 50 ms
 
-    assert levels == [0] * 5 + [0.85] * 5  # flat in silence
+    assert {len(half) for half in lists} == {25}
+    assert all(0 <= value <= 1 and value == round(value, 2) for half in lists for value in half)
+    assert lists[:10] == lists[30:] == [[0] * 25] * 10
+    # 200 Hz is in band 3 and 3000 Hz in band 20 of 25; the window of a tone's first list holds the sound before it too
+    assert all(half[3] == 1 and not any(half[8:]) for half in lists[11:20]), lists[11:20]
+    assert all(half[20] == 1 and not any(half[:17]) for half in lists[21:30]), lists[21:30]
     ws.close()
     await asyncio.wait_for(parecs[0].wait(), 10)
+
+
+async def test_level_frames_keep_pace_beside_a_slow_decode_acc_cue_257_wave_cpu(jp_ws_fetch, parecs, monkeypatch):
+    # One loud 100 ms chunk every 100 ms, as parec gives them, and a model that takes 1 s for each decode
+    speaker = "import sys, time\nwhile True: sys.stdout.buffer.write(b'\\x00\\x40' * 1600); sys.stdout.flush(); time.sleep(0.1)"
+    monkeypatch.setattr(routes, "PAREC", [sys.executable, "-c", speaker])
+    decodes = []
+
+    async def transcribe(self, pcm, language):
+        decodes.append(len(pcm))
+        await asyncio.to_thread(time.sleep, 1)
+        return []
+
+    monkeypatch.setattr(Model, "transcribe", transcribe)
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(START)
+
+    times = [at for _, at in await levels(ws, 25)]
+
+    assert len(decodes) >= 2
+    assert max(np.diff(times)) <= 0.2, np.diff(times).round(3)
+    ws.close()
+    await asyncio.wait_for(parecs[0].wait(), 10)
+
+
+def test_the_bands_of_a_chunk_cost_under_1_ms_acc_cue_257_wave_cpu():
+    pcm = tone(200, 0.2)[: routes.BEFORE + routes.CHUNK]
+
+    start = time.process_time()
+    for _ in range(1000):
+        routes.bands(pcm)
+
+    assert time.process_time() - start < 1
+
+
+async def test_a_failed_reader_of_parec_ends_the_dictation_with_its_error(jp_ws_fetch, parecs, monkeypatch):
+    def fail(pcm):
+        raise ValueError("no bands")
+
+    monkeypatch.setattr(routes, "bands", fail)
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(START)
+
+    assert await frame(ws) == {"type": "status", "state": "loading"}
+    assert await frame(ws) == {"type": "status", "state": "listening"}
+    assert await written(ws) == {"type": "error", "message": "no bands"}
+    assert await frame(ws) == {"type": "status", "state": "stopped"}
+    assert parecs[0].returncode is not None
+    ws.close()
 
 
 async def test_socket_close_ends_parec_acc_model_27_transcribe(jp_ws_fetch, parecs):

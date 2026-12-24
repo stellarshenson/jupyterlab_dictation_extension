@@ -72,7 +72,8 @@ async function load(
     .addCookies([{ name: 'galata-disabled', value: '', url: baseURL }]);
   await page.routeWebSocket(/\/jupyterlab-audio-extension\//, () => undefined);
   await goto();
-  await expect(page.locator(MIC)).toBeVisible();
+  // The second tab opens without Galata's goto, so this waits for its whole start.
+  await expect(page.locator(MIC)).toBeVisible({ timeout: 30000 });
 }
 
 /** Collects the actions of the dictation events the tab receives. */

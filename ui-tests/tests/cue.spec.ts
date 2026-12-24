@@ -76,6 +76,20 @@ const NOTEBOOK = JSON.stringify({
   nbformat_minor: 5
 });
 
+// The heights of the waveform bars in px: each line of the path with its two round ends, 3 px together.
+const bars = (page: IJupyterLabPageFixture): Promise<number[]> =>
+  page.locator(`${PANEL} .jp-Dictation-panelBars path`).evaluate(path =>
+    path
+      .getAttribute('d')!
+      .slice(1)
+      .split('M')
+      .map(line => line.split(/[ V]/).map(Number))
+      .map(([, top, bottom]) => bottom - top + 3)
+  );
+const FLAT = Array(25).fill(3);
+const SILENT = Array(25).fill(0);
+const LOW = [1, 1, 1, ...Array(22).fill(0)]; // sound in the three lowest pitch bands
+
 async function toggle(page: IJupyterLabPageFixture): Promise<void> {
   await page.evaluate(() =>
     (window as any).jupyterapp.commands.execute('dictation:toggle')
@@ -181,10 +195,7 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
         error: probe('var(--jp-error-color1)'),
         layout: probe('var(--jp-layout-color0)'),
         parts: [
-          ...Array.from(
-            node.querySelectorAll('.jp-Dictation-panelBars i'),
-            bar => getComputedStyle(bar).backgroundColor
-          ),
+          style('.jp-Dictation-panelBars path').stroke,
           time.color,
           style('.jp-Dictation-panelStop path').fill
         ],
@@ -211,8 +222,8 @@ test("ACC-CUE-92-V07LOOK DEF-CUE-13-BOXES: while dictation runs the panel has th
   ] as const) {
     expect(theme.background).toBe(theme.error);
     expect(theme.layout).toBe('rgb(37, 43, 50)');
-    // The nine waveform bars, the time and the stop icon.
-    expect(theme.parts).toEqual(Array(11).fill(colour));
+    // The waveform, the time and the stop icon.
+    expect(theme.parts).toEqual(Array(3).fill(colour));
     expect(contrast(colour, theme.background)).toBeGreaterThanOrEqual(4.5);
     expect(theme.fills).toEqual(Array(2).fill('rgba(0, 0, 0, 0)'));
     expect(theme.outline).toBe(`1px solid ${colour}`);
@@ -236,12 +247,6 @@ test('ACC-CUE-73-PANEL: from status listening a floating panel shows the wavefor
   dictation
 }) => {
   const panel = page.locator(PANEL);
-  const bars = () =>
-    panel
-      .locator('i')
-      .evaluateAll(nodes =>
-        nodes.map(node => Math.round(node.getBoundingClientRect().height))
-      );
   await page.evaluate(() =>
     (window as any).jupyterapp.commands.execute(
       'filebrowser:toggle-file-filter'
@@ -262,12 +267,14 @@ test('ACC-CUE-73-PANEL: from status listening a floating panel shows the wavefor
   await expect(panel.locator('.jp-Dictation-panelTime')).toHaveText(/^00:0\d$/);
   const stop = panel.getByRole('button', { name: 'Stop dictation' });
   await expect(stop).toBeVisible();
-  expect(await bars()).toEqual(Array(9).fill(2));
+  expect(await bars(page)).toEqual(FLAT);
 
-  dictation.send({ type: 'level', level: 1 });
-  await expect.poll(bars).toEqual([11, 18, 14, 24, 28, 20, 25, 15, 10]);
-  dictation.send({ type: 'level', level: 0 });
-  await expect.poll(bars).toEqual(Array(9).fill(2));
+  dictation.send({ type: 'level', bands: [LOW, LOW] });
+  await expect
+    .poll(() => bars(page))
+    .toEqual([28, 28, 28, ...Array(22).fill(3)]);
+  dictation.send({ type: 'level', bands: [SILENT, SILENT] });
+  await expect.poll(() => bars(page)).toEqual(FLAT);
 
   await settle(page);
   await stop.click();
@@ -290,7 +297,7 @@ test('ACC-CUE-73-PANEL: from status listening a floating panel shows the wavefor
   expect(shown).toBeLessThan(3500);
 });
 
-test('ACC-CUE-249-VOICE-WAVE DEF-CUE-59-TINY-MIC: with reduced motion on, while dictation runs a waveform at least 28 px high stands where the microphone glyph was; its bars rise and fall with the level frames and are flat in silence', async ({
+test('ACC-CUE-256-WAVE-LIVE ACC-CUE-257-WAVE-CPU DEF-CUE-59-TINY-MIC: with reduced motion on, while dictation runs a waveform 28 px high stands where the microphone glyph was; a low band raises left bars only, a high band right bars only, a full band is 28 px, silence is 3 px; the script of an animation frame takes under 1 ms; nothing is clipped at 100 minutes', async ({
   page,
   dictation
 }) => {
@@ -303,14 +310,6 @@ test('ACC-CUE-249-VOICE-WAVE DEF-CUE-59-TINY-MIC: with reduced motion on, while 
   ).toBe(true);
   const panel = page.locator(PANEL);
   const wave = panel.locator('.jp-Dictation-panelBars');
-  const bars = () =>
-    wave
-      .locator('i')
-      .evaluateAll(nodes =>
-        nodes.map(node => Math.round(node.getBoundingClientRect().height))
-      );
-  const tallest = async () => Math.max(...(await bars()));
-  const flat = Array(9).fill(2);
 
   await toggle(page);
   await expect.poll(() => dictation.received).toEqual([START]);
@@ -318,23 +317,72 @@ test('ACC-CUE-249-VOICE-WAVE DEF-CUE-59-TINY-MIC: with reduced motion on, while 
   await expect(panel.locator('.jp-Dictation-panelGlyph:visible')).toHaveCount(
     0
   );
-  expect((await wave.boundingBox())!.height).toBeGreaterThanOrEqual(28);
-  expect(await bars()).toEqual(flat);
-  expect(
-    await wave
-      .locator('i')
-      .first()
-      .evaluate(node => getComputedStyle(node).transitionDuration)
-  ).not.toBe('0s');
+  expect((await wave.boundingBox())!.height).toBe(28);
+  expect(await bars(page)).toEqual(FLAT);
 
-  // The median server level of the speech chunks of librispeech-1272-128104-0000.wav.
-  dictation.send({ type: 'level', level: 0.395 });
-  await expect.poll(tallest).toBeGreaterThanOrEqual(24);
-  dictation.send({ type: 'level', level: 1 });
-  await expect.poll(tallest).toBeGreaterThanOrEqual(28);
-  dictation.send({ type: 'level', level: 0 });
-  await expect.poll(bars).toEqual(flat);
-  expect((await wave.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+  dictation.send({ type: 'level', bands: [LOW, LOW] });
+  await expect
+    .poll(() => bars(page))
+    .toEqual([28, 28, 28, ...Array(22).fill(3)]);
+  const high = [...LOW].reverse();
+  dictation.send({ type: 'level', bands: [high, high] });
+  await expect
+    .poll(() => bars(page))
+    .toEqual([...Array(22).fill(3), 28, 28, 28]);
+  dictation.send({ type: 'level', bands: [SILENT, SILENT] });
+  await expect.poll(() => bars(page)).toEqual(FLAT);
+
+  // The script time of every animation frame callback of the page, while the bars move.
+  const running = page.evaluate(async () => {
+    const native = window.requestAnimationFrame.bind(window);
+    let spent = 0;
+    window.requestAnimationFrame = callback =>
+      native(time => {
+        const start = performance.now();
+        callback(time);
+        spent += performance.now() - start;
+      });
+    let frames = 0;
+    const end = performance.now() + 2000;
+    while (performance.now() < end) {
+      await new Promise(resolve => native(resolve));
+      frames += 1;
+    }
+    window.requestAnimationFrame = native;
+    return spent / frames;
+  });
+  for (let i = 0; i < 20; i++) {
+    dictation.send({ type: 'level', bands: i % 2 ? [LOW, high] : [high, LOW] });
+    await page.waitForTimeout(100);
+  }
+  const spent = await running;
+  expect(spent).toBeGreaterThan(0);
+  expect(spent).toBeLessThan(1);
+
+  // From 100 minutes on the time is wider: each part stays inside the panel, clear of the next.
+  await page.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 6000000;
+  });
+  await expect(panel.locator('.jp-Dictation-panelTime')).toHaveText(
+    /^100:\d\d$/
+  );
+  await settle(page);
+  const [box, bands, time, stop] = await Promise.all(
+    [
+      panel,
+      wave,
+      panel.locator('.jp-Dictation-panelTime'),
+      panel.locator('.jp-Dictation-panelStop')
+    ].map(async part => (await part.boundingBox())!)
+  );
+  expect([box.width, box.height]).toEqual([230, 40]);
+  expect(bands.x).toBeGreaterThanOrEqual(box.x + 12);
+  expect(bands.x + bands.width).toBeLessThanOrEqual(time.x);
+  expect(time.x + time.width).toBeLessThanOrEqual(stop.x);
+  expect(time.height).toBeLessThan(28); // one line
+  expect(stop.width).toBe(24);
+  expect(stop.x + stop.width).toBeLessThanOrEqual(box.x + box.width - 8);
 });
 
 test('ACC-CUE-74-CLEAR: in a notebook a click through the panel beside the waveform reaches the line under it; the panel then leaves that caret line and the draft for the top edge, and comes back when the caret goes up; a click on the panel top row above the visible stop button stops dictation and moves no caret', async ({

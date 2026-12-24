@@ -2,6 +2,18 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.39] - 2026-12-24
+
+### Changed
+
+- The waveform of the floating panel shows the pitches of the present sound: 25 bars from 120 Hz at the left to 6000 Hz at the right, each following its own pitch band, instead of nine fixed bars rescaled together by one loudness value
+- The waveform keeps moving while the speech model decodes: the server reads the sound levels apart from the decode, so level frames no longer wait for it
+- The waveform is drawn as one SVG path and is not redrawn in settled silence
+
+### Fixed
+
+- Browser tests that failed on a loaded machine wait for the lab start, the terminal prompt and the file content they need; the terminal dictation test now fails when an Enter is sent with the dictated text
+
 ## [1.1.38] - 2026-12-17
 
 ### Fixed

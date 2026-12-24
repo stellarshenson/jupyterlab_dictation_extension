@@ -626,4 +626,14 @@ the jupyterlab-dictation command and its help text
   - root-cause: 2026-12-14T19:53:18Z @kj PayPal answers automated link checks with 403; ignore_links in .github/workflows/build.yml does not list paypal.com, as it lists npmjs.com and pepy.tech for the same reason
   - log: 2026-12-14T19:53:18Z @kj added
   - log: 2026-12-15T01:20:38Z @kj closed
+- [x] `DEF-CICD-62-GALATA-LOAD` **Four browser tests fail on unchanged code** - MEDIUM; DEF-ENTRY-22-NAME-ICON, ACC-TEXT-29-TERMINAL, ACC-TEXT-85-PUNCTWORDS and ACC-CLI-79-START fail in the full Galata run; the committed code without the waveform change fails them too; all 187 passed on 2026-12-17
+  - evidence: Galata 187/187 at load 47 to 39 (tmp/workflows/galata-confirm/s-galata.log); the four tests passed 46 of 46 repeats at load 146 to 176 (tmp/workflows/galata-green/f1.log, f2.log); review SHIP
+  - repro: full Galata run with 4 workers while other jobs load the machine
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-24T18:03:39Z @kj measured: fixed waits of 5 to 15 s end before a loaded machine is ready (lab start up to 26 s, terminal shell up to 21 s because its start runs gpustat); page.evaluate returned the terminal widget, which cannot be serialized
+  - root-cause: 2026-12-24T15:47:09Z @kj likely: three waits are too short for a loaded machine; page.evaluate in the fourth returns the terminal widget, which the browser cannot serialize
+  - log: 2026-12-24T15:47:09Z @kj added
+  - log: 2026-12-24T15:47:28Z @kj repair workflow wf_8a1086d5-e24 launched, tests only
+  - log: 2026-12-24T18:03:40Z @kj wf_8a1086d5-e24: tests repaired, also DEF-TEXT-6-SCROLL and ACC-TEXT-29-TERMINAL waits; Galata 187/187; review planned one change in ACC-KEYS-84-ENTER; wf_874923ea-dc2 applies it
+  - log: 2026-12-24T18:29:50Z @kj closed
 

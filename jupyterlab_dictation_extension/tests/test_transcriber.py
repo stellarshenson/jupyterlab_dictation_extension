@@ -1169,7 +1169,6 @@ async def test_nemotron_a_held_word_shows_as_the_draft_and_goes_final_in_a_pause
         model,
         lambda text: events.append((stream.count, text, False)),
         lambda text: events.append((stream.count, text, True)),
-        lambda rms: None,
     )
 
     split = next(
@@ -1312,7 +1311,6 @@ async def stand_in_dictation(sessions):
         StandIn(sessions),
         sent.append,
         lambda text: None,
-        lambda rms: None,
     )
     return sent
 
@@ -1378,7 +1376,7 @@ async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotro
     async def frames(feeds):
         sent = []
         model = Scripted(feeds)
-        await listen_stream(reader(b"\x00\x00" * CHUNK), model, sent.append, lambda text: None, lambda rms: None)
+        await listen_stream(reader(b"\x00\x00" * CHUNK), model, sent.append, lambda text: None)
         return sent
 
     # A spoken new line or opening quote gives the first word after it no leading space; the next feed
@@ -1435,7 +1433,6 @@ async def test_a_held_word_shows_as_the_draft_and_goes_final_in_a_pause_acc_mode
         model,
         lambda text: events.append((model.count, text, False)),
         lambda text: events.append((model.count, text, True)),
-        lambda rms: None,
     )
 
     drafts = [(count, text) for count, text, draft in events if draft]
@@ -1467,7 +1464,7 @@ async def frames(feeds):
     """The final texts listen_stream sends when the model hears the feeds, one feed a chunk."""
     sent = []
     model = Scripted(feeds)
-    await listen_stream(reader(b"\x00" * (CHUNK * len(feeds))), model, sent.append, lambda text: None, lambda rms: None)
+    await listen_stream(reader(b"\x00" * (CHUNK * len(feeds))), model, sent.append, lambda text: None)
     return sent
 
 
@@ -1666,7 +1663,6 @@ async def test_a_spoken_mark_is_written_at_once(monkeypatch):
         model,
         lambda text: sent.append((model.count, text)),
         lambda text: None,
-        lambda rms: None,
     )
     if sent != [(1, "hello"), (19, "?")]:
         wrong.append(f"listen_stream(): {sent}")
@@ -1763,7 +1759,6 @@ async def test_punctuation_off_writes_no_automatic_end_mark(monkeypatch):
         Scripted([[("▁hello", 0), ("▁world", 3200), ("▁comma", 6400)]]),
         sent.append,
         lambda text: None,
-        lambda rms: None,
         punctuation=False,
     )
     assert joined([(0, text) for text in sent]) == "hello world,"

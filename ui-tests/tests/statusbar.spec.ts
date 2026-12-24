@@ -758,7 +758,7 @@ test('ACC-TEXT-251-KEY-RECORD: Ctrl+J recorded with Record key in the card is li
       .toEqual([command, '\n']);
     await expect
       .poll(() => page.contents.fileExists(`${tmpPath}/recorded.txt`), {
-        timeout: 15000
+        timeout: 30000
       })
       .toBe(true);
   } finally {

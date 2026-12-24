@@ -226,11 +226,14 @@ test('ACC-KEYS-84-ENTER: Enter stops dictation and submits the terminal line wit
       cwd
     });
   }, tmpPath);
-  await page.waitForFunction(
-    () =>
-      (window as any).jupyterapp.shell.currentWidget?.content?.session
-        ?.connectionStatus === 'connected'
-  );
+  // Connected, with the shell's prompt shown: before that the terminal only echoes its input.
+  await page.waitForFunction(() => {
+    const content = (window as any).jupyterapp.shell.currentWidget?.content;
+    return (
+      content?.session?.connectionStatus === 'connected' &&
+      content._term?.buffer.active.cursorX > 0
+    );
+  });
   await page.locator('.jp-Terminal').click();
   // Typed before dictation starts: a letter typed while it runs stops it; the final text
   // completes the line, which the stopping Enter submits only after it is written.

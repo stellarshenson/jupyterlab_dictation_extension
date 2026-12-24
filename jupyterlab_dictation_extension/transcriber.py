@@ -810,7 +810,7 @@ def model_for(entry):
     return NemotronModel(entry) if entry.get("kind", "single") == "streaming" else Model(entry)
 
 
-async def listen_stream(stream, model, send, draft, level, punctuation=True):
+async def listen_stream(stream, model, send, draft, punctuation=True):
     """Dictate with a cache-aware streaming model: one stream state carries the whole dictation.
 
     Every chunk is fed, silence too: a breath inside a sentence continues the same stream, and the
@@ -884,16 +884,12 @@ async def listen_stream(stream, model, send, draft, level, punctuation=True):
         rest += data
         while len(rest) >= CHUNK:
             chunk, rest = rest[:CHUNK], rest[CHUNK:]
-            samples = np.frombuffer(chunk, np.int16).astype(np.float32) / 32768
-            level(float(np.sqrt(np.mean(samples**2))))
             await decode(chunk)
     await decode()
 
 
-async def listen(stream, model, send, draft, language, level=lambda rms: None, punctuation=True):
+async def listen(stream, model, send, draft, language, punctuation=True):
     """Read PCM from stream until it ends; send(text) the final text and draft(text) the words heard after it.
-
-    level(rms) gets the RMS level of each chunk as it is read.
 
     Every STEP chunks the model decodes the running audio whole: the speech not written yet after CONTEXT samples of
     the speech written before it, so the speech on both sides of every word decides its marks and capitals. A word
@@ -915,7 +911,7 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
     ones and the words stay.
     """
     if model.streaming:
-        return await listen_stream(stream, model, send, draft, level, punctuation)
+        return await listen_stream(stream, model, send, draft, punctuation)
     audio = bytearray()  # the running audio
     loud = []  # whether each of its chunks is speech
     last = None  # the word the final text ends at, [text, sample in audio]
@@ -1022,7 +1018,6 @@ async def listen(stream, model, send, draft, language, level=lambda rms: None, p
             chunk, rest = rest[:CHUNK], rest[CHUNK:]
             samples = np.frombuffer(chunk, np.int16).astype(np.float32) / 32768
             rms = np.sqrt(np.mean(samples**2))
-            level(float(rms))
             speech = bool(rms >= GATE)
             if not speech and len(loud) >= QUIET and not any(loud[-QUIET:]):
                 del audio[-QUIET * CHUNK : (1 - QUIET) * CHUNK], loud[-QUIET]  # a pause keeps its last QUIET chunks
