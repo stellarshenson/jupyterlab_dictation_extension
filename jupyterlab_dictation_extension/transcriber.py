@@ -1,9 +1,11 @@
 """Speech to text on the CPU: an ONNX speech model on onnxruntime fed with 16 kHz s16le mono PCM."""
 
 import asyncio
+import ctypes
 import os
 import re
 import shutil
+import time
 import urllib.request
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -62,6 +64,9 @@ CONTEXT = 96000  # samples (6 s) of final speech the model hears before the spee
 LONGEST = 192000
 # onnxruntime's default, a thread per core, used 21-81 CPU s per 6 s clip here for no lower latency
 THREADS = 4
+# Seconds after its last use from which a start loads the model anew: the system moves an idle server's memory to swap,
+# from where the first decode took 15.1 s (Bark) and 11.4 s (Nemotron), while a new load takes 2 to 3 s
+IDLE = 3600
 SYMBOLS = 10  # tokens the decoder may emit on one encoder frame before it must move on
 FRAME = 1280  # samples per encoder frame (80 ms)
 PAD = 4000  # samples (250 ms) of silence put on each side of the audio the encoder hears
@@ -467,25 +472,43 @@ def reset(entry):
 
 
 class Model:
-    """One model of the list, shared by every socket; it loads on the first start or init."""
+    """One model of the list, shared by every socket; it loads on the first start or init, and anew
+    on a start after IDLE."""
 
     streaming = False  # decodes the running audio whole again; NemotronModel streams
 
     def __init__(self, entry):
         self.entry = entry
         self.sessions = None  # the onnxruntime sessions and the tokens, once loaded
+        self._used = 0.0  # when the worker last got work, on the monotonic clock
         self._lock = asyncio.Lock()
         # One worker: downloads, loads and transcriptions run one at a time, in the order they came.
         self._worker = ThreadPoolExecutor(1)
 
+    @property
+    def loaded(self):
+        """Whether a start can use the model as it is: it is loaded and was used within IDLE."""
+        return self.sessions is not None and time.monotonic() - self._used < IDLE
+
     async def _run(self, function, *args):
+        self._used = time.monotonic()
         return await asyncio.get_running_loop().run_in_executor(self._worker, function, *args)
 
     async def load(self):
-        """Load the model once; it is on disk, since it has passed initialisation."""
+        """Load the model unless it is loaded; it is on disk, since it has passed initialisation."""
         async with self._lock:
-            if self.sessions is None:
-                self.sessions = await self._run(self._load)
+            if not self.loaded:
+                await self._run(self._renew)
+
+    def _renew(self):
+        """Drop the old sessions and load new ones, in the worker, so that no decode runs between the two."""
+        # shortcut: dropping the old sessions holds Python's global lock for 1.1 to 2.3 s when their memory is in swap,
+        # change it when users notice the pause
+        self.sessions = None
+        # The C library keeps freed memory, which goes to swap; a load that got it back read it 4 kB at a time, for 36 s.
+        # Only glibc has malloc_trim.
+        getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: None)(0)
+        self.sessions = self._load()
 
     async def initialise(self, send, cancelled):
         """Download, load and self-test the model; record a pass on disk.
@@ -515,7 +538,7 @@ class Model:
                 step = "load"
                 report("running")
                 if self.sessions is None:
-                    self.sessions = await self._run(self._load)
+                    await self._run(self._renew)
                 report("done")
                 step = "selftest"
                 report("running")
@@ -828,7 +851,8 @@ async def listen_stream(stream, model, send, draft, punctuation=True):
     removed. With punctuation off the marks the model wrote are not sent or drafted, and no automatic
     end mark is written; the spoken ones and the words stay.
     """
-    state = model.start()
+    # In the worker, so that it never meets the missing sessions of a renewal
+    state = await model._run(model.start)
     tokens = []  # the tokens after the last final text
     quiet = 0  # chunks fed since the last token; from HOLD chunks on the trailing group counts as whole
     draft("")

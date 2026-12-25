@@ -4,16 +4,18 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import tornado.httpclient
 
-from jupyterlab_dictation_extension import routes
+from jupyterlab_dictation_extension import routes, transcriber
 from jupyterlab_dictation_extension.models import MODELS
-from jupyterlab_dictation_extension.transcriber import REFERENCE, Model, folder
+from jupyterlab_dictation_extension.transcriber import IDLE, REFERENCE, Model, folder
 
 from .test_model import INIT, frames
 
@@ -97,6 +99,80 @@ async def test_start_stop_sends_status_then_text_acc_model_27_transcribe_acc_ini
     await ws.write_message(START)  # loaded once: no loading again
     assert await frame(ws) == {"type": "status", "state": "listening"}
     ws.close()
+    await asyncio.wait_for(parecs[1].wait(), 10)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Move the model's clock: clock[0] is the seconds it runs ahead."""
+    ahead = [0]
+    monkeypatch.setattr(transcriber, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + ahead[0]))
+    return ahead
+
+
+async def test_a_model_unused_for_an_hour_loads_anew_acc_model_260_idle_load(
+    jp_ws_fetch, parecs, heard, monkeypatch, tmp_path, clock
+):
+    async def transcribe(self, pcm, language):
+        return await self._run(lambda: [("▁word", 0)])
+
+    monkeypatch.setattr(Model, "transcribe", transcribe)
+    ws = await jp_ws_fetch(*ROUTE)
+    # The third start comes within the hour of the second dictation's decodes, not of the load.
+    for clock[0], states in (
+        (0, ["loading", "listening"]),
+        (IDLE - 60, ["listening"]),
+        (2 * IDLE - 120, ["listening"]),
+        (3 * IDLE, ["loading", "listening"]),
+    ):
+        await ws.write_message(START)
+        for state in states:
+            assert await frame(ws) == {"type": "status", "state": state}
+        await stop_after_speech(ws, tmp_path)
+        while (await frame(ws)).get("state") != "stopped":
+            pass
+        (tmp_path / "spoken").unlink()
+
+    assert heard == [("bark-3.0-clean", "load")] * 2
+    ws.close()
+
+
+async def test_a_running_dictation_goes_on_when_a_start_renews_the_model_acc_model_260_idle_load(
+    jp_ws_fetch, parecs, monkeypatch, tmp_path, clock
+):
+    loads, seen = [], []
+    decoding, release = threading.Event(), threading.Event()
+
+    def decode(self):
+        decoding.set()
+        release.wait(10)
+        seen.append(self.sessions)
+        return [("▁word", 0)]
+
+    async def transcribe(self, pcm, language):
+        return await self._run(decode, self)
+
+    monkeypatch.setattr(Model, "_load", lambda self: loads.append(1) or len(loads))
+    monkeypatch.setattr(Model, "transcribe", transcribe)
+    running, other = await jp_ws_fetch(*ROUTE), await jp_ws_fetch(*ROUTE)
+    await running.write_message(START)
+    assert await frame(running) == {"type": "status", "state": "loading"}
+    assert await frame(running) == {"type": "status", "state": "listening"}
+    assert await asyncio.to_thread(decoding.wait, 10)
+
+    clock[0] = 2 * IDLE
+    await other.write_message(START)  # while the running dictation decodes
+    assert await frame(other) == {"type": "status", "state": "loading"}
+    await asyncio.sleep(0.1)
+    release.set()
+    assert await frame(other) == {"type": "status", "state": "listening"}
+
+    await stop_after_speech(running, tmp_path)
+    assert await written(running) == {"type": "text", "text": "word."}
+    assert await frame(running) == {"type": "draft", "text": ""}
+    assert await frame(running) == {"type": "status", "state": "stopped"}
+    assert seen[0] == 1 and set(seen[1:]) == {2}  # the old sessions, then the new ones, never none
+    other.close()
     await asyncio.wait_for(parecs[1].wait(), 10)
 
 

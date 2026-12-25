@@ -1,4 +1,5 @@
 import asyncio
+import ctypes
 import difflib
 import itertools
 import random
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from jupyterlab_dictation_extension import spoken_punctuation
 from jupyterlab_dictation_extension.models import MODELS
@@ -1358,6 +1360,21 @@ async def test_a_dictation_with_no_model_mark_still_ends_with_a_full_stop_acc_te
     assert record.lengths[-1] < 65  # the word came from the valid-length finish window
 
 
+async def test_a_streamed_dictation_begins_after_a_renewal_of_its_model_acc_model_260_idle_load(monkeypatch):
+    model = NemotronModel(MODELS[1])
+    sessions, _ = stand_in_nemotron([1])
+    monkeypatch.setattr(NemotronModel, "_load", lambda self: time.sleep(0.2) or sessions)
+    renewal = asyncio.ensure_future(model.load())
+    await asyncio.sleep(0.05)
+    assert model.sessions is None  # the renewal runs
+
+    sent = []
+    await listen_stream(reader(said(*[1000] * 10)), model, sent.append, lambda text: None)
+
+    assert sent == ["hello."]
+    await renewal
+
+
 async def test_a_held_word_after_a_spoken_mark_is_sent_once_acc_model_69_nemotron():
     class Scripted:
         """A streaming model that hears the given tokens, one feed each."""
@@ -2084,3 +2101,37 @@ async def test_a_streamed_run_of_spoken_letters_after_a_number_word_joins_whole_
             [("▁D", 12800), ("▁file", 16000), (".", 19200)],
         ]
     ) == ["send the", "CAD file", "."]  # the mark goes with the final decode, as the client writes it
+
+
+def resident():
+    """The memory of this process in RAM, in MB."""
+    return int(re.search(r"VmRSS:\s+(\d+)", Path("/proc/self/status").read_text())[1]) // 1024
+
+
+@pytest.mark.parametrize("kind", [Model, NemotronModel])
+async def test_a_load_gives_freed_memory_back_to_the_system_first_acc_model_259_load_trim(monkeypatch, kind):
+    libc = ctypes.CDLL(None)
+    libc.malloc.restype = ctypes.c_void_p
+    libc.free.argtypes = [ctypes.c_void_p]
+    libc.memset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t]
+
+    def leave():
+        """Free 200 MB in small blocks below one still used, so that free() alone gives nothing back."""
+        blocks = [libc.malloc(2000) for _ in range(100_000)]
+        for block in blocks:
+            libc.memset(block, 1, 2000)
+        used = libc.malloc(2000)
+        for block in blocks:
+            libc.free(block)
+        return used
+
+    at_load = []
+    monkeypatch.setattr(kind, "_load", lambda self: at_load.append(resident()) or ())
+    model = kind(MODELS[0])
+    used = await model._run(leave)
+    freed = resident()
+
+    await model.load()
+
+    libc.free(used)
+    assert freed - at_load[0] > 150, (freed, at_load)

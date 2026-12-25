@@ -544,6 +544,24 @@ The model that turns speech into text
   - test-tags: UNIT
   - log: 2026-12-11T09:25:33Z @kj added
   - log: 2026-12-11T11:54:55Z @kj closed; reason: the evidence carries the test and the four gate counts
+- [x] `ACC-MODEL-259-LOAD-TRIM` **A load does not reuse memory from swap** - HIGH; before a model loads, the server gives its free memory back to the system; a load after an extension reload takes as long as the first load, also when the old model's memory had gone to swap
+  - evidence: pytest test_a_load_gives_freed_memory_back_to_the_system_first; Galata load.spec.ts; real page, Bark, old memory in swap, after a reload: first word written at 24.3 s before, 4.1 and 4.5 s after
+  - test: pytest test_transcriber.py: free 200 MB in the loading thread, load, assert the process holds it no longer
+  - test-tags: UNIT, FUNCTIONAL
+  - mechanism: 2026-12-25T13:13:13Z @kj malloc_trim(0) in the loading thread before the onnxruntime sessions are made
+  - log: 2026-12-25T13:13:13Z @kj added
+  - log: 2026-12-25T15:38:04Z @kj edited test-tags "UNIT, FUNCTIONAL" -> "UNIT, MANUAL"
+  - log: 2026-12-25T15:38:04Z @kj closed
+  - log: 2026-12-25T16:33:47Z @kj edited test-tags "UNIT, MANUAL" -> "UNIT, FUNCTIONAL"; evidence "pytest test_a_load_gives_freed_memory_back_to_the_system_first for both models; real models, old memory in swap: start to first words 23 to 33 s before, 3 to 9 s after, two independent measurements" -> "pytest test_a_load_gives_freed_memory_back_to_the_system_first; Galata load.spec.ts; real page, Bark, old memory in swap, after a reload: first word written at 24.3 s before, 4.1 and 4.5 s after"
+- [x] `ACC-MODEL-260-IDLE-LOAD` **A model unused for an hour loads anew** - HIGH; a start with a model last used more than 1 hour ago drops it and loads it again, with the loading notification; a start within the hour uses the loaded model; a dictation that runs at that time goes on undisturbed
+  - evidence: pytest test_a_model_unused_for_an_hour_loads_anew, test_a_running_dictation_goes_on_when_a_start_renews_the_model; Galata load.spec.ts; real page, Bark in swap: first word written at 11.3 to 20.0 s before, 5.2 to 5.9 s after
+  - test: pytest test_routes.py: start after the hour sends loading then listening; start within it sends listening only
+  - test-tags: UNIT, FUNCTIONAL
+  - mechanism: 2026-12-25T13:13:13Z @kj a model left idle goes to swap: first decode 15.1 s on Bark, 11.4 s on Nemotron, against 2.2 s and 3.2 s for a new load
+  - log: 2026-12-25T13:13:13Z @kj added
+  - log: 2026-12-25T13:14:25Z @kj edited text "a start with a model last used more than 1 hour ago drops it and loads it again, with the loading notification; a start within the hour uses the loaded model; a model a running dictation uses is never dropped" -> "a start with a model last used more than 1 hour ago drops it and loads it again, with the loading notification; a start within the hour uses the loaded model; a dictation that runs at that time goes on undisturbed"
+  - log: 2026-12-25T15:38:05Z @kj closed
+  - log: 2026-12-25T16:33:47Z @kj edited evidence "pytest test_a_model_unused_for_an_hour_loads_anew and test_a_running_dictation_goes_on_when_a_start_renews_the_model; real models in swap: first words 9 to 14 s before, 4 to 8 s after; review SHIP" -> "pytest test_a_model_unused_for_an_hour_loads_anew, test_a_running_dictation_goes_on_when_a_start_renews_the_model; Galata load.spec.ts; real page, Bark in swap: first word written at 11.3 to 20.0 s before, 5.2 to 5.9 s after"
 
 ## Dependencies `DEPS`
 

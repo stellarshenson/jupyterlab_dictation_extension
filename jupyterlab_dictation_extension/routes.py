@@ -498,7 +498,7 @@ class StreamHandler(WebSocketMixin, WebSocketHandler, JupyterHandler):
                     "message": f"{model.entry['name']} has not passed initialisation",
                 })
                 return
-            if model.sessions is None:
+            if not model.loaded:
                 self._status("loading")
             await model.load()
             if self._stopping:  # stopped while the model loaded

@@ -5,9 +5,14 @@ opens the server to the world and provide access to JupyterLab
 JavaScript objects through the global window variable.
 """
 import os
+import re
+import time
+from pathlib import Path
 from tempfile import mkdtemp
 
 from jupyterlab.galata import configure_jupyter_server
+
+from jupyterlab_dictation_extension import routes, transcriber
 
 configure_jupyter_server(c)
 
@@ -49,6 +54,42 @@ c.ServerApp.tornado_settings = {"page_config_hook": _disabled_extensions}
 # Its server half stays off too: at load it opens the live FIFOs in /run/voice, and a second
 # reader on speaker.fifo would take audio from the developer's own lab during the run.
 c.ServerApp.jpserver_extensions = {"jupyterlab_audio_extension": False}
+
+# load.spec.ts alone reaches the dictation socket of this server (tests/fixtures.ts answers it in the page for every
+# other spec). There the real Model loads and renews with stand-ins below it, since CI has neither the model files nor
+# a microphone: parec is 3 s of noise, and a model counts as unused after 10 s (IDLE in load.spec.ts).
+transcriber.IDLE = 10
+routes.PAREC = ["sh", "-c", "head -c 96000 /dev/urandom; exec sleep 60"]
+
+
+def _resident():
+    """The memory of this process in RAM, in MB."""
+    return int(re.search(r"VmRSS:\s+(\d+)", Path("/proc/self/status").read_text())[1]) // 1024
+
+
+class _Model(transcriber.Model):
+    """Holds 200 MB while loaded; its words tell whether the load found the memory of the load before given back."""
+
+    full = 0  # the memory of the process after the load before
+
+    def __init__(self, entry):
+        # an absolute revision takes the place of the cache folder, where the developer's own models are
+        super().__init__({**entry, "revision": mkdtemp(prefix="galata-model-")})
+        (transcriber.folder(self.entry) / "passed").touch()
+
+    def _load(self):
+        words = "memory returned" if self.full - _resident() > 100 else "nothing returned"
+        time.sleep(2)  # as long as a real load, so that its notification shows
+        blocks = [os.urandom(2000) for _ in range(100_000)]
+        self.used = os.urandom(2000)  # above the blocks, so that freeing them alone gives nothing back
+        self.full = _resident()
+        return words, blocks
+
+    def _decode(self, audio):
+        return [(f"▁{word}", 0) for word in self.sessions[0].split()]
+
+
+routes.model_for = _Model
 
 # Uncomment to set server log level to debug level
 # c.ServerApp.log_level = "DEBUG"

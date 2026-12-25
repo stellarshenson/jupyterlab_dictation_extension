@@ -2,6 +2,16 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.43] - 2026-12-25
+
+### Changed
+
+- A speech model unused for more than an hour is loaded again on the next start, with the loading notification, instead of being read back from the swap disk while the panel already listens; the first words come after about 5 seconds instead of 11 to 20
+
+### Fixed
+
+- The first start after an extension reload no longer waits up to 36 seconds for the speech model: the server gives its free memory back to the system before it loads a model, so a load takes 2 to 5 seconds also when that memory was in swap
+
 ## [1.1.42] - 2026-12-24
 
 ### Added

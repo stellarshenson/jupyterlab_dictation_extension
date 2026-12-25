@@ -310,6 +310,15 @@ The speech models and their settings
   - log: 2026-12-01T13:23:19Z @kj owner: the bug is the last word at the finish standing without punctuation; fix in the extension - write the end mark when the model gives none; criterion ACC-TEXT-99-ENDMARK filed
   - log: 2026-12-01T13:23:33Z @kj owner suggests an empty or end token may need to be fed at the finish to make the model emit the trailing mark; test it before falling back to a written full stop
   - log: 2026-12-01T14:13:01Z @kj closed; reason: the model emits no trailing mark; the extension writes the end mark instead
+- [x] `DEF-MODEL-65-SLOW-LOAD` **Loading the speech model takes very long** - MAJOR; first start after a long idle time or an extension reload: Loading the speech model stayed 36 s, a normal load takes 2 to 3 s; a loaded model left unused writes its first words 15 s late
+  - evidence: ACC-MODEL-259-LOAD-TRIM and ACC-MODEL-260-IDLE-LOAD; pytest 456, Jest 352, Galata 191 passed; review by architect and bug-hunter SHIP twice; remains: dropping a model from swap stops the server once for 1.1 to 2.3 s
+  - root-cause: 2026-12-25T13:13:12Z @kj the server's idle memory goes to swap; a reload drops the model but its freed memory stays in the process, and the next load reads it back 4 kB at a time: 126593 page reads, 36 s; reproduced: 32.0 s and 26.0 s, 2.2 s with malloc_trim before the load
+  - repro: restart the server, press Ctrl+Shift+Space in a text field, time the Loading the speech model notice
+  - test-tags: UNIT, FUNCTIONAL
+  - log: 2026-12-25T12:55:52Z @kj added
+  - log: 2026-12-25T13:13:12Z @kj edited text "first start of dictation shows Loading the speech model for a long time; no word is heard until it ends; cause not yet measured, the server loads the model only on the first start" -> "first start after a long idle time or an extension reload: Loading the speech model stayed 36 s, a normal load takes 2 to 3 s; a loaded model left unused writes its first words 15 s late"
+  - log: 2026-12-25T15:38:05Z @kj closed
+  - log: 2026-12-25T16:33:47Z @kj edited evidence "ACC-MODEL-259-LOAD-TRIM and ACC-MODEL-260-IDLE-LOAD; pytest 456, Jest 352, Galata 189 passed; review SHIP; remains: dropping a model from swap stops the server once for 1.1 to 2.3 s" -> "ACC-MODEL-259-LOAD-TRIM and ACC-MODEL-260-IDLE-LOAD; pytest 456, Jest 352, Galata 191 passed; review by architect and bug-hunter SHIP twice; remains: dropping a model from swap stops the server once for 1.1 to 2.3 s"
 
 ## Dependencies `DEPS`
 

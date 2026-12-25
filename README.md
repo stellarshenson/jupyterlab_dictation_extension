@@ -58,6 +58,7 @@ The second model is [NVIDIA Nemotron Speech Streaming EN 0.6B](https://huggingfa
 - **Pinned revision** - each model's files download from one fixed revision, `4be3a531cc981843978fbb4ba20bf85de60091f3` for Bark and `52056fdc070914a48dcd68b31b44d6a6f5b85902` for Nemotron, never from a branch
 - **First use** - the extension ships no weights; the first start of dictation with a model opens a dialog that names the model, its author, its licence and the download size, about 243 MB for Bark and 662 MB for Nemotron; the model downloads only after you click Accept licence and download
 - **Self-test** - after the download the dialog loads the model and transcribes a LibriSpeech sample (CC BY 4.0); Start dictation shows once the transcript matches, and the dialog returns on every start until a self-test has passed
+- **Loading** - a model loads on the first start of dictation, which takes a few seconds and shows a notification; a model unused for more than an hour loads again on the next start
 
 ## Settings
 
