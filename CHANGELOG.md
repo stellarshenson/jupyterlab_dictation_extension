@@ -2,6 +2,16 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.44] - 2026-12-26
+
+### Changed
+
+- The test suites run in parallel: `make test` takes about 80 seconds instead of 14 minutes and the browser suite about 1 minute instead of 16, with the same checks; the `test` extra now needs `pytest-xdist`
+
+### Fixed
+
+- A voice model download that has just finished no longer shows as incomplete in the settings card
+
 ## [1.1.43] - 2026-12-25
 
 ### Changed

@@ -876,8 +876,14 @@ def marked(text):
     return [(word.lower(), word[0].isupper(), mark) for word, mark in found]
 
 
+# Each stream at 6 offsets: its start cut by 0.3 to 2.3 s in steps of 0.4 s, so the decodes fall at other places in
+# the speech; the code that cut the speech into stretches lost the sentence end at 1.9 s and 2.3 s, and the decoder
+# whose skips passed the frame with the full stop lost it at the pauses with noise
+@pytest.mark.parametrize("stream", range(4))
+@pytest.mark.parametrize("offset", range(3, 24, 4))
+@pytest.mark.usefixtures("shared_decodes")
 async def test_punctuation_and_capitals_come_from_the_speech_on_both_sides_acc_model_67_stream_def_text_3_punct(
-    bark_cache,
+    bark_cache, stream, offset
 ):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
@@ -904,40 +910,24 @@ async def test_punctuation_and_capitals_come_from_the_speech_on_both_sides_acc_m
         np.concatenate([opening, hiss(3, -46), speech]),  # a sentence end at a 3 s pause that holds noise
         np.concatenate([opening, hiss(6, -60), speech]),  # and at a 6 s pause with softer noise
     ]
-    # Each stream at 6 offsets: its start cut by 0.3 to 2.3 s in steps of 0.4 s, so the decodes fall at other places in
-    # the speech; the code that cut the speech into stretches lost the sentence end at 1.9 s and 2.3 s, and the decoder
-    # whose skips passed the frame with the full stop lost it at the pauses with noise
-    dictations = [stream[offset * SIZE :].tobytes() for stream in streams for offset in range(3, 24, 4)]
+    pcm = streams[stream][offset * SIZE :].tobytes()
     model = Model(MODELS[0])
     await model.initialise(lambda frame: None, threading.Event())
 
-    async def check(worker, share):
-        """The uncut decode and the dictation of each stream this worker takes, with the words heard alike."""
-        found = []
-        for pcm in share:
-            uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
-            got = joined(final(await dictate(pcm, worker)))
-            expected, have = marked(uncut), marked(got)
-            blocks = difflib.SequenceMatcher(None, [w for w, _, _ in expected], [w for w, _, _ in have]).get_matching_blocks()
-            # The first two words, cut by the offset, may be heard otherwise
-            same = [(expected[i + k], have[j + k]) for i, j, n in blocks for k in range(n) if i + k >= 2]
-            found.append((uncut, got, len(expected), same))
-        return found
+    uncut = "".join(piece for piece, _ in pieces(await model.transcribe(pcm, "en"))).strip()
+    got = joined(final(await dictate(pcm, model)))
 
-    # Six workers on the one loaded model decode six dictations at a time.
-    workers = [Model(MODELS[0]) for _ in range(6)]
-    for worker in workers:
-        worker.sessions = model.sessions
-    results = await asyncio.gather(*(check(worker, dictations[n::6]) for n, worker in enumerate(workers)))
-
-    for share in results:
-        for stream, (uncut, got, count, same) in enumerate(share):  # a worker's share holds each stream once, in order
-            assert len(same) >= count - 3, (uncut, got)  # a word may be heard otherwise
-            # Every word heard alike has the capital and the mark of the uncut decode: none added, none lost.
-            assert all(want == have for want, have in same), (uncut, got)
-            assert stream == 0 or "gospel. M" in got, got  # the sentence end at a pause has its full stop
+    expected, have = marked(uncut), marked(got)
+    blocks = difflib.SequenceMatcher(None, [w for w, _, _ in expected], [w for w, _, _ in have]).get_matching_blocks()
+    # The first two words, cut by the offset, may be heard otherwise
+    same = [(expected[i + k], have[j + k]) for i, j, n in blocks for k in range(n) if i + k >= 2]
+    assert len(same) >= len(expected) - 3, (uncut, got)  # a word may be heard otherwise
+    # Every word heard alike has the capital and the mark of the uncut decode: none added, none lost.
+    assert all(want == have for want, have in same), (uncut, got)
+    assert stream == 0 or "gospel. M" in got, got  # the sentence end at a pause has its full stop
 
 
+@pytest.mark.usefixtures("shared_decodes")
 async def test_a_breath_pause_keeps_its_clause_running_def_text_3_punct(bark_cache):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
@@ -958,7 +948,11 @@ async def test_a_breath_pause_keeps_its_clause_running_def_text_3_punct(bark_cac
     assert "apostle of the middle" in got and "classes, and" in got and "glad to welcome" in got, got
 
 
-async def test_the_first_words_after_a_quiet_lead_have_the_capital_of_the_uncut_decode_def_text_5_firstword(bark_cache):
+@pytest.mark.parametrize("lead", range(4))
+@pytest.mark.usefixtures("shared_decodes")
+async def test_the_first_words_after_a_quiet_lead_have_the_capital_of_the_uncut_decode_def_text_5_firstword(
+    bark_cache, lead
+):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
     loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
@@ -967,24 +961,21 @@ async def test_the_first_words_after_a_quiet_lead_have_the_capital_of_the_uncut_
     # A dictation starts without speech, as after the click on the button: 2 s, 2.08 s or 1.04 s of zeros, or 2 s of
     # noise at -60 dBFS; the code that kept such a lead wrote "mister Quilter" or "mister quilter"
     leads = [np.zeros(32000, np.int16), np.zeros(33280, np.int16), np.zeros(16640, np.int16), hiss]
-    dictations = [np.concatenate([lead, speech, np.zeros(16000, np.int16)]).tobytes() for lead in leads]
+    pcm = np.concatenate([leads[lead], speech, np.zeros(16000, np.int16)]).tobytes()
     model = Model(MODELS[0])
     await model.initialise(lambda frame: None, threading.Event())
 
-    async def check(worker, pcm):
-        uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
-        return uncut, joined(final(await dictate(pcm, worker)))
+    uncut = "".join(piece for piece, _ in pieces(await model.transcribe(pcm, "en"))).strip()
+    got = joined(final(await dictate(pcm, model)))
 
-    workers = [Model(MODELS[0]) for _ in dictations]
-    for worker in workers:
-        worker.sessions = model.sessions
-    for uncut, got in await asyncio.gather(*(check(worker, pcm) for worker, pcm in zip(workers, dictations))):
-        assert words(got) == words(uncut), (uncut, got)  # the cut of the lead takes no word
-        # The first two words have the capital of the uncut decode and no mark that it has not ("mister. Quilter")
-        assert marked(got)[:2] == marked(uncut)[:2] == [("mister", True, ""), ("quilter", True, "")], (uncut, got)
+    assert words(got) == words(uncut), (uncut, got)  # the cut of the lead takes no word
+    # The first two words have the capital of the uncut decode and no mark that it has not ("mister. Quilter")
+    assert marked(got)[:2] == marked(uncut)[:2] == [("mister", True, ""), ("quilter", True, "")], (uncut, got)
 
 
-async def test_words_under_the_gate_before_a_pause_are_written_def_text_4_quiet_acc_text_70_draft(bark_cache):
+@pytest.mark.parametrize("again", [False, True])
+@pytest.mark.usefixtures("shared_decodes")
+async def test_words_under_the_gate_before_a_pause_are_written_def_text_4_quiet_acc_text_70_draft(bark_cache, again):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
     loud = np.flatnonzero(np.abs(samples) >= GATE * 32768)
@@ -996,33 +987,29 @@ async def test_words_under_the_gate_before_a_pause_are_written_def_text_4_quiet_
     assert max(np.sqrt(np.mean(tail[n : n + SIZE] ** 2)) for n in range(0, tail.size, SIZE)) < GATE
     hiss = (np.random.default_rng(7).standard_normal(48000) * 10 ** (-60 / 20) * 32768).astype(np.int16)
     # A 3 s pause that holds noise at -60 dBFS, then the stop, or the sentence again and the stop
-    dictations = [np.concatenate([soft, hiss]).tobytes(), np.concatenate([soft, hiss, speech]).tobytes()]
+    pcm = np.concatenate([soft, hiss, speech] if again else [soft, hiss]).tobytes()
     model = Model(MODELS[0])
     await model.initialise(lambda frame: None, threading.Event())
 
-    async def check(worker, pcm):
-        uncut = "".join(piece for piece, _ in pieces(await worker.transcribe(pcm, "en"))).strip()
-        return uncut, await dictate(pcm, worker)
+    uncut = "".join(piece for piece, _ in pieces(await model.transcribe(pcm, "en"))).strip()
+    events = await dictate(pcm, model)
 
-    workers = [Model(MODELS[0]) for _ in dictations]
-    for worker in workers:
-        worker.sessions = model.sessions
-    for uncut, events in await asyncio.gather(*(check(worker, pcm) for worker, pcm in zip(workers, dictations))):
-        got = joined(final(events))
-        whole = words(got)
-        # Every word of the uncut decode is written; the code that cut the pause from its first quiet chunk lost
-        # "his gospel"
-        assert whole == words(uncut) and whole[13:17] == ["to", "welcome", "his", "gospel"], (uncut, got)
-        # and each of the four showed as the draft at its place before it was final
-        drafted = {
-            (len(words(written)) + n, heard)
-            for _, written, draft in displays(events)
-            for n, heard in enumerate(words(draft))
-        }
-        assert drafted >= set(enumerate(whole[13:17], 13)), events
-    assert "gospel. M" in got, got  # the sentence end at the pause has its full stop
+    got = joined(final(events))
+    whole = words(got)
+    # Every word of the uncut decode is written; the code that cut the pause from its first quiet chunk lost
+    # "his gospel"
+    assert whole == words(uncut) and whole[13:17] == ["to", "welcome", "his", "gospel"], (uncut, got)
+    # and each of the four showed as the draft at its place before it was final
+    drafted = {
+        (len(words(written)) + n, heard)
+        for _, written, draft in displays(events)
+        for n, heard in enumerate(words(draft))
+    }
+    assert drafted >= set(enumerate(whole[13:17], 13)), events
+    assert not again or "gospel. M" in got, got  # the sentence end at the pause has its full stop
 
 
+@pytest.mark.usefixtures("shared_decodes")
 async def test_a_dictation_shows_its_words_as_the_draft_before_they_are_final_acc_text_70_draft(bark_cache):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
@@ -1063,6 +1050,7 @@ async def loaded_nemotron(nemotron_cache):
     return model
 
 
+@pytest.mark.usefixtures("lean_sessions")
 async def test_nemotron_breath_pauses_leave_no_inner_stop_acc_model_69_nemotron(nemotron_cache):
     with wave.open(str(FIXTURE)) as clip:
         samples = np.frombuffer(clip.readframes(clip.getnframes()), np.int16)
@@ -1137,6 +1125,7 @@ async def test_nemotron_words_show_within_3_s_of_being_spoken_acc_model_69_nemot
     assert fed + 2 * statistics.median(took) <= 3, (fed, sorted(took))
 
 
+@pytest.mark.usefixtures("lean_sessions")
 async def test_nemotron_a_held_word_shows_as_the_draft_and_goes_final_in_a_pause_acc_model_69_nemotron(
     nemotron_cache, monkeypatch
 ):
@@ -1633,6 +1622,7 @@ async def test_random_token_streams_are_written_alike_however_they_are_fed_def_t
     assert count and not wrong, f"{len(wrong)} of {count} streams differ: " + "; ".join(wrong[:5])
 
 
+@pytest.mark.usefixtures("lean_sessions")
 async def test_nemotron_buffers_stay_bounded_acc_model_69_nemotron(nemotron_cache):
     model = await loaded_nemotron(nemotron_cache)
     state = model.start()

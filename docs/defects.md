@@ -611,6 +611,14 @@ Cloned voice generation through the ONNX engine
   - root-cause: 2026-12-17T20:40:14Z @kj the New profile click only reveals the name input; the editor keeps the selected profile's config, and newProfile saves editorConfig from that editor
   - log: 2026-12-17T20:40:14Z @kj added
   - log: 2026-12-17T21:33:22Z @kj closed: fixed: New profile opens the saved defaults with the style hint empty; the fresh draft is dirty-tracked and asks before losing edits; adversarial confirm SHIP
+- [x] `DEF-VOICE-66-STATUS-RACE` **Finished voice model download can read as incomplete** - MINOR; a status read at the moment a voice model download ends can say partial and not usable although every file is there; the card then stops polling and keeps that state
+  - evidence: job read before the files are counted; test_a_status_read_as_the_download_ends_is_never_incomplete_def_voice_66_status_race fails before and passes after; 484 pytest green
+  - repro: let the download job end between the file count and the job read in _group_status; state is partial, expected ready
+  - test-tags: UNIT
+  - root-cause: 2026-12-25T21:19:38Z @kj _group_status in voice/runtime.py counts the files before it reads the job state, so an old count meets a finished job
+  - log: 2026-12-25T21:19:38Z @kj added
+  - log: 2026-12-26T04:04:28Z @kj repair and review workflow wf_64d14be2-bc1 launched; the fault failed 1 of 9 make test runs in verify round 2
+  - log: 2026-12-26T05:39:56Z @kj closed
 
 ## Command-line tool `CLI`
 

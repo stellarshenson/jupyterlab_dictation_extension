@@ -2061,4 +2061,22 @@ the GitHub Build workflow and the checks it runs
   - log: 2026-12-15T11:35:44Z @kj added
   - log: 2026-12-15T11:52:09Z @kj edited test "a scratch copy with one added eslint warning and one added stylelint warning: jlpm run lint:check exits 1 for each; the tree: exit 0" -> "a scratch copy with one added eslint warning and one added stylelint warning: jlpm run lint:check exits non-zero for each (eslint 1, stylelint 2); the tree: exit 0"
   - log: 2026-12-15T17:19:37Z @kj closed
+- [x] `ACC-BUILD-261-UNIT-TIME` **make test in 2 minutes** - HIGH; make test takes at most 2 min on the workstation; it took 13 min 45 s
+  - evidence: make test 78.6 s on the reviewed change, load average 27 to 42; before that 69, 72 and 78 s in a row; all green; above 2 min only while other projects filled the machine
+  - test: time make test three times in a row; each run is green and within 2 min
+  - test-tags: INTEGRATION
+  - log: 2026-12-25T17:28:47Z @kj added
+  - log: 2026-12-26T05:39:55Z @kj closed
+- [x] `ACC-BUILD-262-BROWSER-TIME` **Browser tests in 3 minutes** - HIGH; the full Galata suite, one command, takes at most 3 min on the workstation; it took about 20 min
+  - evidence: jlpm playwright test 55.1 s on the reviewed change, 191 passed, no retry; before that 55, 60 and 59 s in a row
+  - test: time the full Galata suite three times in a row; each run is green and within 3 min
+  - test-tags: INTEGRATION
+  - log: 2026-12-25T17:28:48Z @kj added
+  - log: 2026-12-26T05:39:56Z @kj closed
+- [x] `ACC-BUILD-263-SAME-CHECKS` **No test lost or weakened** - CRITICAL; all 352 Jest, 456 pytest and 191 Galata tests of 1.1.43 still run, with the same assertions
+  - evidence: 352 Jest, 484 pytest, 191 Galata passed; every id of 1.1.43 present, 3 tests split into 30 parts with equal audio inputs; product mutations caught; tmp/workflows/fast-tests/verify3.json
+  - test: compare test ids with 1.1.43 and read every changed assertion in the diff
+  - test-tags: MANUAL
+  - log: 2026-12-25T17:28:48Z @kj added
+  - log: 2026-12-26T05:39:56Z @kj closed
 

@@ -51,7 +51,8 @@ test = [
     "pytest>=9.2,<10",
     "pytest-asyncio>=1.5,<2",
     "pytest-cov>=7.1,<8",
-    "pytest-jupyter[server]>=0.11,<1"
+    "pytest-jupyter[server]>=0.11,<1",
+    "pytest-xdist>=3.9,<4"
 ]
 
 [tool.hatch.version]
@@ -113,3 +114,5 @@ ignore = ["W002"]
 # Bound collection to the package tests: workflow scratch under tmp/ keeps file copies
 # whose test modules would otherwise be collected and fail on import.
 testpaths = ["jupyterlab_dictation_extension/tests"]
+# One worker a logical processor, 16 at most, each handed single tests in the order conftest.py gives them
+addopts = "-n logical --maxprocesses 16 --maxschedchunk 1"

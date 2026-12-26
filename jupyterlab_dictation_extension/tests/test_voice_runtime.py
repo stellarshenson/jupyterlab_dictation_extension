@@ -200,6 +200,38 @@ def test_one_group_failing_leaves_the_other_download_running_acc_voice_149_fail_
     assert (status["enhancer"]["state"], status["enhancer"]["usable"]) == ("failed", False)
 
 
+def test_a_status_read_as_the_download_ends_is_never_incomplete_def_voice_66_status_race(data, monkeypatch):
+    """The download ends right after the first of the status's two reads, whichever that is: the files or the job."""
+    _held(monkeypatch)["core"].set()
+    ended = []
+
+    def end():
+        if not ended:
+            ended.append(True)
+            runtime._install("core")
+
+    class Files(dict):
+        def __iter__(self):
+            yield from super().__iter__()
+            end()
+
+    class Lock:
+        def __enter__(self):
+            pass
+
+        def __exit__(self, *exc):
+            end()
+
+    monkeypatch.setitem(CORE, "files", Files(CORE["files"]))
+    monkeypatch.setattr(runtime, "_lock", Lock())
+    runtime._jobs["core"]["state"] = "running"
+
+    during = runtime._group_status("core", CORE)
+    assert (during["state"], during["files"], during["usable"]) == ("running", during["count"], True)
+    after = runtime._group_status("core", CORE)
+    assert (after["state"], after["usable"]) == ("ready", True)
+
+
 def test_the_enhancer_flag_is_saved_in_defaults_and_profiles(data):
     manager = VoiceManager(data)
     assert manager.defaults()["enhance"] is True

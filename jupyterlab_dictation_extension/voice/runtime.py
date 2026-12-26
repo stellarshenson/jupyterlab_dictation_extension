@@ -79,10 +79,11 @@ def _bytes(model):
 def _group_status(name, model):
     """One model's files, bytes, state and download job; only a complete set is usable."""
     folder = _folder(model)
-    ready = sum(1 for file in model["files"] if (folder / file).is_file())
-    count = len(model["files"])
+    # The job first: a download that ends between the two reads then reads as running, never as incomplete
     with _lock:
         job = dict(_jobs[name])
+    ready = sum(1 for file in model["files"] if (folder / file).is_file())
+    count = len(model["files"])
     if job["state"] in ("running", "failed"):
         state = job["state"]
     elif ready == count:

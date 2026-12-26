@@ -219,7 +219,7 @@ test.describe('the settings of the test server, not the mock of Galata', () => {
       expect(await composite()).toBe(false);
       await expect(page.locator(STATUS_BUTTON)).toBeHidden();
     } finally {
-      // The user settings folder serves every test of the run.
+      // The user settings folder serves every later test on this server.
       await page.request.put(`${baseURL}/${SETTINGS}`, {
         data: { raw: '{}' }
       });
@@ -349,7 +349,7 @@ async function listed(
   return (await page.request.get(`${baseURL}/${VOICE}/profiles`)).json();
 }
 
-/** Deletes the named profiles from the test server, which every test of the run shares. */
+/** Deletes the named profiles from the test server, which later tests use too. */
 async function removeProfiles(
   page: Page,
   baseURL: string | undefined,

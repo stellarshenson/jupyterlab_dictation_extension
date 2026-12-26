@@ -62,12 +62,16 @@ DECOY = {"port": 9, "base_url": "/", "token": "decoy", "root_dir": "/nowhere", "
 @pytest.fixture
 def jp_server_config(jp_server_config, tmp_path):
     """The lab's settings API too, which every command but stop reads, with the settings schema of this source tree:
-    the test environment hides the installed extensions."""
+    the test environment hides the installed extensions. The test saves settings in a directory of its own; the
+    default one is shared by all tests of a run."""
     schemas = tmp_path / "labextensions" / "@stellarshenson" / "jupyterlab-dictation-extension" / "schemas"
     (schemas / "@stellarshenson" / "jupyterlab-dictation-extension").mkdir(parents=True)
     shutil.copy(PROJECT / "schema" / "plugin.json", schemas / "@stellarshenson" / "jupyterlab-dictation-extension")
     jp_server_config["ServerApp"]["jpserver_extensions"]["jupyterlab"] = True
-    jp_server_config["LabApp"] = {"extra_labextensions_path": [str(tmp_path / "labextensions")]}
+    jp_server_config["LabApp"] = {
+        "extra_labextensions_path": [str(tmp_path / "labextensions")],
+        "user_settings_dir": str(tmp_path / "user-settings"),
+    }
     return jp_server_config
 
 

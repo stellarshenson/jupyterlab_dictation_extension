@@ -10,7 +10,11 @@ The Playwright configuration is defined in [playwright.config.js](./playwright.c
 The JupyterLab server configuration to use for the integration test is defined
 in [jupyter_server_test_config.py](./jupyter_server_test_config.py).
 
-The default configuration will produce video for failing tests and an HTML report.
+The default configuration will produce an HTML report, and with `--retries=1` a video and a trace of
+the second try of a failed test.
+
+Playwright runs the tests in parallel, one worker per two processors and 16 at most. Each worker has
+its own JupyterLab server; the servers take the ports from `JUPYTER_TEST_PORT` (8888) up.
 
 > There is a UI mode that you may like; see [that video](https://www.youtube.com/watch?v=jF0yA-JLQW0).
 
