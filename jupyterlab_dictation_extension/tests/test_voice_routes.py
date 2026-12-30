@@ -6,6 +6,7 @@ import importlib
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -17,6 +18,7 @@ import numpy as np
 import pytest
 import tornado.httpclient
 
+from jupyterlab_dictation_extension import routes
 from jupyterlab_dictation_extension.models import MODELS
 from jupyterlab_dictation_extension.voice import GROUPS, PRESETS, runtime
 from jupyterlab_dictation_extension.voice.manager import VoiceManager
@@ -672,6 +674,32 @@ async def test_the_clip_audio_route_refuses_a_bad_id_and_answers_404_for_a_missi
     assert refused.value.code == 404
 
 
+@pytest.mark.parametrize("route", [(), ("audio",)])
+async def test_the_server_answers_while_a_clip_read_decodes_def_voice_73_clip_loop(
+    voice_data, jp_fetch, monkeypatch, route
+):
+    folder = voice_data / "voice" / "clips" / ("c" * 32)
+    folder.mkdir(parents=True)
+    (folder / "full.wav").write_bytes(b"")
+    decoding, release = threading.Event(), threading.Event()
+    released = []
+
+    def decode(path):
+        decoding.set()
+        released.append(release.wait(10))
+        return b""
+
+    monkeypatch.setattr("jupyterlab_dictation_extension.voice.manager.decode", decode)
+    read = asyncio.ensure_future(jp_fetch(*API, "voice", "clips", "c" * 32, *route))
+    assert await asyncio.to_thread(decoding.wait, 10)
+
+    await voice_status(jp_fetch)  # answered while the decode waits
+    release.set()
+
+    assert (await read).code == 200
+    assert released == [True]
+
+
 @pytest.fixture
 def stored_clips(voice_data, monkeypatch):
     """A saved clip and an upload never saved, both two hours old, on disk before the server starts; send2trash
@@ -836,6 +864,48 @@ async def test_a_model_reset_answers_409_while_a_download_or_a_speech_runs_acc_v
 
     voice = await voice_status(jp_fetch)
     assert all(voice[group]["usable"] for group in GROUPS)
+
+
+async def test_a_reload_ends_the_old_voice_worker_after_its_speech_def_model_71_reload_memory(
+    ready, player, monkeypatch, jp_fetch, jp_serverapp
+):
+    # The worker process: it answers a request once the test writes the answer file, and ends with its input.
+    code = (
+        "import json, pathlib, sys, time\n"
+        "for line in sys.stdin:\n"
+        "    pathlib.Path(sys.argv[1], 'asked').touch()\n"
+        "    while not (answer := pathlib.Path(sys.argv[1], 'answer')).exists(): time.sleep(0.05)\n"
+        "    print(json.dumps({'id': json.loads(line)['id'], **json.loads(answer.read_text())}), flush=True)\n"
+    )
+    workers = []
+
+    def start(self):
+        self._worker = subprocess.Popen(
+            [sys.executable, "-c", code, str(ready)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        workers.append(self._worker)
+        return self._worker
+
+    monkeypatch.setattr(VoiceManager, "_start_worker", start)
+    speech = asyncio.ensure_future(
+        jp_fetch(*API, "voice", "speak", method="POST", body=json.dumps({"text": "Hello"}))
+    )
+    for _ in range(200):
+        if (ready / "asked").exists():
+            break
+        await asyncio.sleep(0.05)
+
+    # The second load of a reload; the old routes stay in the router, as they stay in the reload tool.
+    jp_serverapp.event_logger.schemas.remove(routes.EVENT)
+    routes.setup_route_handlers(jp_serverapp.web_app)
+
+    wav = base64.b64encode(wav_file(pcm(quiet(1.0)))).decode("ascii")
+    (ready / "part").write_text(json.dumps({"ok": True, "wav": wav, "seconds": 1.0}))
+    (ready / "part").rename(ready / "answer")
+    assert (await speech).code == 200
+    assert len(player.played) == 1
+    assert await asyncio.to_thread(workers[0].wait, 5) == 0
+    assert len(workers) == 1
 
 
 @pytest.fixture

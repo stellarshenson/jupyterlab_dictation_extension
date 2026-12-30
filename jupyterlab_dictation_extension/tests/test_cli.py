@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
@@ -228,6 +229,76 @@ async def test_an_unreachable_or_failing_server_names_the_next_step_acc_cli_75_s
     cli._server.cache_clear()
     with pytest.raises(cli.Fail, match=r"cannot reach the Jupyter server at http://127.0.0.1:9.* is JupyterLab running"):
         await asyncio.to_thread(cli._call, "GET", "jupyterlab-dictation-extension/models")
+
+
+async def test_a_late_answer_is_waited_for_and_never_called_a_stopped_lab_def_cli_70_call_wait(
+    lab, capsys, monkeypatch, tmp_path, transcribing
+):
+    takes = 29  # seconds the answer would take; none pass in the test
+    answer = cli._LOOPBACK.open
+
+    def slow(request, timeout):
+        if takes + (cli.WAIT if "/dictation/" in request.full_url else 0) > timeout:  # its route itself waits WAIT s
+            raise TimeoutError("timed out")
+        return answer(request, timeout=timeout)
+
+    monkeypatch.setattr(cli._LOOPBACK, "open", slow)
+    code, out, err = await run(capsys, "models")
+    assert code == 0, err
+
+    monkeypatch.setattr(routes, "initialised", lambda entry: True)
+    monkeypatch.setattr(routes, "WAIT", 0.5)
+    code, out, err = await run(capsys, "start")
+    assert code == 1 and "no JupyterLab tab started dictation" in err
+    code, out, err = await run(capsys, "stop")
+    assert code == 0, err
+
+    takes = 31
+    code, out, err = await run(capsys, "models")
+    assert code == 1 and "did not answer within 30 s" in err and "running" not in err
+
+    code, out, err = await run(capsys, "transcribe", str(copied_clip(tmp_path)))
+    assert code == 1 and "--model takes one of" in err and "running" not in err
+
+
+async def test_one_late_poll_does_not_end_voice_configure_def_cli_70_call_wait(
+    voice_data, voice_download, lab, capsys, monkeypatch
+):
+    late = threading.Event()
+    answer, fetch, asked = cli._LOOPBACK.open, runtime._download, []
+
+    def slow(request, timeout):
+        if request.full_url.endswith("/voice/status"):
+            asked.append(request)
+            if len(asked) == 2:  # the first poll; the download ends only after it
+                late.set()
+                raise TimeoutError("timed out")
+        return answer(request, timeout=timeout)
+
+    monkeypatch.setattr(cli._LOOPBACK, "open", slow)
+    monkeypatch.setattr(runtime, "_download", lambda *args: late.wait(10) and fetch(*args))
+
+    code, out, err = await run(capsys, "voice", "configure", "--model", "core", "--accept-licence")
+
+    assert late.is_set()
+    assert code == 0, err
+    assert "is configured and usable" in out
+
+
+async def test_init_names_a_late_and_a_stopped_server_def_cli_70_call_wait(servers, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_model", lambda model_id: MODELS[0])
+    monkeypatch.setenv("JUPYTERHUB_SERVICE_PREFIX", "/")
+    assert cli.LIMIT == 30
+    monkeypatch.setattr(cli, "LIMIT", 0.5)
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # takes the connection and never answers
+        servers({**DECOY, "port": silent.getsockname()[1]})
+        code, out, err = await run(capsys, "init", "--accept-licence")
+    assert code == 1 and "did not answer within 0.5 s" in err and "running" not in err
+
+    cli._server.cache_clear()
+    servers(DECOY)
+    code, out, err = await run(capsys, "init", "--accept-licence")
+    assert code == 1 and "cannot reach the Jupyter server" in err and "is JupyterLab running?" in err
 
 
 # ---- ACC-CLI-76-INIT ----

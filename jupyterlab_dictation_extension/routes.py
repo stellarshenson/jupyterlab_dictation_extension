@@ -111,6 +111,8 @@ SCHEMA = {
     "properties": {"action": {"title": "action", "enum": ["start", "stop"]}},
     "required": ["action"],
 }
+# The setting that keeps the models dictionary and the voice manager of this load for the next one to free
+LOADED = "jupyterlab_dictation_extension"
 # Seconds a start waits for a dictation to listen, and a stop for it to stop: the tab asks for the
 # model list, turns on the microphone and opens the socket, and the server loads the model
 WAIT = 30
@@ -376,8 +378,8 @@ class VoiceClipHandler(APIHandler):
         self._manager = manager
 
     @tornado.web.authenticated
-    def get(self, clip_id):
-        self.finish(json.dumps(_clip(self._manager, clip_id)))
+    async def get(self, clip_id):
+        self.finish(json.dumps(await asyncio.to_thread(_clip, self._manager, clip_id)))
 
 
 class VoiceClipAudioHandler(APIHandler):
@@ -387,8 +389,8 @@ class VoiceClipAudioHandler(APIHandler):
         self._manager = manager
 
     @tornado.web.authenticated
-    def get(self, clip_id):
-        path = _clip(self._manager, clip_id)["path"]
+    async def get(self, clip_id):
+        path = (await asyncio.to_thread(_clip, self._manager, clip_id))["path"]
         with open(path, "rb") as received:
             self.finish(received.read(), set_content_type="application/octet-stream")
 
@@ -593,3 +595,10 @@ def setup_route_handlers(web_app, user_settings_dir=None):
         (url_path_join(base, "voice", "clips", "([^/]+)"), VoiceClipHandler, {"manager": voice}),
         (url_path_join(base, "voice", "clips", "([^/]+)", "audio"), VoiceClipAudioHandler, {"manager": voice}),
     ])
+    # After a reload the old routes stay in the reload tool and in the ping timers of closed sockets, so what they
+    # loaded is freed here (DEF-MODEL-71-RELOAD-MEMORY); a running dictation holds its model itself until it ends.
+    old = web_app.settings.get(LOADED)
+    web_app.settings[LOADED] = models, voice
+    if old:
+        old[0].clear()
+        threading.Thread(target=old[1].close, daemon=True).start()  # it waits for a running speech

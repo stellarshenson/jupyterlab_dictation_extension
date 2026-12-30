@@ -1124,10 +1124,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
         if (initialising) {
           return;
         }
-        // The toolbar button focuses itself after its click; the focus goes back to where the user types.
+        // The toolbar button focuses itself after its click; the focus goes back to where the user types
+        // as the click ends, before a text frame that waits: with a timer that frame came first and was lost.
         if (args.toolbar) {
           const typing = focused() as HTMLElement | null;
-          setTimeout(() => typing?.focus());
+          queueMicrotask(() => typing?.focus());
         }
         return running ? stop() : void start();
       }

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -176,6 +177,33 @@ async def test_a_running_dictation_goes_on_when_a_start_renews_the_model_acc_mod
     await asyncio.wait_for(parecs[1].wait(), 10)
 
 
+async def test_a_reload_frees_the_old_model_once_its_dictation_ends_def_model_71_reload_memory(
+    jp_ws_fetch, jp_serverapp, parecs, monkeypatch, tmp_path
+):
+    models = []
+    monkeypatch.setattr(Model, "_load", lambda self: models.append(weakref.ref(self)) or ())
+    ws = await jp_ws_fetch(*ROUTE)
+    await ws.write_message(START)
+    assert await frame(ws) == {"type": "status", "state": "loading"}
+    assert await frame(ws) == {"type": "status", "state": "listening"}
+
+    # The second load of a reload; the old routes stay in the router, as they stay in the reload tool.
+    jp_serverapp.event_logger.schemas.remove(routes.EVENT)
+    routes.setup_route_handlers(jp_serverapp.web_app)
+
+    assert models[0]() is not None
+    await stop_after_speech(ws, tmp_path)
+    assert await written(ws) == {"type": "text", "text": "16000 samples."}
+    assert await frame(ws) == {"type": "draft", "text": ""}
+    assert await frame(ws) == {"type": "status", "state": "stopped"}
+    ws.close()
+    for _ in range(50):
+        if models[0]() is None:
+            break
+        await asyncio.sleep(0.1)
+    assert models[0]() is None
+
+
 async def test_draft_reaches_the_socket_between_text_frames_acc_text_70_draft(jp_ws_fetch, parecs, monkeypatch):
     async def listen(stream, model, text, draft, language, punctuation):
         draft("hello wor")
@@ -253,8 +281,10 @@ async def test_level_frames_keep_pace_beside_a_slow_decode_acc_cue_257_wave_cpu(
 
     assert len(decodes) >= 2
     assert max(np.diff(times)) <= 0.2, np.diff(times).round(3)
+    await ws.write_message(json.dumps({"type": "stop"}))
+    assert await written(ws) == {"type": "status", "state": "stopped"}
+    assert not [task for task in asyncio.all_tasks() if task.get_coro().__name__ == "_dictate"]
     ws.close()
-    await asyncio.wait_for(parecs[0].wait(), 10)
 
 
 def test_the_bands_of_a_chunk_cost_under_1_ms_acc_cue_257_wave_cpu():

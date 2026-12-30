@@ -25,6 +25,7 @@ from pathlib import Path
 
 import av
 from tornado.httpclient import HTTPRequest
+from tornado.simple_httpclient import HTTPTimeoutError
 from tornado.websocket import websocket_connect
 
 from .models import MODELS, choices
@@ -39,10 +40,15 @@ SETTINGS = "lab/api/settings/@stellarshenson/jupyterlab-dictation-extension:plug
 # Requests to the local server bypass any proxy: urlopen follows http_proxy even for 127.0.0.1, and would hand
 # the proxy the token.
 _LOOPBACK = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+LIMIT = 30  # seconds a busy lab gets to answer; one that does not run refuses the connection at once
 
 
 class Fail(Exception):
     """A refusal: main prints the message, which names the next step, on stderr and exits 1."""
+
+
+class Late(Fail):
+    """The server took the connection or the request, but did not answer in time."""
 
 
 def _server_list():
@@ -152,7 +158,17 @@ def _server():
     return _base_url(info), _token(info)
 
 
-def _call(method, path, body=None, timeout=10, refusals=(), raw=None, binary=False):
+def _unanswered(base, reason, timeout):
+    """The refusal for a request that got no answer: Late past its limit, else Fail."""
+    if isinstance(reason, (TimeoutError, HTTPTimeoutError)):
+        return Late(
+            f"the Jupyter server at {base} did not answer within {timeout} s - it may be busy and still complete "
+            "the request; try again later"
+        )
+    return Fail(f"cannot reach the Jupyter server at {base}: {reason} - is JupyterLab running?")
+
+
+def _call(method, path, body=None, timeout=LIMIT, refusals=(), raw=None, binary=False):
     """(HTTP status, parsed answer) of one request to the lab's server; a refusal in refusals answers
     {"message": ...}, any other error answer fails. raw is sent as the body instead of the JSON body;
     binary answers the response bytes unparsed."""
@@ -181,8 +197,7 @@ def _call(method, path, body=None, timeout=10, refusals=(), raw=None, binary=Fal
             "jupyterlab_dictation_extension runs there: jupyter server extension list"
         ) from None
     except (urllib.error.URLError, OSError) as error:
-        reason = getattr(error, "reason", error)
-        raise Fail(f"cannot reach the Jupyter server at {base}: {reason} - is JupyterLab running?") from None
+        raise _unanswered(base, getattr(error, "reason", error), timeout) from None
 
 
 def _settings():
@@ -222,8 +237,13 @@ async def _initialise(entry):
     request = HTTPRequest(
         base.replace("http", "ws", 1) + f"/{API}/stream",
         headers={"Authorization": f"token {token}"} if token else {},
+        connect_timeout=LIMIT,
+        request_timeout=LIMIT,  # the handshake; the init itself has no limit
     )
-    socket = await websocket_connect(request)
+    try:
+        socket = await websocket_connect(request)
+    except (HTTPTimeoutError, OSError) as error:
+        raise _unanswered(base, error, LIMIT) from None
     try:
         await socket.write_message(json.dumps({"type": "init", "model": entry["id"]}))
         shown = -1
@@ -296,7 +316,7 @@ def cmd_start(a):
             f"{entry['name']} has not passed its self-test - ask the user to accept its licence "
             f"({entry['licence']}), then run: jupyterlab-dictation init --accept-licence"
         )
-    status, answer = _call("POST", f"{API}/dictation/start", {}, WAIT + 10, refusals=(409, 500, 504))
+    status, answer = _call("POST", f"{API}/dictation/start", {}, WAIT + LIMIT, refusals=(409, 500, 504))
     if status == 409:
         raise Fail("dictation already runs - run jupyterlab-dictation stop first")
     if status == 504:
@@ -311,7 +331,7 @@ def cmd_start(a):
 
 
 def cmd_stop(a):
-    status = _call("POST", f"{API}/dictation/stop", {}, WAIT + 10, refusals=(409, 504))[0]
+    status = _call("POST", f"{API}/dictation/stop", {}, WAIT + LIMIT, refusals=(409, 504))[0]
     if status == 409:
         print("no dictation runs")
         return 0
@@ -429,7 +449,7 @@ def cmd_transcribe(a):
     if model_id is None:
         listed = ", ".join(entry["id"] for entry in MODELS)
         raise Fail(
-            "no --model given and no running JupyterLab to read the chosen model from - "
+            "no --model given and no JupyterLab answered with the chosen model - "
             f"--model takes one of: {listed}"
         )
     entry = _entry(model_id)
@@ -544,7 +564,10 @@ def cmd_voice_configure(a):
             shown = tenth
             print(f"download {tenth * 10}% ({_mb(job['done'])} of {_mb(job['total'])} MB)", flush=True)
         time.sleep(0.5)
-        answer = _status()["voice"]
+        try:
+            answer = _status()["voice"]
+        except Late:  # the download runs on in the server: ask again
+            pass
     if job["state"] == "failed":
         raise Fail(f"the {a.model} download failed: {job['error']} - run voice configure again")
     if not answer[a.model]["usable"]:

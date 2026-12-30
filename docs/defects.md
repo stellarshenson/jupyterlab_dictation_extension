@@ -107,6 +107,13 @@ The moving line under the top bar while dictation runs
   - root-cause: 2026-12-24T20:04:50Z @kj focused() stops at the iframe element; avoided() in src/panel.ts gets no input marker from it, so place() takes the bottom edge
   - log: 2026-12-24T20:04:50Z @kj added
   - log: 2026-12-24T20:52:59Z @kj closed
+- [x] `DEF-CUE-74-TEST-TASK` **A test leaves its dictation task unfinished** - MINOR; test_level_frames_keep_pace_beside_a_slow_decode returns while its decode runs; some test runs then print Task was destroyed but it is pending
+  - evidence: test reads status stopped and asserts that no _dictate task is pending; that assertion failed with the old ending and passes; review SHIP; pytest 493 of 493
+  - repro: run the tests in the order of tmp/workflows/sound-final/message6.json
+  - test-tags: UNIT
+  - root-cause: 2026-12-30T01:18:10Z @kj the test waits for the end of parec, not for the end of _dictate; pytest-jupyter then closes the event loop
+  - log: 2026-12-30T01:18:10Z @kj added
+  - log: 2026-12-30T02:26:23Z @kj closed
 
 ## Dictated text `TEXT`
 
@@ -283,6 +290,13 @@ The text dictation writes at the caret
   - root-cause: 2026-12-24T20:07:32Z @kj focused() in src/index.ts stops at the iframe element, targetKind() gives none for it, so write() inserts nothing
   - log: 2026-12-24T20:07:32Z @kj added
   - log: 2026-12-24T20:52:58Z @kj closed
+- [x] `DEF-TEXT-72-LAST-WORD` **The last word can be lost at a status bar stop** - MEDIUM; in a page inside a lab tab, 1 of 6 runs lost the last word when dictation was stopped by the status bar button and the stand-in server answered at once; cause unknown, reproduce first
+  - evidence: focus returns in a microtask, before a waiting frame; provoked stops lost 34 of 360 words before, 0 of 360 after; def_text_72 Jest test failed before and passes; review SHIP; Jest 353, Galata 191 green
+  - root-cause: 2026-12-30T01:53:06Z @kj toolbar button runs the stop command, then focuses itself; the command gave the focus back with setTimeout, so a text frame handled in between found the button focused and write() dropped the word. The first loss had no trace, so its link is inferred
+  - repro: dictate into a field of a same-origin iframe, stop with the status bar button, let the server answer the stop at once; repeat
+  - test-tags: FUNCTIONAL
+  - log: 2026-12-30T01:18:09Z @kj added
+  - log: 2026-12-30T02:26:22Z @kj closed
 
 ## Speech model `MODEL`
 
@@ -319,6 +333,13 @@ The speech models and their settings
   - log: 2026-12-25T13:13:12Z @kj edited text "first start of dictation shows Loading the speech model for a long time; no word is heard until it ends; cause not yet measured, the server loads the model only on the first start" -> "first start after a long idle time or an extension reload: Loading the speech model stayed 36 s, a normal load takes 2 to 3 s; a loaded model left unused writes its first words 15 s late"
   - log: 2026-12-25T15:38:05Z @kj closed
   - log: 2026-12-25T16:33:47Z @kj edited evidence "ACC-MODEL-259-LOAD-TRIM and ACC-MODEL-260-IDLE-LOAD; pytest 456, Jest 352, Galata 189 passed; review SHIP; remains: dropping a model from swap stops the server once for 1.1 to 2.3 s" -> "ACC-MODEL-259-LOAD-TRIM and ACC-MODEL-260-IDLE-LOAD; pytest 456, Jest 352, Galata 191 passed; review by architect and bug-hunter SHIP twice; remains: dropping a model from swap stops the server once for 1.1 to 2.3 s"
+- [x] `DEF-MODEL-71-RELOAD-MEMORY` **The old speech model stays in memory after a reload** - MEDIUM; after one extension reload the old model can stay in the server beside the new one until a second reload; cause unknown
+  - evidence: each load empties the models and closes the voice worker of the load before; two def_model_71 tests failed before and pass; probe with the real Reloader class freed both; review SHIP; pytest 493 of 493
+  - root-cause: 2026-12-30T01:49:49Z @kj the reload tool keeps the old routes until its next run; the old routes hold the models dictionary that setup_route_handlers makes at each load, and nothing empties it. Ping timers of closed sockets hold it too
+  - repro: load the model, reload the extension once, load it again; read the server's memory
+  - test-tags: UNIT
+  - log: 2026-12-30T01:18:08Z @kj added
+  - log: 2026-12-30T02:26:21Z @kj closed
 
 ## Dependencies `DEPS`
 
@@ -626,6 +647,13 @@ Cloned voice generation through the ONNX engine
   - root-cause: 2026-12-29T21:55:14Z @kj _call in cli.py has a default timeout of 10 s; the two clip uploads do not set a longer one, as voice speak does with 600 s
   - log: 2026-12-29T21:55:14Z @kj added
   - log: 2026-12-30T00:29:05Z @kj closed
+- [x] `DEF-VOICE-73-CLIP-LOOP` **Reading a long voice clip holds up the server** - MINOR; GET voice/clips/ID and GET voice/clips/ID/audio decode on the server's event loop; every other request waits meanwhile, 0.64 s for 10 minutes of audio
+  - evidence: both clip GET routes decode in a thread; def_voice_73 test shows the server answers during a decode, failed before for both routes and passes; review SHIP; pytest 493 of 493
+  - repro: GET the candidates of a 10 minute clip and any other route at the same time
+  - test-tags: UNIT
+  - root-cause: 2026-12-30T01:18:10Z @kj both handlers call the decode directly, not in a thread
+  - log: 2026-12-30T01:18:10Z @kj added
+  - log: 2026-12-30T02:26:22Z @kj closed
 
 ## Command-line tool `CLI`
 
@@ -654,6 +682,13 @@ the jupyterlab-dictation command and its help text
   - root-cause: 2026-12-29T22:15:41Z @kj _server_list in cli.py has a limit of 5 s and returns an empty list when it is exceeded
   - log: 2026-12-29T22:15:41Z @kj added
   - log: 2026-12-30T00:29:07Z @kj closed
+- [x] `DEF-CLI-70-CALL-WAIT` **A busy lab is still reported as not running** - MEDIUM; every request without its own limit waits 10 s, then the CLI asks whether JupyterLab is running although it answers later; init has no limit of its own, and its timeout ends in a traceback
+  - evidence: requests wait 30 s, start and stop 60 s; a late server is named as late, a refused connection at once; 3 def_cli_70 tests failed before and pass; review SHIP; pytest 493 of 493
+  - repro: block the server's event loop for 12 s, run jupyterlab-dictation models; for init, let the socket not answer for 20 s
+  - test-tags: UNIT
+  - root-cause: 2026-12-30T01:18:08Z @kj _call has a default of 10 s; _initialise passes no request_timeout, and main catches only Fail
+  - log: 2026-12-30T01:18:08Z @kj added
+  - log: 2026-12-30T02:26:20Z @kj closed
 
 ## CI/CD pipeline `CICD`
 

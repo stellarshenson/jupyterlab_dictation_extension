@@ -1203,6 +1203,24 @@ describe('ACC-TEXT-258-FRAME: the focus is in a field of a page in an iframe', (
     button.remove();
   });
 
+  it('DEF-TEXT-72-LAST-WORD: a word that arrives right after the click on the status section button that stops dictation goes into the field', async () => {
+    const area = field<HTMLTextAreaElement>('textarea');
+    const { commands, socket } = await dictate();
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    // As JupyterLab's toolbar button does: the command first, then the focus on the button.
+    button.onclick = () => {
+      void commands.execute(TOGGLE_COMMAND, { toolbar: true });
+      button.focus();
+      area.blur();
+    };
+    button.click();
+    await Promise.resolve(); // the click has ended and no timer has run yet
+    socket.receive({ type: 'text', text: 'last' });
+    expect(area.value).toBe('last');
+    button.remove();
+  });
+
   it('ACC-TEXT-31-NOTARGET: a page of another origin takes no text and raises no error', async () => {
     field('textarea');
     jest.spyOn(frame, 'contentDocument', 'get').mockReturnValue(null);

@@ -645,6 +645,13 @@ class VoiceManager:
                 self._worker.wait()
             self._worker = None
 
+    def close(self):
+        """Free the worker's memory after a reload, once the speeches that run or wait have their answers; a voice
+        preparation stops before its next step."""
+        self._preparation.clear()
+        with self._lock:
+            self._stop_worker()
+
     def _run_worker(self, request):
         """Send one request and read its answer; a worker that exited is started once more."""
         with self._lock:

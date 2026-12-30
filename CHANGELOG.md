@@ -2,6 +2,19 @@
 
 <!-- <START NEW CHANGELOG ENTRY> -->
 
+## [1.1.45] - 2026-12-30
+
+### Changed
+
+- The `jupyterlab-dictation` commands give a busy lab 30 seconds or more to answer instead of 10, and then say that the server did not answer in time; a lab that does not run is still reported at once
+
+### Fixed
+
+- The last word is no longer lost when it arrives while the user clicks the status bar button that stops dictation
+- An extension reload frees the speech model and ends the voice process of the load before; a dictation or speech that runs during the reload still ends normally
+- Reading a long voice clip no longer makes other requests to the server wait
+- `jupyterlab-dictation init` ends with a message instead of a traceback when the lab does not answer or does not run
+
 ## [1.1.44] - 2026-12-26
 
 ### Changed
