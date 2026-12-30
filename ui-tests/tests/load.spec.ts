@@ -63,7 +63,7 @@ async function dictate(
 test('ACC-MODEL-260-IDLE-LOAD: the first start loads the model with the loading notification, a start soon after uses the loaded model without it, a start with a model left unused loads it anew; the words land each time', async ({
   page
 }) => {
-  test.slow(); // 22 s of the 60 s are waits
+  test.slow(); // 22 s are waits
   const field = await openField(page);
   // A test before this one, or a first try of it, may have used the model.
   await page.waitForTimeout(IDLE);

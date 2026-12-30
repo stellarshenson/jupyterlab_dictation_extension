@@ -24,10 +24,14 @@ module.exports = {
   ...baseConfig,
   fullyParallel: true,
   workers: WORKERS,
+  // Galata allows 60 s, too short for a test of several CLI commands on a machine loaded by other work.
+  timeout: 120 * 1000,
   use: {
     ...baseConfig.use,
     // Galata films every test and keeps the film of a failed one, for a quarter of the run time or more.
     video: 'on-first-retry',
+    // Without it a test browser can take client slots of the PulseAudio server of the running lab, which has 64.
+    launchOptions: { args: ['--disable-audio-output'] },
     // Playwright loads this file in each worker, where it sets TEST_PARALLEL_INDEX from 0 up.
     baseURL: `http://localhost:${PORTS[process.env.TEST_PARALLEL_INDEX || 0]}`
   },

@@ -195,6 +195,23 @@ def test_with_no_record_the_variables_build_the_address_acc_cli_75_server(server
     assert cli._server() == ("http://127.0.0.1:8890", "ambient")
 
 
+def test_a_server_list_of_a_loaded_lab_is_waited_for_def_cli_69_server_wait(servers, monkeypatch):
+    servers(LAB)
+    takes = 29  # seconds the listing would run; none pass in the test
+    listing = subprocess.run
+
+    def slow(command, **kwargs):
+        if takes > kwargs["timeout"]:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return listing(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    assert cli._server_list() == [LAB]
+
+    takes = 31  # a command that hangs still ends
+    assert cli._server_list() == []
+
+
 async def test_the_token_goes_in_the_header_only_acc_cli_75_server(lab, capsys):
     code, out, err = await run(capsys, "config")
 
@@ -1468,6 +1485,32 @@ async def test_clip_upload_prints_the_id_and_the_candidates_acc_voice_158_clip_u
     printed = json.loads(out)
     assert re.fullmatch(r"[0-9a-f]{32}", printed["clip_id"]) and printed["clip_id"] != clip_id
     assert (printed["duration"], printed["candidates"]) == (stored["duration"], stored["candidates"])
+
+
+async def test_requests_that_decode_a_whole_clip_wait_600_s_def_voice_68_upload_wait(
+    voice_data, lab, capsys, monkeypatch
+):
+    waits = []
+    call = cli._call
+
+    def record(method, path, *args, **kwargs):
+        if path.startswith(f"{cli.API}/voice/clips"):
+            waits.append((method, kwargs.get("timeout")))
+        return call(method, path, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "_call", record)
+    clip_id = (await upload(capsys, two_part_wav(voice_data)))["clip_id"]
+    archive = str(voice_data / "clone.zip")
+    for argv in [
+        ("add", "clone", "--clip-id", clip_id, "--candidate", "1"),
+        ("export", "clone", "--output", archive),
+        ("import", archive, "--force"),
+    ]:
+        code, out, err = await run(capsys, "voice", "profile", *argv)
+        assert code == 0, err
+
+    # The upload, the candidates of the clip, its audio for the export, and the upload of the import
+    assert waits == [("POST", 600), ("GET", 600), ("GET", 600), ("POST", 600)]
 
 
 async def test_full_ref_uses_the_whole_clip_acc_voice_159_full_ref(voice_data, lab, capsys):

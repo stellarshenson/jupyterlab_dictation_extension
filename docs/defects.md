@@ -619,6 +619,13 @@ Cloned voice generation through the ONNX engine
   - log: 2026-12-25T21:19:38Z @kj added
   - log: 2026-12-26T04:04:28Z @kj repair and review workflow wf_64d14be2-bc1 launched; the fault failed 1 of 9 make test runs in verify round 2
   - log: 2026-12-26T05:39:56Z @kj closed
+- [x] `DEF-VOICE-68-UPLOAD-WAIT` **Voice clip upload by the CLI stops after 10 s** - MEDIUM; voice clip upload and profile import wait 10 s for the server, which decodes the whole clip first; on a loaded lab the first upload took 15.8 s, and the CLI asks whether JupyterLab is running although it is
+  - evidence: clip requests wait 600 s; test_requests_that_decode_a_whole_clip_wait_600_s_def_voice_68_upload_wait failed before and passes after; cli.spec.ts:427 and 634 passed in four full runs at load 180 to 291
+  - repro: make the server's clip decode take 12 s, run voice clip upload
+  - test-tags: UNIT, FUNCTIONAL
+  - root-cause: 2026-12-29T21:55:14Z @kj _call in cli.py has a default timeout of 10 s; the two clip uploads do not set a longer one, as voice speak does with 600 s
+  - log: 2026-12-29T21:55:14Z @kj added
+  - log: 2026-12-30T00:29:05Z @kj closed
 
 ## Command-line tool `CLI`
 
@@ -640,6 +647,13 @@ the jupyterlab-dictation command and its help text
   - root-cause: 2026-12-13T17:53:56Z @kj the two skill tests count every line, and the improve-skill certificate rule appends one line on each run, so the third certificate pushes the file from 29 to 30 and the budget fails
   - log: 2026-12-13T17:53:56Z @kj added
   - log: 2026-12-13T17:58:11Z @kj closed: fixed: both skill tests count body lines only, certificate lines excluded
+- [x] `DEF-CLI-69-SERVER-WAIT` **CLI says no server runs on a slow lab** - MEDIUM; every CLI command that calls the server looks for it with jupyter server list and stops after 5 s; on a loaded lab, where one listing took 3.5 s, a command failed with no running Jupyter server found although it runs
+  - evidence: server list waits 30 s; test_a_server_list_of_a_loaded_lab_is_waited_for_def_cli_69_server_wait failed before and passes after; cli.spec.ts:829 passed in three full runs at load 180 to 291
+  - repro: make jupyter server list take 6 s, run voice profile list
+  - test-tags: UNIT
+  - root-cause: 2026-12-29T22:15:41Z @kj _server_list in cli.py has a limit of 5 s and returns an empty list when it is exceeded
+  - log: 2026-12-29T22:15:41Z @kj added
+  - log: 2026-12-30T00:29:07Z @kj closed
 
 ## CI/CD pipeline `CICD`
 
@@ -669,4 +683,12 @@ the jupyterlab-dictation command and its help text
   - log: 2026-12-24T15:47:28Z @kj repair workflow wf_8a1086d5-e24 launched, tests only
   - log: 2026-12-24T18:03:40Z @kj wf_8a1086d5-e24: tests repaired, also DEF-TEXT-6-SCROLL and ACC-TEXT-29-TERMINAL waits; Galata 187/187; review planned one change in ACC-KEYS-84-ENTER; wf_874923ea-dc2 applies it
   - log: 2026-12-24T18:29:50Z @kj closed
+- [x] `DEF-CICD-67-TEST-SOUND` **Browser tests connect to the lab's sound server** - MAJOR; test browsers of voice.spec.ts open connections to the PulseAudio server of the running lab, 2 each; the server accepts 64 clients and up to 16 browsers run at once, so a test run takes places that the lab's sound needs
+  - evidence: voice.spec.ts: up to 4 connections without the option, 0 with it; whole Galata suite 191 passed, 254 samples without a connection attributed to it; tmp/workflows/test-sound/verify.json
+  - repro: run the Galata suite, count the connections of chrome-headless-shell to the pulse socket with ss -xp
+  - test-tags: FUNCTIONAL
+  - root-cause: 2026-12-29T18:14:19Z @kj ui-tests/playwright.config.js has no --disable-audio-output; only cli.spec.ts and statusbar.spec.ts set it
+  - log: 2026-12-29T18:14:19Z @kj added
+  - log: 2026-12-29T18:28:22Z @kj amended text "test browsers of all specs but cli and statusbar open connections to the PulseAudio server of the running lab, which accepts 64; up to 16 browsers run at once, so a test run can take the sound service of the lab down" -> "test browsers of voice.spec.ts open connections to the PulseAudio server of the running lab, 2 each; the server accepts 64 clients and up to 16 browsers run at once, so a test run takes places that the lab's sound needs"
+  - log: 2026-12-29T18:28:22Z @kj closed
 

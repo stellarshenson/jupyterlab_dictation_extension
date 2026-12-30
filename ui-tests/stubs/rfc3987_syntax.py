@@ -2,7 +2,7 @@
 
 jsonschema imports it, where installed, to check the formats iri and iri-reference, which no schema
 of the lab or of this extension uses. The import alone takes 2 s of processor time, in every server
-and in every `jupyter server list`, for which the CLI waits 5 s at most: on a loaded machine too short.
+and in every `jupyter server list`.
 """
 
 raise ImportError(__doc__)

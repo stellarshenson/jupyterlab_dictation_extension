@@ -48,7 +48,7 @@ class Fail(Exception):
 def _server_list():
     """Every running server's record; `jupyter server list` walks a folder, so the order means nothing."""
     try:
-        out = subprocess.run(["jupyter", "server", "list", "--json"], capture_output=True, text=True, timeout=5)
+        out = subprocess.run(["jupyter", "server", "list", "--json"], capture_output=True, text=True, timeout=30)
     except (subprocess.TimeoutExpired, OSError):
         return []
     records = []
@@ -562,7 +562,7 @@ def _upload_clip(path):
     if not file.is_file():
         raise Fail(f"{file} is not a file - pass an audio clip such as mp3 or wav")
     name = urllib.parse.urlencode({"name": file.name})  # the kept file takes its extension
-    status, answer = _call("POST", f"{API}/voice/clips?{name}", raw=file.read_bytes(), refusals=(400,))
+    status, answer = _call("POST", f"{API}/voice/clips?{name}", raw=file.read_bytes(), timeout=600, refusals=(400,))
     if status == 400:
         raise Fail(f"cannot use {file} as a clip: {answer['message']}")
     return answer
@@ -570,7 +570,8 @@ def _upload_clip(path):
 
 def _candidates(clip_id):
     """The candidate numbers of an uploaded clip; Fail when the server holds no clip of that id."""
-    status, answer = _call("GET", f"{API}/voice/clips/{urllib.parse.quote(clip_id, safe='')}", refusals=(400, 404))
+    path = f"{API}/voice/clips/{urllib.parse.quote(clip_id, safe='')}"
+    status, answer = _call("GET", path, timeout=600, refusals=(400, 404))  # the server decodes the clip to measure it
     if status != 200:
         raise Fail(
             f"there is no uploaded clip {clip_id!r} - jupyterlab-dictation voice clip upload PATH uploads one "
@@ -779,7 +780,7 @@ def cmd_voice_profile_export(a):
     clip = None
     if config.get("source") == "clone":
         status, clip = _call(
-            "GET", f"{API}/voice/clips/{profiles[a.name]['clip']}/audio", refusals=(400, 404), binary=True
+            "GET", f"{API}/voice/clips/{profiles[a.name]['clip']}/audio", timeout=600, refusals=(400, 404), binary=True
         )
         if status != 200:
             raise Fail(
@@ -826,7 +827,7 @@ def cmd_voice_profile_import(a):
         raise Fail(f"there is already a voice profile {name!r} - pass --force to replace it")
     body = dict(profile)
     if clip is not None:
-        status, answer = _call("POST", f"{API}/voice/clips?name=clip", raw=clip, refusals=(400,))
+        status, answer = _call("POST", f"{API}/voice/clips?name=clip", raw=clip, timeout=600, refusals=(400,))
         if status == 400:
             raise Fail(f"cannot use the clip of {path} as a voice clip: {answer['message']}")
         body["clip"] = answer["clip_id"]
